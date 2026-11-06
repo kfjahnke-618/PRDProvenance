@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}Released findings{% endblock %}
+{% block body %}
+<h1>Released findings</h1>
+<p class="muted small">You see only findings a validation officer has ruled on and released to your role. Raw location and CI records are never shown here.</p>
+<div class="card"><table>
+<tr><th>Asset</th><th>Claim</th><th>Status</th><th>Officer ruling</th><th>Rationale</th><th>Ruled by</th></tr>
+{% for r in rows %}<tr><td>{{ r.asset_id }}</td><td class="small">{{ r.claim_text }}<div class="muted">{{ r.doc_ref or r.filename }} L{{ r.line_no }}</div></td>
+<td><span class="badge s-{{ r.status }}">{{ STATUS_LABEL[r.status] }}</span></td><td>{{ DECISIONS[r.decision] }}</td><td class="small">{{ r.rationale }}</td><td class="small">{{ r.decided_by }}<br>{{ r.decided_at }}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">Nothing released to you yet.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

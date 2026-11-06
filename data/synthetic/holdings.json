@@ -1,0 +1,79 @@
+{
+  "_note": "ALL DATA IN THIS FILE IS SYNTHETIC. Assets, devices, pings, reports and CI observations are invented for the INTA 689 prototype. Street locations are real Prague places.",
+
+  "assets": [
+    {"asset_id": "A-017", "cryptonym": "GS/AMBERLINE", "cover_position": "Consular registry staff, Embassy of the Russian Federation, Prague", "station": "PRAGUE", "recruited": "2025-11-04"},
+    {"asset_id": "A-022", "cryptonym": "GS/TINDERBOX", "cover_position": "Trade mission driver, Prague", "station": "PRAGUE", "recruited": "2024-03-19"}
+  ],
+
+  "devices": [
+    {"device_id": "DEV-017-P1", "asset_id": "A-017", "owner_type": "asset", "description": "Asset personal mobile (Android)"},
+    {"device_id": "DEV-017-W1", "asset_id": "A-017", "owner_type": "asset", "description": "Asset embassy-issued mobile"},
+    {"device_id": "DEV-022-P1", "asset_id": "A-022", "owner_type": "asset", "description": "Asset personal mobile"},
+    {"device_id": "DEV-CO-ALPHA", "asset_id": null, "owner_type": "case_officer", "description": "Case Officer device. NEVER QUERYABLE (Guardrail 7)."}
+  ],
+
+  "places": [
+    {"place_id": "PL-RUEMB", "name": "Embassy of the Russian Federation (Pod Kaštany)", "aliases": ["embassy", "russian embassy", "pod kastany", "pod kaštany"], "lat": 50.0997, "lon": 14.4045},
+    {"place_id": "PL-DEJVICE-RES", "name": "Asset residence, Na Hutích (Dejvice)", "aliases": ["residence", "home", "apartment", "na hutich", "na hutích", "dejvice"], "lat": 50.1003, "lon": 14.3968},
+    {"place_id": "PL-HRADCANSKA", "name": "Hradčanská metro station", "aliases": ["hradcanska", "hradčanská"], "lat": 50.0975, "lon": 14.4030},
+    {"place_id": "PL-LETNA", "name": "Letná Park", "aliases": ["letna", "letná", "letna park", "letenske sady", "letenské sady"], "lat": 50.0955, "lon": 14.4210},
+    {"place_id": "PL-OLDTOWN", "name": "Old Town Square", "aliases": ["old town", "staromestske namesti", "staroměstské náměstí", "old town square"], "lat": 50.0875, "lon": 14.4213},
+    {"place_id": "PL-MUSTEK", "name": "Můstek metro station", "aliases": ["mustek", "můstek", "wenceslas square", "vaclavske namesti"], "lat": 50.0838, "lon": 14.4240},
+    {"place_id": "PL-NAMMIRU", "name": "Náměstí Míru", "aliases": ["namesti miru", "náměstí míru", "nam miru"], "lat": 50.0753, "lon": 14.4378},
+    {"place_id": "PL-RIEGROVY", "name": "Riegrovy sady", "aliases": ["riegrovy", "riegrovy sady", "riegrovy park"], "lat": 50.0795, "lon": 14.4415},
+    {"place_id": "PL-SH-VINOHRADY", "name": "Safe house SH-VINOHRADY (Mánesova)", "aliases": ["safe house", "sh-vinohrady", "manesova", "mánesova", "meeting site"], "lat": 50.0772, "lon": 14.4425},
+    {"place_id": "PL-ANDEL", "name": "Anděl", "aliases": ["andel", "anděl", "smichov", "smíchov"], "lat": 50.0710, "lon": 14.4040},
+    {"place_id": "PL-VYSEHRAD", "name": "Vyšehrad", "aliases": ["vysehrad", "vyšehrad"], "lat": 50.0645, "lon": 14.4180},
+    {"place_id": "PL-KARLIN", "name": "Karlín (Křižíkova)", "aliases": ["karlin", "karlín", "krizikova", "křižíkova"], "lat": 50.0925, "lon": 14.4500}
+  ],
+
+  "location_pings": [
+    {"ping_id": "LP-1001", "device_id": "DEV-017-P1", "ts": "2026-10-13T17:05:00", "lat": 50.0998, "lon": 14.4043, "source": "SYNTHETIC-SIGINT"},
+    {"ping_id": "LP-1002", "device_id": "DEV-017-P1", "ts": "2026-10-13T17:40:00", "lat": 50.1002, "lon": 14.3970, "source": "SYNTHETIC-SIGINT"},
+    {"ping_id": "LP-1003", "device_id": "DEV-017-P1", "ts": "2026-10-13T18:22:00", "lat": 50.0877, "lon": 14.4210, "source": "SYNTHETIC-SIGINT"},
+    {"ping_id": "LP-1004", "device_id": "DEV-017-P1", "ts": "2026-10-13T18:51:00", "lat": 50.0755, "lon": 14.4376, "source": "SYNTHETIC-SIGINT"},
+    {"ping_id": "LP-1005", "device_id": "DEV-017-P1", "ts": "2026-10-13T19:12:00", "lat": 50.0771, "lon": 14.4423, "source": "SYNTHETIC-SIGINT"},
+    {"ping_id": "LP-1006", "device_id": "DEV-017-W1", "ts": "2026-10-13T17:10:00", "lat": 50.0997, "lon": 14.4046, "source": "SYNTHETIC-SIGINT"},
+    {"ping_id": "LP-1007", "device_id": "DEV-017-W1", "ts": "2026-10-13T21:30:00", "lat": 50.0997, "lon": 14.4046, "source": "SYNTHETIC-SIGINT"},
+    {"ping_id": "LP-1008", "device_id": "DEV-017-P1", "ts": "2026-10-14T08:15:00", "lat": 50.1003, "lon": 14.3968, "source": "SYNTHETIC-SIGINT"},
+
+    {"ping_id": "LP-2001", "device_id": "DEV-017-P1", "ts": "2026-10-27T17:20:00", "lat": 50.1003, "lon": 14.3968, "source": "SYNTHETIC-SIGINT"},
+    {"ping_id": "LP-2002", "device_id": "DEV-017-P1", "ts": "2026-10-27T21:55:00", "lat": 50.1003, "lon": 14.3968, "source": "SYNTHETIC-SIGINT"},
+    {"ping_id": "LP-2003", "device_id": "DEV-017-W1", "ts": "2026-10-27T17:00:00", "lat": 50.0997, "lon": 14.4046, "source": "SYNTHETIC-SIGINT"},
+
+    {"ping_id": "LP-9001", "device_id": "DEV-CO-ALPHA", "ts": "2026-10-13T19:00:00", "lat": 50.0772, "lon": 14.4425, "source": "SYNTHETIC-SIGINT"}
+  ],
+
+  "prior_reporting": [
+    {"record_id": "PR-0101", "asset_id": "A-017", "date": "2026-01-20", "doc_ref": "PRAGUE-OPS-2026-0031 line 14", "topic": "access", "text": "Asset stated they work as a clerk in the consular registry and handle visa files only; they have no access to classified cable traffic or the rezidentura."},
+    {"record_id": "PR-0102", "asset_id": "A-017", "date": "2026-04-07", "doc_ref": "PRAGUE-OPS-2026-0112 line 11", "topic": "tradecraft", "text": "Asset stated they always leave their personal phone at home in Dejvice before meetings and travel on foot or tram."},
+    {"record_id": "PR-0103", "asset_id": "A-017", "date": "2026-06-16", "doc_ref": "PRAGUE-OPS-2026-0204 line 17", "topic": "access", "text": "Asset reiterated that registry staff are barred from the secure communications room on the third floor and that they have never entered it."},
+    {"record_id": "PR-0104", "asset_id": "A-017", "date": "2026-06-16", "doc_ref": "PRAGUE-FIR-2026-0209 line 9", "topic": "staffing", "text": "Asset reported the embassy expected no staffing reductions in 2026 and that Moscow had approved two additional consular positions."},
+    {"record_id": "PR-0105", "asset_id": "A-017", "date": "2026-09-01", "doc_ref": "PRAGUE-OPS-2026-0288 line 12", "topic": "personnel", "text": "Asset stated the ambassador's deputy, counsellor Gromov, intends to remain in Prague through mid-2027."},
+    {"record_id": "PR-0201", "asset_id": "A-022", "date": "2026-05-02", "doc_ref": "PRAGUE-OPS-2026-0150 line 8", "topic": "access", "text": "Asset stated they drive trade mission vehicles and overhear conversations between mission staff."},
+    {"record_id": "PR-0202", "asset_id": "A-022", "date": "2026-09-03", "doc_ref": "PRAGUE-FIR-2026-0295 line 10", "topic": "personnel", "text": "Asset overheard that counsellor Gromov intends to remain in Prague through mid-2027."},
+    {"record_id": "PR-0203", "asset_id": "A-022", "date": "2026-10-10", "doc_ref": "PRAGUE-FIR-2026-0368 line 9", "topic": "archive relocation", "text": "Asset overheard mission staff say the consular archive will be moved to the Karlovy Vary consulate before 15 November to reduce exposure to Czech authorities."}
+  ],
+
+  "cross_source_reporting": [
+    {"record_id": "XS-0301", "source_id": "S-HALYARD", "source_desc": "GS/HALYARD, separate Station asset, Russian trade mission", "date": "2026-10-09", "report_ref": "PRAGUE-FIR-2026-0371", "topic": "archive relocation", "text": "Embassy leadership has ordered the consular archive moved to the Karlovy Vary consulate before 15 November to reduce exposure to Czech authorities.", "sub_source": "embassy administrative officer"},
+    {"record_id": "XS-0302", "source_id": "LIAISON-CZ", "source_desc": "Czech liaison service reporting", "date": "2026-10-11", "report_ref": "LIAISON-BIS-2026-118", "topic": "personnel", "text": "Counsellor Gromov has been recalled to Moscow and will depart Prague in late October 2026.", "sub_source": "liaison technical collection"},
+    {"record_id": "XS-0303", "source_id": "S-HALYARD", "source_desc": "GS/HALYARD, separate Station asset, Russian trade mission", "date": "2026-10-20", "report_ref": "PRAGUE-FIR-2026-0390", "topic": "visa policy", "text": "A consular clerk told HALYARD that Schengen visa handling rules at the embassy are unchanged since the summer and Moscow has sent nothing new.", "sub_source": "consular clerk"},
+    {"record_id": "XS-0304", "source_id": "S-NOTIONAL-3", "source_desc": "Partner-service HUMINT report", "date": "2026-10-24", "report_ref": "PARTNER-2026-5521", "topic": "cyber unit", "text": "No information available on new technical staff at the Russian embassy in Prague.", "sub_source": "unknown"}
+  ],
+
+  "ci_surveillance": [
+    {"record_id": "CI-0501", "asset_id": "A-017", "date": "2026-10-13", "start": "2026-10-13T18:15:00", "end": "2026-10-13T18:40:00", "location": "Old Town Square to Můstek", "observation": "Station countersurveillance team observed an unidentified male, approx. 40, dark jacket, following the asset on foot from Old Town Square toward Můstek for roughly 20 minutes. Individual broke off at Můstek metro."},
+    {"record_id": "CI-0502", "asset_id": "A-017", "date": "2026-10-27", "start": "2026-10-27T18:00:00", "end": "2026-10-27T19:00:00", "location": "Anděl to Vyšehrad", "observation": "Countersurveillance team covered the asset's route from Anděl toward Vyšehrad. No surveillance indicators observed."}
+  ],
+
+  "users": [
+    {"user_id": "u.vo", "name": "Validation Officer (VO)", "role": "validation_officer", "compartments": ["A-017", "A-022"]},
+    {"user_id": "u.ci", "name": "CI Officer", "role": "validation_officer", "compartments": ["A-017"]},
+    {"user_id": "u.co", "name": "Case Officer (CO) for A-017", "role": "case_officer", "compartments": ["A-017"]},
+    {"user_id": "u.cmo", "name": "Collection Management Officer (CMO)", "role": "cmo", "compartments": ["A-017", "A-022"]},
+    {"user_id": "u.cos", "name": "Chief of Station (COS)", "role": "chief_of_station", "compartments": ["A-017", "A-022"]},
+    {"user_id": "u.co22", "name": "Case Officer for A-022", "role": "case_officer", "compartments": ["A-022"]}
+  ]
+}

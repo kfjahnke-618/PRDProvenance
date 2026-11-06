@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% block title %}Network view{% endblock %}
+{% block body %}
+<h1>Station network view <span class="muted small">cross-asset alignment (M10)</span></h1>
+<p class="note">{{ r.caveat }}</p>
+<p class="muted small">{{ r.items_considered }} reporting items considered from your compartments ({{ me.compartments|join(', ') }}) and other-source holdings.</p>
+{% set repeated = r.pairs|selectattr('count', 'ge', 2)|list %}
+{% if repeated %}<h2>Repeated alignment between sources</h2>
+<div class="card"><table><tr><th>Sources</th><th>Stories in common</th><th>Note</th></tr>
+{% for pr in repeated %}<tr><td><b>{{ pr.sources|join(' ↔ ') }}</b></td><td>{{ pr.count }} ({{ pr.clusters|join(', ') }})</td><td class="small">{{ pr.note }}</td></tr>{% endfor %}
+</table></div>{% endif %}
+<h2>Stories reported by more than one source</h2>
+{% for c in r.clusters %}
+<div class="card">
+ <b>{{ c.cluster_id }}</b> · sources {{ c.sources|join(', ') }} · first reported {{ c.first_reported }} by {{ c.first_source }} · span {{ c.span_days }} day(s)
+ {% if c.indicators %}<ul class="small">{% for i in c.indicators %}<li>{{ i }}</li>{% endfor %}</ul>{% endif %}
+ <table><tr><th>Date</th><th>Source</th><th>Item</th><th>Reference</th><th>Text</th></tr>
+ {% for m in c.members %}<tr><td>{{ m.date }}</td><td>{{ m.source }}<div class="muted small">{{ m.kind }}</div></td><td><code>{{ m.item_id }}</code></td><td class="small">{{ m.ref }}</td><td class="small">{{ m.text }}</td></tr>{% endfor %}
+ </table>
+</div>
+{% else %}<div class="card muted">No story is reported by more than one source.</div>{% endfor %}
+{% endblock %}

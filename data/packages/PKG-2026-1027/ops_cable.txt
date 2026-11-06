@@ -1,0 +1,15 @@
+CLASSIFICATION: SYNTHETIC // TRAINING USE ONLY
+CABLE: PRAGUE-OPS-2026-0401
+DATE: 2026-10-28
+FROM: PRAGUE STATION
+SUBJECT: GS/AMBERLINE (A-017) MEETING OF 27 OCTOBER 2026
+ASSET: A-017
+MEETING DATE: 2026-10-27
+MEETING SITE: SH-VINOHRADY
+
+1. SUMMARY: C/O met GS/AMBERLINE at SH-VINOHRADY from 1910 to 2040 local on 27 October 2026.
+2. ASSET STATED they left their personal phone at home in Dejvice at approximately 1720 before beginning their route.
+3. ASSET STATED they traveled by tram to Anděl, walked south toward Vyšehrad, and then took the tram to Náměstí Míru before walking to the safe house.
+4. ASSET STATED they observed no surveillance during the route.
+5. C/O OBSERVATION: Asset arrived ten minutes late and explained that a tram was delayed.
+6. NEXT MEETING: To be arranged through the standard signal.

@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block title %}{{ pkg.package_id }}{% endblock %}
+{% block head %}{% if running %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block body %}
+<h1>{{ pkg.package_id }} <span class="muted small">asset {{ pkg.asset_id }} · meeting {{ pkg.meeting_date or '—' }}</span></h1>
+<div class="card">
+<h2 style="margin-top:0">Validation reads</h2>
+{% if can_run %}
+<form method="post" action="{{ url_for('start_run', package_id=pkg.package_id) }}" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+ <select name="mode" style="width:auto"><option value="">Agent: {{ agent_mode }} (auto)</option><option value="claude">Claude (API key)</option><option value="claude_code">Claude (your Claude Code login)</option><option value="offline">Offline rule-based</option></select>
+ <button class="btn">Run validation read</button>
+</form>{% endif %}
+<table style="margin-top:10px"><tr><th>Run</th><th>Mode</th><th>Status</th><th>Started</th><th>Duration</th><th></th></tr>
+{% for r in runs %}<tr><td>{{ r.run_id }}</td><td>{{ r.mode }}</td><td>{{ r.status }}{% if r.error %}<div class="small" style="color:var(--disc)">{{ r.error }}</div>{% endif %}</td>
+<td class="small">{{ r.started_at }} by {{ r.started_by }}</td><td>{{ r.duration_s or '' }}{% if r.duration_s %}s{% endif %}</td>
+<td>{% if can_view_packet and r.status != 'running' %}<a class="btn secondary" href="{{ url_for('run_view', run_id=r.run_id) }}">Evidence packet</a>{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">No validation reads yet.</td></tr>{% endfor %}</table>
+{% if running %}<p class="muted small">A read is running; this page refreshes every 3 seconds.</p>{% endif %}
+</div>
+<h2>Original documents (read-only)</h2>
+{% for d in docs %}<div class="card"><b>{{ d.doc_type.replace('_',' ') }}</b> · {{ d.filename }} · {{ d.doc_ref or '' }} · <a href="{{ url_for('document', doc_id=d.doc_id) }}">numbered view</a>
+<div class="quote" style="margin-top:8px">{{ d.raw_text }}</div></div>{% endfor %}
+{% endblock %}

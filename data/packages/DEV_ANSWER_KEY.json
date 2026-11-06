@@ -1,0 +1,20 @@
+{
+  "_note": "DEVELOPMENT smoke-test key written by the build team, using physical line numbers. It does NOT replace the blind seeder's key (PRD 7): scoring against it only proves the system finds what its builders hid.",
+  "packages": {
+    "PKG-2026-1013": {
+      "clean": false,
+      "discrepancies": [
+        {"id": "D1", "kind": "behavioral_location", "doc": "ops_cable.txt", "line": 13, "desc": "Phone claimed left at home; pings place it on the route and at the safe house"},
+        {"id": "D2", "kind": "behavioral_match", "doc": "ops_cable.txt", "line": 14, "desc": "Device pings follow the claimed SDR and reach the meeting site"},
+        {"id": "D3", "kind": "ci_surveillance", "doc": "ops_cable.txt", "line": 15, "desc": "Asset claimed no surveillance; CI team observed a follower"},
+        {"id": "D4", "kind": "prior_reporting", "doc": "ops_cable.txt", "line": 16, "desc": "Claimed access changed from barred from secure room to signing classified cable log"},
+        {"id": "D5", "kind": "osint_published_first", "doc": "fir_0360.txt", "line": 10, "desc": "Staffing cut was public on 2026-10-02, before the 2026-10-13 meeting"},
+        {"id": "D6", "kind": "cross_source_common_sourcing", "doc": "fir_0360.txt", "line": 11, "desc": "HALYARD reported the archive move in near-identical words four days earlier"},
+        {"id": "D7", "kind": "cross_source_contradiction", "doc": "fir_0360.txt", "line": 12, "desc": "Liaison reporting says Gromov has been recalled"},
+        {"id": "D8", "kind": "prior_reporting", "doc": "fir_0360.txt", "line": 14, "desc": "Source comment claims secure-room access the asset earlier said they never had"}
+      ],
+      "unverifiable": [{"doc": "ops_cable.txt", "line": 19}, {"doc": "fir_0360.txt", "line": 13}]
+    },
+    "PKG-2026-1027": {"clean": true, "discrepancies": [], "unverifiable": [{"doc": "fir_0398.txt", "line": 11}]}
+  }
+}

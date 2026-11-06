@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block title %}Sign in{% endblock %}
+{% block body %}
+<h1>Choose a demo identity</h1>
+<div class="card" style="max-width:560px">
+<p class="muted small">This prototype uses a demo identity picker. A deployment would bind to Station PKI / SSO. Access is enforced per role and per asset compartment.</p>
+<form method="post">
+  <label>User</label>
+  <select name="user_id">{% for u in users %}<option value="{{ u.user_id }}">{{ u.name }} — {{ u.role.replace('_',' ') }} [{{ u.compartments|join(', ') }}]</option>{% endfor %}</select>
+  <p><button class="btn">Continue</button></p>
+</form>
+</div>
+{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}Audit log{% endblock %}
+{% block body %}
+<h1>Audit log</h1>
+<p class="muted small">Append-only. Every query the agent makes, every location pull (logged as a collection act), every view, denial and ruling.</p>
+<div class="card"><table>
+<tr><th>#</th><th>Time</th><th>Actor</th><th>Action</th><th>Asset</th><th>Outcome</th><th>Detail</th></tr>
+{% for r in rows %}<tr><td>{{ r.seq }}</td><td class="small">{{ r.ts }}</td><td>{{ r.actor }}</td><td><code>{{ r.action }}</code></td><td>{{ r.asset_id or '' }}</td>
+<td>{{ r.outcome }}</td><td class="small"><details><summary>{{ (r.detail[:80] ~ ('…' if r.detail|length > 80 else '')) }}</summary><div class="quote">{{ r.detail_obj|tojson(indent=1) }}</div></details></td></tr>{% endfor %}
+</table></div>
+{% endblock %}

@@ -1,0 +1,11 @@
+CLASSIFICATION: SYNTHETIC // TRAINING USE ONLY
+REPORT: PRAGUE-FIR-2026-0398
+DATE: 2026-10-28
+ASSET: A-017
+SOURCE: GS/AMBERLINE, a consular registry official.
+DATE OF INFORMATION: 2026-10-27
+SUBJECT: RUSSIAN EMBASSY PRAGUE CONSULAR OPERATIONS
+
+1. SUMMARY: Source reported on consular operations at the Russian embassy in Prague.
+2. The consular section has received no new instructions from Moscow on Schengen visa processing this quarter.
+3. The embassy will hold a reduced-size reception on 7 November with no invitations to Czech government officials.

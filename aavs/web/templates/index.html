@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block title %}Packages{% endblock %}
+{% block body %}
+<h1>Meeting packages</h1>
+<p class="muted small">Agent mode: <b>{{ agent_mode }}</b>{% if agent_mode == 'offline' %} (no Anthropic API key; deterministic rule-based demo planner){% endif %} · OSINT backend: <b>{{ osint_backend }}</b></p>
+<div class="card">
+<table>
+<tr><th>Package</th><th>Asset</th><th>Meeting</th><th>Uploaded</th><th>Validation reads</th></tr>
+{% for p in packages %}
+<tr><td><a href="{{ url_for('package', package_id=p.package_id) }}">{{ p.package_id }}</a></td>
+<td>{{ p.cryptonym }} ({{ p.asset_id }})</td><td>{{ p.meeting_date or '' }}</td><td class="small">{{ p.uploaded_at }} by {{ p.uploaded_by }}</td>
+<td class="small">{% for r in p.runs %}{{ r.run_id }} · {{ r.status }}{% if r.duration_s %} · {{ r.duration_s }}s{% endif %}<br>{% else %}<span class="muted">none yet</span>{% endfor %}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">No packages in your compartments.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

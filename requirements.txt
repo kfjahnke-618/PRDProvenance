@@ -1,0 +1,4 @@
+anthropic>=1.0
+claude-agent-sdk>=0.2
+flask>=3.0
+pytest>=8.0

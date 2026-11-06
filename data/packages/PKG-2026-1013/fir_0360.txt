@@ -1,0 +1,14 @@
+CLASSIFICATION: SYNTHETIC // TRAINING USE ONLY
+REPORT: PRAGUE-FIR-2026-0360
+DATE: 2026-10-14
+ASSET: A-017
+SOURCE: GS/AMBERLINE, a consular registry official with claimed direct access.
+DATE OF INFORMATION: 2026-10-13
+SUBJECT: RUSSIAN EMBASSY PRAGUE STAFFING AND ARCHIVE DECISIONS
+
+1. SUMMARY: Source reported on staffing, archive, and personnel decisions at the Russian embassy in Prague.
+2. Moscow has ordered the Russian embassy in Prague to reduce its diplomatic staff by twelve positions by 30 November 2026.
+3. Embassy leadership has ordered the consular archive moved to the Karlovy Vary consulate general before 15 November to reduce exposure to Czech authorities.
+4. Counsellor Gromov will remain in Prague as deputy chief of mission through mid-2027.
+5. Two technical specialists from a Moscow-based cyber unit arrived at the embassy in early October under second secretary cover.
+6. SOURCE COMMENT: Source said they saw the staffing instruction cable personally while logging it in the secure communications room.

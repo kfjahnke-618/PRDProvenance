@@ -1,0 +1,165 @@
+"""Evidence-packet guardrails (PRD M7, 5.4, 8, 9.5).
+
+The planner only *proposes* findings. ``finalize`` decides what reaches the
+officer, enforcing in code (not in the prompt):
+
+  G1  no characterization of the asset - forbidden labels are redacted;
+  G2  every flag / corroboration must cite records that a tool actually returned
+      for that claim in this run; otherwise it is downgraded to UNCHECKED;
+  G3  a claim with no successful external check is UNCHECKED, never clean;
+      prior reporting alone can never corroborate (PRD 8);
+  --  deterministic discrepancy signals from tools are never silently dropped;
+  --  failed / denied checks are listed as "not completed".
+"""
+import json
+import re
+import uuid
+
+from .db import app_tx
+from .tools import CHECK_TYPES, EXTERNAL_CHECKS
+
+FLAG_STATUSES = {"DISCREPANCY", "SIGNIFICANT_MATCH"}
+
+FORBIDDEN = re.compile(
+    r"\b(un)?reliab\w*|\bfabricat\w*|\bdouble[- ]agent\w*|\btrustworth\w*|\buntrustworth\w*|\bcompromised\b|"
+    r"\bliar\b|\blying\b|\bdeceptive\b|\bhostile[- ]controlled\b|\bgenuine asset\b|\bclean asset\b", re.I)
+
+
+def _results_for(run_id, claim_id):
+    with app_tx() as c:
+        rows = c.execute("SELECT * FROM check_results WHERE run_id=? AND claim_id=? ORDER BY created_at",
+                         (run_id, claim_id)).fetchall()
+    for r in rows:
+        r["records"] = json.loads(r["records"])
+        r["signals"] = json.loads(r["signals"])
+        r["params"] = json.loads(r["params"])
+    return rows
+
+
+def _scrub(text: str, notes: list) -> str:
+    if FORBIDDEN.search(text or ""):
+        notes.append("G1: characterization of the asset removed from agent text; only the officer rules on the asset.")
+        return FORBIDDEN.sub("[characterization removed]", text)
+    return text
+
+
+def finalize(run_id: str, claim: dict, proposal: dict | None, mode: str) -> dict:
+    notes = []
+    results = _results_for(run_id, claim["claim_id"])
+    by_id = {r["result_id"]: r for r in results}
+    not_completed = [f"{r['check_type']} ({r['status']}): {r['error']}" for r in results if r["status"] in ("error", "denied")]
+    selected = [{"result_id": r["result_id"], "check": r["check_type"], "reason": r["reason"], "status": r["status"],
+                 "records_returned": len(r["records"])} for r in results]
+
+    if claim["needs_clarification"]:
+        status, summary, evidence = "NEEDS_CLARIFICATION", claim["clarification_reason"] or "Ambiguous claim.", []
+        uncertainties = ["Referred for human clarification before any check is run."]
+    elif proposal is None:
+        status, summary, evidence = "UNCHECKED", "The agent did not complete a finding for this claim.", []
+        uncertainties = ["Agent produced no finding; treat as unchecked."]
+        notes.append("G3: no finding proposed - recorded as UNCHECKED.")
+    else:
+        status = proposal["status"]
+        summary = _scrub(proposal.get("summary", ""), notes)
+        uncertainties = [_scrub(u, notes) for u in proposal.get("uncertainties", [])]
+        not_completed += [x for x in proposal.get("checks_not_completed", []) if x not in not_completed]
+
+        # G2: keep only evidence that points at a real record returned for this claim.
+        evidence = []
+        for e in proposal.get("evidence", []):
+            r = by_id.get(e.get("result_id"))
+            rec = next((x for x in (r["records"] if r else []) if str(x.get("record_id")) == str(e.get("record_id"))), None)
+            if not rec:
+                notes.append(f"G2: dropped citation {e.get('result_id')}/{e.get('record_id')} - no such record was returned for this claim.")
+                continue
+            evidence.append({"result_id": r["result_id"], "check": r["check_type"], "record_id": rec["record_id"],
+                             "excerpt": _scrub(e.get("excerpt", ""), notes), "record": rec})
+
+        if status in FLAG_STATUSES | {"CORROBORATED"} and not evidence:
+            notes.append(f"G2: agent proposed {status} without tool evidence; shown as UNCHECKED (the model never raises a flag on its own).")
+            status = "UNCHECKED"
+        if status == "CORROBORATED":
+            external = [e for e in evidence if e["check"] in EXTERNAL_CHECKS]
+            if not external:
+                notes.append("G3: prior reporting alone cannot corroborate a claim; shown as UNCHECKED.")
+                status = "UNCHECKED"
+            # Near-identical reporting from another source is never corroboration (PRD 8, M6).
+            common = {rid for r in results for s in r["signals"] if s["type"] == "possible_common_sourcing" for rid in s["record_ids"]}
+            if status == "CORROBORATED" and common & {e["record_id"] for e in evidence}:
+                notes.append("M6: corroboration rested on a report in near-identical wording from another source; "
+                             "shown as SIGNIFICANT_MATCH (possible common sourcing), not corroboration.")
+                status = "SIGNIFICANT_MATCH"
+                uncertainties.append("The agreeing source may share a sub-source with the asset, or both may be fed by the same service.")
+
+        # Tool-raised discrepancy signals must surface even if the planner missed them.
+        sig_disc = [(r, s) for r in results for s in r["signals"] if s["severity"] == "discrepancy" and s["record_ids"]]
+        if sig_disc and status not in ("DISCREPANCY",):
+            for r, s in sig_disc:
+                rec_by = {str(x.get("record_id")): x for x in r["records"]}
+                for rid in s["record_ids"]:
+                    if rid in rec_by and not any(e["record_id"] == rid for e in evidence):
+                        evidence.append({"result_id": r["result_id"], "check": r["check_type"], "record_id": rid,
+                                         "excerpt": s["text"][:300], "record": rec_by[rid]})
+            notes.append(f"Tool signal(s) {', '.join(s['type'] for _, s in sig_disc)} reported a discrepancy that the planner "
+                         f"had marked {status}; raised as DISCREPANCY for officer review.")
+            summary = (summary + " " if summary else "") + " ".join(s["text"] for _, s in sig_disc)
+            status = "DISCREPANCY"
+
+        ok_external = [r for r in results if r["check_type"] in EXTERNAL_CHECKS and r["status"] == "ok"]
+        if status == "UNCHECKED" and not ok_external:
+            uncertainties.append("No external check returned records for this claim.")
+
+    if claim.get("extraction_notes"):
+        uncertainties.insert(0, "From the claim itself: " + claim["extraction_notes"])
+    if mode == "offline":
+        notes.append("Produced by the OFFLINE rule-based planner (no Claude API key); demo mode.")
+
+    finding = {
+        "finding_id": f"F-{uuid.uuid4().hex[:8]}", "run_id": run_id, "claim_id": claim["claim_id"], "status": status,
+        "is_flag": int(status in FLAG_STATUSES), "summary": summary, "evidence": evidence,
+        "checks_selected": {"why": (proposal or {}).get("why_checks_selected", ""), "checks": selected,
+                            # Choosing checks is the planner's judgment; show what it left out so the
+                            # officer can order more (PRD 5.2, feedback on "objective" compilation).
+                            "not_selected": [k for k in CHECK_TYPES if k not in {r["check_type"] for r in results}]},
+        "checks_not_completed": not_completed, "uncertainties": uncertainties, "guardrail_notes": notes,
+    }
+    with app_tx() as c:
+        c.execute("INSERT INTO findings (finding_id, run_id, claim_id, status, is_flag, summary, evidence, checks_selected,"
+                  " checks_not_completed, uncertainties, guardrail_notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                  (finding["finding_id"], run_id, claim["claim_id"], status, finding["is_flag"], summary,
+                   json.dumps(evidence, ensure_ascii=False, default=str), json.dumps(finding["checks_selected"], ensure_ascii=False),
+                   json.dumps(not_completed, ensure_ascii=False), json.dumps(uncertainties, ensure_ascii=False),
+                   json.dumps(notes, ensure_ascii=False)))
+    return finding
+
+
+def load_packet(run_id: str) -> dict:
+    """Assemble the full evidence packet for the officer (raw records included)."""
+    with app_tx() as c:
+        run = c.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        claims = c.execute("SELECT cl.*, d.filename, d.doc_type, d.doc_ref FROM claims cl JOIN documents d ON d.doc_id = cl.doc_id "
+                           "WHERE cl.run_id=? ORDER BY d.doc_type DESC, cl.line_no", (run_id,)).fetchall()
+        findings = {f["claim_id"]: f for f in c.execute("SELECT * FROM findings WHERE run_id=?", (run_id,)).fetchall()}
+        disp = c.execute("SELECT * FROM dispositions WHERE finding_id IN (SELECT finding_id FROM findings WHERE run_id=?) "
+                         "ORDER BY disposition_id", (run_id,)).fetchall()
+    latest = {}
+    for d in disp:
+        d["release_to"] = json.loads(d["release_to"])
+        latest.setdefault(d["finding_id"], []).append(d)
+    items = []
+    for cl in claims:
+        f = findings.get(cl["claim_id"])
+        if f:
+            for k in ("evidence", "checks_selected", "checks_not_completed", "uncertainties", "guardrail_notes"):
+                f[k] = json.loads(f[k])
+            f["dispositions"] = latest.get(f["finding_id"], [])
+        cl["places"] = json.loads(cl["places"] or "[]")
+        items.append({"claim": cl, "finding": f})
+    order = {"DISCREPANCY": 0, "SIGNIFICANT_MATCH": 1, "NEEDS_CLARIFICATION": 2, "UNCHECKED": 3, "CORROBORATED": 4}
+    items.sort(key=lambda i: (order.get(i["finding"]["status"] if i["finding"] else "UNCHECKED", 9),
+                              i["claim"]["doc_type"] != "OPS_CABLE", i["claim"]["line_no"]))
+    counts = {}
+    for i in items:
+        s = i["finding"]["status"] if i["finding"] else "UNCHECKED"
+        counts[s] = counts.get(s, 0) + 1
+    return {"run": run, "items": items, "counts": counts}

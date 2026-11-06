@@ -1,0 +1,20 @@
+CLASSIFICATION: SYNTHETIC // TRAINING USE ONLY
+CABLE: PRAGUE-OPS-2026-0352
+DATE: 2026-10-14
+FROM: PRAGUE STATION
+SUBJECT: GS/AMBERLINE (A-017) MEETING OF 13 OCTOBER 2026
+ASSET: A-017
+MEETING DATE: 2026-10-13
+MEETING SITE: SH-VINOHRADY
+
+1. SUMMARY: C/O met GS/AMBERLINE at SH-VINOHRADY from 1905 to 2050 local on 13 October 2026.
+2. MEETING ARRANGEMENTS: The meeting was set at the previous meeting on 29 September using the standard schedule.
+3. ASSET STATED they left the embassy at approximately 1700 and went directly home to Dejvice to change clothes.
+4. ASSET STATED they left their personal phone at home in Dejvice at approximately 1740 before beginning their route, as is their standard practice.
+5. ASSET STATED they ran a surveillance detection route on foot and by tram from Hradčanská through Letná Park to Old Town Square, then by metro from Můstek to Náměstí Míru, arriving at the safe house at 1905.
+6. ASSET STATED they observed no surveillance at any point during the route.
+7. ASSET STATED they were promoted on 1 October to deputy head of the consular registry and now sign for the classified cable log in the secure communications room.
+8. C/O OBSERVATION: Asset arrived on time, appeared relaxed, and was dressed appropriately for cover.
+9. C/O OBSERVATION: Asset requested a payment increase in light of the new position.
+10. ASSET STATED that a newly arrived second secretary named Lebedev is probably a GRU officer, based on his unusual working hours.
+11. NEXT MEETING: 27 October 2026, SH-VINOHRADY, 1900.
