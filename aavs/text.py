@@ -37,3 +37,21 @@ def jaccard(a: str, b: str) -> float:
     if not ta or not tb:
         return 0.0
     return round(len(ta & tb) / len(ta | tb), 3)
+
+
+# Words every report about this target shares; they say nothing about whether two texts carry the same
+# information, so they are ignored when deciding whether an article "already published" a claim.
+DOMAIN_STOP = {fold(t)[:6] for t in """russia russian russians embassy embassies prague praha czech czechia moscow
+ruska ruske ruskeho ruskem velvyslanectvi velvyslanectví ambasada ambasáda moskva moskvy diplomatic mission
+january february march april may june july august september october november december
+leden unor brezen duben kveten cerven cervenec srpen zari rijen listopad prosinec 2024 2025 2026 2027
+report reports reported reporting according sources source said will would""".split()}
+
+
+def distinctive_match(claim: str, other: str) -> tuple[int, float]:
+    """(number, share) of the claim's distinctive content words found in the other text."""
+    tc = {t for t in tokens(claim) if t not in DOMAIN_STOP and not t.isdigit()}
+    if not tc:
+        return 0, 0.0
+    hit = tc & tokens(other)
+    return len(hit), round(len(hit) / len(tc), 3)

@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 
 from . import audit, config
 from .db import app_tx, holdings_conn_readonly
-from .text import fold, jaccard, overlap
+from .text import distinctive_match, fold, jaccard, overlap
 
 CHECK_TYPES = {
     "location_records": "Cell-tower / device location holdings for the asset's OWN devices, limited to the claim's time window.",
@@ -334,13 +334,23 @@ def _open_source(claim, params):
             score = max(score, overlap(hay, a.get("_query") or query) * 0.9)
         if score < 0.3:
             continue
+        q_used = a.get("_query") or query
         a = {k: v for k, v in a.items() if k not in ("article_id", "_query")}
         a["overlap_with_claim"] = score
+        # Strength of the match on the claim's distinctive words (generic target vocabulary ignored),
+        # measured against the claim and against the query actually sent for this result's language.
+        best = max((distinctive_match(t, hay) for t in (claim["text"], q_used)), key=lambda m: (m[0], m[1]))
+        a["distinctive_words_matched"], a["distinctive_share"] = best
         a["published_before_report"] = bool(a.get("published")) and a["published"] < report_date
         records.append(a)
     records.sort(key=lambda r: (r.get("published") or "9999"))
     signals = []
-    before = [r for r in records if r["published_before_report"] and r["overlap_with_claim"] >= 0.45]
+    # Flag only on a specific match: >= 3 distinctive words and >= 45% of them, or (for a short query)
+    # every one of at least 2 distinctive words.
+    def specific(r):
+        n, share = r["distinctive_words_matched"], r["distinctive_share"]
+        return (n >= 3 and share >= 0.45) or (n >= 2 and share == 1.0)
+    before = [r for r in records if r["published_before_report"] and specific(r)]
     after = [r for r in records if r.get("published") and not r["published_before_report"]]
     undated = [r for r in records if not r.get("published")]
     if before:
@@ -348,7 +358,7 @@ def _open_source(claim, params):
         signals.append({"type": "published_before_report", "severity": "discrepancy",
                         "record_ids": [r["record_id"] for r in before],
                         "text": f"Earliest similar public report: {first['outlet']} on {first['published']} "
-                                f"({first['overlap_with_claim']:.0%} overlap), before the asset reported it on {report_date}. "
+                                f"({first['distinctive_words_matched']} distinctive words, {first['distinctive_share']:.0%} of the claim's), before the asset reported it on {report_date}. "
                                 "This challenges unique access; a publication date informs but does not settle the question "
                                 "(an adversary can leak information first)."})
     if after:
