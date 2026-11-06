@@ -1,6 +1,0 @@
-{% extends "base.html" %}{% block title %}{{ d.filename }}{% endblock %}
-{% block body %}
-<h1>{{ d.doc_type.replace('_',' ') }} · {{ d.filename }} <span class="muted small">{{ d.doc_ref or '' }} · read-only original</span></h1>
-<div class="card"><table class="lines">{% for l in d.lines %}<tr id="L{{ l.line_no }}" class="{{ 'hl' if hl == l.line_no else '' }}"><td class="n">{{ l.line_no }}</td><td>{{ l.text }}</td></tr>{% endfor %}</table></div>
-<p><a href="{{ url_for('package', package_id=d.package_id) }}">← back to package</a></p>
-{% endblock %}

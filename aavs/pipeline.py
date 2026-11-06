@@ -11,14 +11,18 @@ from .ingest import package_documents
 from .packet import finalize
 
 
-def run_validation(user: dict, package_id: str, mode: str | None = None) -> str:
+def new_run_id() -> str:
+    return f"RUN-{uuid.uuid4().hex[:8]}"
+
+
+def run_validation(user: dict, package_id: str, mode: str | None = None, run_id: str | None = None) -> str:
     with app_tx() as c:
         pkg = c.execute("SELECT * FROM packages WHERE package_id=?", (package_id,)).fetchone()
     if not pkg:
         raise ValueError(f"No package {package_id}")
     access.require(user, "run_validation", pkg["asset_id"])
     mode = mode or config.resolve_agent_mode()
-    run_id = f"RUN-{uuid.uuid4().hex[:8]}"
+    run_id = run_id or new_run_id()
     t0 = time.time()
     with app_tx() as c:
         c.execute("INSERT INTO runs (run_id, package_id, started_by, mode, status) VALUES (?,?,?,?,?)",

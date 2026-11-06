@@ -46,7 +46,7 @@ def released_for(user: dict) -> list[dict]:
     access.require(user, "view_released")
     if not user["compartments"]:
         return []
-    q = ("SELECT d.*, f.status, f.claim_id, cl.text AS claim_text, cl.asset_id, cl.line_no, doc.filename, doc.doc_ref "
+    q = ("SELECT d.*, f.status, f.claim_id, cl.text AS claim_text, cl.asset_id, cl.line_no, cl.package_id, doc.filename, doc.doc_ref "
          "FROM dispositions d JOIN findings f ON f.finding_id=d.finding_id JOIN claims cl ON cl.claim_id=f.claim_id "
          "JOIN documents doc ON doc.doc_id=cl.doc_id "
          f"WHERE cl.asset_id IN ({','.join('?' * len(user['compartments']))}) "

@@ -37,6 +37,18 @@ python -m aavs.web.app             # web UI on http://127.0.0.1:5050
 pytest -q                          # acceptance (M1–M10), guardrail and agent tests; no API key needed
 ```
 
+### The workspace
+
+One screen for the validation officer: meeting packages on the left, the claim queue in the middle (filter by
+status, search, review progress), and the selected claim's evidence on the right. The right side shows the cable
+line in context, evidence records, a map of cited phone pings against the places the asset named, how the agent
+chose its checks, and a docked ruling composer that moves to the next open flag after each ruling. Case Officers
+and the CMO see only released rulings; the Chief of Station also gets the network view and audit log. Light and
+dark mode follow the system; it works down to phone width.
+
+Keyboard: `j`/`k` next/previous claim · `/` search · `1` `2` `3` confirm/dismiss/more validation · `r` write the
+reason · `⌘↵` record · `o` open the source document · `?` all shortcuts.
+
 ### Claude without an API key (your Claude Code login)
 
 Sign the Claude Code CLI into your Claude account once, then run in `claude_code` mode. AAVS drives Claude
