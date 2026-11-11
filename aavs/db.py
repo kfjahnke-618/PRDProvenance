@@ -12,6 +12,7 @@ Two databases, deliberately separate (Guardrail 6, PRD 5.6):
 """
 import json
 import sqlite3
+from pathlib import Path
 from contextlib import contextmanager
 
 from . import config
@@ -145,13 +146,49 @@ def init_app_db():
         c.executescript(APP_SCHEMA)
 
 
-def build_holdings(holdings_json, press_json):
-    """(Re)build the synthetic holdings database from the JSON source files."""
+HOLDINGS_LISTS = {   # list name -> id field
+    "assets": "asset_id", "devices": "device_id", "places": "place_id", "location_pings": "ping_id",
+    "prior_reporting": "record_id", "cross_source_reporting": "record_id", "ci_surveillance": "record_id",
+    "users": "user_id",
+}
+
+
+def merge_holdings(h: dict, p: dict, extra: dict) -> list[str]:
+    """Add a seeder's extra records (blind test) to the base holdings. Returns problems found."""
+    problems = []
+    for name, idf in HOLDINGS_LISTS.items():
+        have = {r[idf] for r in h.get(name, [])}
+        for r in extra.get(name, []):
+            if r.get(idf) in have:
+                problems.append(f"{name}: duplicate id {r.get(idf)}")
+                continue
+            have.add(r.get(idf))
+            h.setdefault(name, []).append(r)
+    have = {a["article_id"] for a in p["articles"]}
+    for a in extra.get("press_articles", []):
+        if a.get("article_id") in have:
+            problems.append(f"press_articles: duplicate id {a.get('article_id')}")
+            continue
+        have.add(a.get("article_id"))
+        p["articles"].append(a)
+    unknown = set(extra) - set(HOLDINGS_LISTS) - {"press_articles", "_note"}
+    if unknown:
+        problems.append(f"unknown sections ignored: {', '.join(sorted(unknown))}")
+    return problems
+
+
+def build_holdings(holdings_json, press_json, extra_json=None):
+    """(Re)build the synthetic holdings database from the JSON source files, plus an optional
+    overlay of extra records supplied by the blind-test seeder."""
     config.INSTANCE_DIR.mkdir(parents=True, exist_ok=True)
     if config.HOLDINGS_DB.exists():
         config.HOLDINGS_DB.unlink()
     h = json.loads(holdings_json.read_text())
     p = json.loads(press_json.read_text())
+    if extra_json:
+        problems = merge_holdings(h, p, json.loads(Path(extra_json).read_text()))
+        if any("duplicate" in x for x in problems):
+            raise ValueError("Holdings overlay has duplicate ids: " + "; ".join(problems))
     conn = sqlite3.connect(config.HOLDINGS_DB)
     conn.executescript(HOLDINGS_SCHEMA)
     ins = lambda t, rows, cols: conn.executemany(  # noqa: E731

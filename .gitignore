@@ -6,3 +6,8 @@ __pycache__/
 .pytest_cache/
 .claude/
 .DS_Store
+
+# Blind test materials must never be committed (docs/BLIND_TEST_GUIDE.md)
+aavs-blind/
+answer_key*.json
+holdings_extra*.json

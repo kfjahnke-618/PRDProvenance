@@ -18,8 +18,9 @@ from .packet import load_packet
 from .pipeline import run_validation
 
 
-def cmd_init(_args):
-    h = db.build_holdings(config.SYNTHETIC_DIR / "holdings.json", config.SYNTHETIC_DIR / "press_corpus.json")
+def cmd_init(args):
+    extra = getattr(args, "holdings_extra", None)
+    h = db.build_holdings(config.SYNTHETIC_DIR / "holdings.json", config.SYNTHETIC_DIR / "press_corpus.json", extra)
     if config.APP_DB.exists():
         config.APP_DB.unlink()
     db.init_app_db()
@@ -29,6 +30,14 @@ def cmd_init(_args):
         c.executemany("INSERT INTO assets VALUES (?,?,?)",
                       [(a["asset_id"], a["cryptonym"], a["cover_position"]) for a in h["assets"]])
     print(f"Initialized {config.HOLDINGS_DB} (read-only holdings) and {config.APP_DB}.")
+
+
+def cmd_blind_check(args):
+    from .blind import check
+    ok, report = check(Path(args.packages), Path(args.key) if args.key else None,
+                       Path(args.holdings_extra) if args.holdings_extra else None, write_lines=args.write_lines)
+    print(report)
+    return 0 if ok else 1
 
 
 def cmd_load_samples(args):
@@ -137,7 +146,15 @@ def cmd_osint_probe(args):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="aavs")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("init").set_defaults(fn=cmd_init)
+    s = sub.add_parser("init")
+    s.add_argument("--holdings-extra", help="seeder's extra evidence records (JSON) merged into the synthetic holdings")
+    s.set_defaults(fn=cmd_init)
+    s = sub.add_parser("blind-check", help="validate seeded packages, answer key and holdings overlay before scoring")
+    s.add_argument("--packages", required=True)
+    s.add_argument("--key")
+    s.add_argument("--holdings-extra")
+    s.add_argument("--write-lines", action="store_true", help="write line_numbers.txt into each package folder")
+    s.set_defaults(fn=cmd_blind_check)
     s = sub.add_parser("load-samples")
     s.add_argument("--dir", default=str(config.PACKAGES_DIR))
     s.add_argument("--as-user", default="u.co")

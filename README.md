@@ -106,6 +106,9 @@ Station) or run `python -m aavs.cli network`.
 
 ## Blind test (PRD §7)
 
+**Full step-by-step for James, the seeder and Ryan: [docs/BLIND_TEST_GUIDE.md](docs/BLIND_TEST_GUIDE.md).** Check the seeder's files first with `python -m aavs.cli blind-check`; new meeting dates need their evidence records supplied with `init --holdings-extra`.
+
+
 The outside seeder edits copies of the packages, plants discrepancies, and writes an answer key using **physical
 line numbers** (see `data/packages/DEV_ANSWER_KEY.json` for the format). Then:
 
