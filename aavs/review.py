@@ -40,6 +40,29 @@ def dispose(user: dict, finding_id: str, decision: str, rationale: str, release_
               "release_to": release_to, "rationale": rationale}, asset_id=f["asset_id"], target=finding_id)
 
 
+def release(user: dict, finding_id: str, release_to: list[str]) -> None:
+    """Controlled dissemination as its own step (PRD 5.5): change who an existing ruling is released to.
+    The decision and rationale are copied server-side from the latest ruling, so releasing can never
+    alter what the officer ruled. Recorded as a new append-only entry and audited."""
+    f = _finding_with_asset(finding_id)
+    if not f:
+        raise ValueError("Unknown finding")
+    access.require(user, "dispose", f["asset_id"])
+    with app_tx() as c:
+        last = c.execute("SELECT * FROM dispositions WHERE finding_id=? ORDER BY disposition_id DESC LIMIT 1",
+                         (finding_id,)).fetchone()
+    if not last:
+        raise ValueError("A finding must be ruled on before it can be released.")
+    release_to = [r for r in RELEASABLE_ROLES if r in release_to]
+    if last["decision"] == "further_validation" and "case_officer" in release_to:
+        release_to.remove("case_officer")
+    with app_tx() as c:
+        c.execute("INSERT INTO dispositions (finding_id, decision, rationale, release_to, decided_by) VALUES (?,?,?,?,?)",
+                  (finding_id, last["decision"], last["rationale"], json.dumps(release_to), user["user_id"]))
+    audit.log(user["user_id"], "release", {"finding_id": finding_id, "release_to": release_to,
+              "previous": json.loads(last["release_to"])}, asset_id=f["asset_id"], target=finding_id)
+
+
 def released_for(user: dict) -> list[dict]:
     """Findings released to this user's role. Only the officer's ruling and the
     claim are shown - never raw location or CI records (Guardrail 5)."""

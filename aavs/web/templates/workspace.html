@@ -10,17 +10,14 @@
 <body>
 <div class="banner">Synthetic data · training and demonstration use only</div>
 <header class="topbar">
-  <div class="brand">
+  <button class="brand" data-view="home" aria-label="AAVS home">
     <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" class="brand-bg"/><path d="M9 22l7-13 7 13" class="brand-stroke"/><circle cx="16" cy="18" r="2" class="brand-dot"/></svg>
-    <div><b>AAVS</b><span>Asset Validation</span></div>
-  </div>
-  <div class="context" id="context"></div>
+    <span><b>AAVS</b><span>Asset Validation</span></span>
+  </button>
+  <nav class="nav" id="nav"></nav>
   <div class="top-actions" id="topActions"></div>
 </header>
-<div class="shell" id="shell">
-  <aside class="rail" id="rail"></aside>
-  <main class="stage" id="stage"></main>
-</div>
+<main class="stage" id="stage"></main>
 <div class="scrim" id="scrim" hidden></div>
 <div class="toast-host" id="toasts" aria-live="polite"></div>
 <script src="{{ url_for('static', filename='app.js') }}"></script>

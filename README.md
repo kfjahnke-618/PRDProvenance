@@ -37,17 +37,24 @@ python -m aavs.web.app             # web UI on http://127.0.0.1:5050
 pytest -q                          # acceptance (M1–M10), guardrail and agent tests; no API key needed
 ```
 
-### The workspace
+### The web app: a four-step workflow
 
-One screen for the validation officer: meeting packages on the left, the claim queue in the middle (filter by
-status, search, review progress), and the selected claim's evidence on the right. The right side shows the cable
-line in context, evidence records, a map of cited phone pings against the places the asset named, how the agent
-chose its checks, and a docked ruling composer that moves to the next open flag after each ruling. Case Officers
-and the CMO see only released rulings; the Chief of Station also gets the network view and audit log. Light and
-dark mode follow the system; it works down to phone width.
+The home screen lists meeting packages, each showing which step it is on and its next action. Opening a package
+walks the validation officer through:
 
-Keyboard: `j`/`k` next/previous claim · `/` search · `1` `2` `3` confirm/dismiss/more validation · `r` write the
-reason · `⌘↵` record · `o` open the source document · `?` all shortcuts.
+1. **Intake** – the Ops Cable and FIRs as filed, read-only, every line numbered.
+2. **Agent read** – live progress while the agent works, then a summary of what came back by status.
+3. **Review** – one claim at a time: what the asset said, then what the records show (with a map for phone
+   pings). The agent's own reading and its choice of checks are collapsed until asked for. Record a ruling with a
+   written reason and the app moves to the next open flag.
+4. **Release** – decide who sees each ruling (Case Officer, CMO, Chief of Station). Releasing never changes the
+   ruling; unverified claims are listed and stay marked unchecked.
+
+Case Officers and the CMO see only rulings released to them; the Chief of Station also gets the network view and
+audit log. Light and dark mode follow the system; it works at phone width; a reload returns to the same step.
+
+Keyboard in Review: `j`/`k` next/previous claim · `1` `2` `3` confirm/dismiss/more validation · `r` write the
+reason · `⌘↵` record and move on · `o` open the source document.
 
 ### Claude without an API key (your Claude Code login)
 

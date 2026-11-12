@@ -18,7 +18,7 @@ from ..db import app_tx
 from ..ingest import ingest_package, package_documents
 from ..packet import load_packet
 from ..pipeline import new_run_id, run_validation
-from ..review import DECISIONS, RELEASABLE_ROLES, dispose, released_for
+from ..review import DECISIONS, RELEASABLE_ROLES, dispose, release, released_for
 
 app = Flask(__name__)
 app.secret_key = config.SECRET_KEY
@@ -109,13 +109,17 @@ def _run_summary(c, run):
     if not run:
         return None
     rows = c.execute("SELECT f.finding_id, f.status, f.is_flag, (SELECT decision FROM dispositions d WHERE "
-                     "d.finding_id=f.finding_id ORDER BY disposition_id DESC LIMIT 1) AS decision "
+                     "d.finding_id=f.finding_id ORDER BY disposition_id DESC LIMIT 1) AS decision, "
+                     "(SELECT release_to FROM dispositions d WHERE d.finding_id=f.finding_id "
+                     "ORDER BY disposition_id DESC LIMIT 1) AS release_to "
                      "FROM findings f WHERE f.run_id=?", (run["run_id"],)).fetchall()
     counts = {}
     for r in rows:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     return {**run, "counts": counts, "findings": len(rows),
             "ruled": sum(1 for r in rows if r["decision"]),
+            "flags": sum(1 for r in rows if r["is_flag"]),
+            "released": sum(1 for r in rows if r["release_to"] and r["release_to"] != "[]"),
             "open_flags": sum(1 for r in rows if r["is_flag"] and not r["decision"])}
 
 
@@ -227,6 +231,27 @@ def api_dispose(user, finding_id):
     for r in rows:
         r["release_to"] = json.loads(r["release_to"])
     return jsonify(dispositions=rows)
+
+
+@app.post("/api/findings/<finding_id>/release")
+@api
+def api_release(user, finding_id):
+    release(user, finding_id, (request.get_json(silent=True) or {}).get("release_to") or [])
+    with app_tx() as c:
+        rows = c.execute("SELECT * FROM dispositions WHERE finding_id=? ORDER BY disposition_id", (finding_id,)).fetchall()
+    for r in rows:
+        r["release_to"] = json.loads(r["release_to"])
+    return jsonify(dispositions=rows)
+
+
+@app.get("/api/packages/<package_id>/documents")
+@api
+def api_documents(user, package_id):
+    p = _package(package_id)
+    access.require(user, "view_released", p["asset_id"])
+    audit.log(user["user_id"], "view_package", {"package_id": package_id}, asset_id=p["asset_id"], target=package_id)
+    return jsonify([{k: d[k] for k in ("doc_id", "doc_type", "filename", "doc_ref", "lines")}
+                    for d in package_documents(package_id)])
 
 
 # ------------------------------------------------------------------ role views

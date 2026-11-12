@@ -61,6 +61,30 @@ def test_validation_officer_flow(client):
     client.application.config["RUN_ID"] = run_id
 
 
+def test_release_is_a_separate_step(client):
+    """Release changes who sees a ruling, never the ruling itself, and only after one exists."""
+    run_id = client.application.config["RUN_ID"]
+    as_user(client, "u.vo")
+    items = client.get(f"/api/runs/{run_id}").get_json()["items"]
+    ruled = next(i for i in items if i["finding"]["dispositions"])
+    unruled = next(i for i in items if not i["finding"]["dispositions"])
+    fid = ruled["finding"]["finding_id"]
+    before = ruled["finding"]["dispositions"][-1]
+    assert client.post(f"/api/findings/{unruled['finding']['finding_id']}/release", json={"release_to": ["cmo"]}).status_code == 400
+    r = client.post(f"/api/findings/{fid}/release", json={"release_to": ["case_officer", "chief_of_station", "nobody"]})
+    last = r.get_json()["dispositions"][-1]
+    assert r.status_code == 200 and last["release_to"] == ["case_officer", "chief_of_station"]
+    assert (last["decision"], last["rationale"]) == (before["decision"], before["rationale"])
+    docs = client.get("/api/packages/PKG-2026-1013/documents").get_json()
+    assert {d["doc_type"] for d in docs} == {"OPS_CABLE", "FIR"} and docs[0]["lines"]
+    as_user(client, "u.co")
+    assert client.post(f"/api/findings/{fid}/release", json={"release_to": ["cmo"]}).status_code == 403
+    as_user(client, "u.co22")
+    assert client.get("/api/packages/PKG-2026-1013/documents").status_code == 403
+    as_user(client, "u.vo")
+    client.post(f"/api/findings/{fid}/release", json={"release_to": ["case_officer"]})
+
+
 def test_case_officer_restrictions(client):
     run_id = client.application.config["RUN_ID"]
     as_user(client, "u.co")
