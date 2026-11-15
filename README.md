@@ -1,7 +1,8 @@
 # AAVS — Automated Asset Validation System (Phase 2 build)
 
 INTA 689, Fall 2026 · Team Provenance. **All data is synthetic.** The asset, devices, pings, reporting and CI
-observations are invented; only the Prague street locations are real.
+observations are invented; only the Prague street locations are real. The map's basemap tiles (Esri street and
+satellite) are public reference geography; every ping and place plotted on them comes from the synthetic data.
 
 AAVS takes an asset meeting package (Ops Cable + FIRs), extracts discrete claims, lets a Claude planning agent
 choose read-only checks claim by claim across five sources, and compiles a line-traceable **evidence packet**
