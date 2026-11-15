@@ -9,7 +9,7 @@ const S = {
   session: null, users: [], packages: [], view: "home",
   pkgId: null, step: 1, runId: null, run: null, docs: null, docTab: 0,
   claimId: null, drafts: {}, relDraft: {}, open: { reading: false, checks: false },
-  poll: null, progress: null, released: null, relPkg: null, network: null, audit: null, auditQ: "",
+  poll: null, progress: null, released: null, relPkg: null, network: null, audit: null, auditQ: "", leafletMap: null, mapTimer: null,
 };
 const ORDER = ["DISCREPANCY", "SIGNIFICANT_MATCH", "NEEDS_CLARIFICATION", "UNCHECKED", "CORROBORATED"];
 const FLAGS = new Set(["DISCREPANCY", "SIGNIFICANT_MATCH"]);
@@ -251,6 +251,7 @@ function renderMain() {
     S._keepScroll = false;
     $(".nrow.on")?.scrollIntoView({ block: "nearest" });
   } else st.innerHTML = { released: releasedPage, network: networkPage, audit: auditPage }[S.view]();
+  initLeafletMap();
 }
 
 // ------------------------------------------------------------------ home
@@ -465,33 +466,112 @@ function evCard(e) {
       <details><summary>Record detail</summary><dl class="kv">${kv}</dl></details></div></div>`;
 }
 
-// A small, honest map: named places as reference points, the cited pings in time order.
+// Interactive ping map: street or satellite basemap, named places, and a time slider over the cited pings.
 function pingMap(pings, it) {
   const places = S.run.places || [];
   const claimed = (it.claim.places || []).map((x) => x.toLowerCase());
   const named = new Set(pings.map((p) => p.record.nearest_place));
   const isClaimed = (pl) => claimed.some((c) => pl.name.toLowerCase().includes(c) || c.includes(pl.name.toLowerCase().split(" (")[0]));
   const show = places.filter((pl) => named.has(pl.name) || isClaimed(pl));
-  const pts = [...show.map((p) => [p.lat, p.lon]), ...pings.map((p) => [p.record.lat, p.record.lon])];
-  const lat0 = pts.reduce((a, p) => a + p[0], 0) / pts.length, k = Math.cos((lat0 * Math.PI) / 180);
-  const xs = pts.map((p) => p[1] * k), ys = pts.map((p) => p[0]);
-  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const W = 640, H = 220, pad = 46, span = Math.max(maxX - minX, (maxY - minY) * (W / H), 0.004);
-  const sx = (lon) => W / 2 + ((lon * k - (minX + maxX) / 2) / span) * (W - 2 * pad);
-  const sy = (lat) => H / 2 + (((minY + maxY) / 2 - lat) / span) * (W - 2 * pad);
-  const ordered = [...pings].sort((a, b) => String(a.record.ts).localeCompare(String(b.record.ts)));
   const col = it.finding.status === "DISCREPANCY" ? "var(--disc)" : it.finding.status === "CORROBORATED" ? "var(--ok)" : "var(--match)";
-  const path = ordered.map((p, i) => `${i ? "L" : "M"}${sx(p.record.lon).toFixed(1)},${sy(p.record.lat).toFixed(1)}`).join(" ");
-  const placeSvg = show.map((pl) => { const x = sx(pl.lon), y = sy(pl.lat), c = isClaimed(pl);
-    return `<g><circle cx="${x}" cy="${y}" r="${c ? 9 : 4}" fill="${c ? "none" : "var(--faint)"}" stroke="${c ? "var(--accent)" : "none"}" stroke-width="2" ${c ? 'stroke-dasharray="3 2"' : ""}/>
-      <text x="${x + (c ? 13 : 8)}" y="${y + 4}" font-size="11" fill="var(--muted)">${h(pl.name.replace(/\s*\(.*\)/, ""))}</text></g>`; }).join("");
-  const pingSvg = ordered.map((p, i) => `<g><circle cx="${sx(p.record.lon)}" cy="${sy(p.record.lat)}" r="10" fill="${col}"/>
-      <text x="${sx(p.record.lon)}" y="${sy(p.record.lat) + 4}" font-size="10.5" font-weight="700" text-anchor="middle" fill="#fff">${i + 1}</text></g>`).join("");
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Device pings relative to named places">
-      <rect x="1" y="1" width="${W - 2}" height="${H - 2}" rx="8" fill="var(--panel-2)" stroke="var(--line)"/>
-      <path d="${path}" fill="none" stroke="${col}" stroke-width="1.6" stroke-dasharray="5 4" opacity=".7"/>${placeSvg}${pingSvg}</svg>
-    <div class="legend"><span><i style="background:${col}"></i>Phone ping, numbered in time order</span><span><i style="border:2px dashed var(--accent)"></i>Place the asset named</span></div>`;
+  const mapData = JSON.stringify({
+    pings: pings.map((p) => ({ lat: p.record.lat, lon: p.record.lon, ts: p.record.ts, place: p.record.nearest_place, id: p.record_id })),
+    places: show.map((pl) => ({ name: pl.name.replace(/\s*\(.*\)/, ""), lat: pl.lat, lon: pl.lon, claimed: isClaimed(pl) })),
+    status: it.finding.status,
+  });
+  const n = pings.length;
+  const slider = n > 1 ? `<div class="map-time">
+      <button type="button" class="btn ghost icon sm" id="mapPlay" title="Play the pings in time order" aria-label="Play">▶</button>
+      <input type="range" id="mapSlider" min="1" max="${n}" step="1" value="${n}" aria-label="Show pings up to">
+      <span class="map-time-label" id="mapTimeLabel" aria-live="polite"></span></div>` : "";
+  return `<div class="map-leaflet" id="ping-map" data-map="${h(mapData)}"></div>${slider}
+    <div class="legend"><span><i style="background:${col}"></i>Phone ping, numbered in time order</span><span><i style="border:2px dashed var(--accent);background:transparent"></i>Place the asset named</span><span class="legend-note">Basemap is real public geography · all plotted data is synthetic</span></div>`;
 }
+
+function initLeafletMap() {
+  if (S.mapTimer) { clearInterval(S.mapTimer); S.mapTimer = null; }
+  if (S.leafletMap) { S.leafletMap.remove(); S.leafletMap = null; }
+  const container = $("#ping-map");
+  if (!container) return;
+  if (typeof L === "undefined") {
+    container.innerHTML = `<div class="map-fallback">Map library didn't load (offline, or the page is stale — try a hard refresh).</div>`;
+    $(".map-time")?.remove();
+    return;
+  }
+  let data;
+  try { data = JSON.parse(container.dataset.map); } catch (_) { return; }
+  const { pings, places, status } = data;
+  if (!pings.length) return;
+
+  // Basemaps: Esri street map and Esri satellite with labels; both work keyless.
+  // (OSM's own tile servers serve "Access blocked" tiles to apps like this, and CARTO now needs an API key.)
+  const esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+  const street = L.tileLayer(esri + "World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+    { attribution: "Tiles &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors", maxZoom: 19, maxNativeZoom: 19 });
+  const satellite = L.layerGroup([
+    L.tileLayer(esri + "World_Imagery/MapServer/tile/{z}/{y}/{x}", { attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics", maxZoom: 19, maxNativeZoom: 18 }),
+    L.tileLayer(esri + "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18 }),
+  ]);
+  const map = L.map(container, { layers: [street], scrollWheelZoom: true });
+  S.leafletMap = map;
+  map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
+  L.control.layers({ Street: street, Satellite: satellite }, null, { position: "topright" }).addTo(map);
+  L.control.scale({ imperial: false }).addTo(map);
+
+  const col = ({ DISCREPANCY: "#d92d20", CORROBORATED: "#067647" })[status] || "#c4590b";
+  const ordered = [...pings].sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  const n = ordered.length;
+  const fmt = (ts) => (ts ? String(ts).replace("T", " ").slice(0, 16) : "time unknown");
+  map.fitBounds([...ordered.map((p) => [p.lat, p.lon]), ...places.map((p) => [p.lat, p.lon])], { padding: [36, 36], maxZoom: 17 });
+
+  for (const pl of places) {
+    const opts = pl.claimed
+      ? { radius: 10, color: "#2f54eb", fillColor: "#2f54eb", fillOpacity: 0.08, weight: 2, dashArray: "4 3" }
+      : { radius: 5, color: "#6b7686", fillColor: "#6b7686", fillOpacity: 0.6, weight: 1 };
+    L.circleMarker([pl.lat, pl.lon], opts).addTo(map).bindTooltip(h(pl.name) + (pl.claimed ? " · named in the asset" : ""), { direction: "top" });
+  }
+
+  const trail = L.polyline([], { color: col, weight: 2.5, dashArray: "5 5", opacity: 0.8 }).addTo(map);
+  const markers = ordered.map((p, i) => {
+    const icon = L.divIcon({ className: "", iconSize: [24, 24], iconAnchor: [12, 12], popupAnchor: [0, -14],
+      html: `<div style="width:24px;height:24px;border-radius:50%;background:${col};display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,.35);border:2px solid rgba(255,255,255,.8)">${i + 1}</div>` });
+    return L.marker([p.lat, p.lon], { icon, title: `Ping ${i + 1} · ${fmt(p.ts)}` })
+      .bindPopup(`<b>Ping ${i + 1} of ${n}</b> · ${h(fmt(p.ts))}${p.place ? "<br>Near " + h(p.place) : ""}<br><small>${h(p.id)}</small>`);
+  });
+
+  // Time slider: show pings 1..k, the latest one at full strength and the trail up to it.
+  const sl = $("#mapSlider"), label = $("#mapTimeLabel"), play = $("#mapPlay");
+  const showUpTo = (k) => {
+    markers.forEach((m, i) => {
+      if (i < k) { if (!map.hasLayer(m)) m.addTo(map); m.setOpacity(i === k - 1 ? 1 : 0.55); m.setZIndexOffset(i === k - 1 ? 1000 : 0); }
+      else if (map.hasLayer(m)) m.remove();
+    });
+    trail.setLatLngs(ordered.slice(0, k).map((p) => [p.lat, p.lon]));
+    if (label) label.textContent = `Ping ${k} of ${n} · ${fmt(ordered[k - 1].ts)}`;
+  };
+  const stop = () => {
+    if (S.mapTimer) { clearInterval(S.mapTimer); S.mapTimer = null; }
+    if (play) { play.textContent = "▶"; play.setAttribute("aria-label", "Play"); }
+  };
+  if (sl) {
+    sl.addEventListener("input", () => { stop(); showUpTo(+sl.value); });
+    play.addEventListener("click", () => {
+      if (S.mapTimer) return stop();
+      if (+sl.value >= n) sl.value = 1;
+      showUpTo(+sl.value);
+      play.textContent = "❚❚"; play.setAttribute("aria-label", "Pause");
+      S.mapTimer = setInterval(() => {
+        if (!document.body.contains(sl)) return stop();
+        const k = +sl.value + 1;
+        if (k > n) return stop();
+        sl.value = k; showUpTo(k);
+      }, 1000);
+    });
+  }
+  showUpTo(n);
+  setTimeout(() => S.leafletMap && S.leafletMap.invalidateSize(), 50);
+}
+
 
 function checksFold(f) {
   const cs = f.checks_selected || {}, checks = cs.checks || [];
