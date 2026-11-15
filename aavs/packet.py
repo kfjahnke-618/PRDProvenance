@@ -43,6 +43,63 @@ def _scrub(text: str, notes: list) -> str:
     return text
 
 
+# PROTOTYPE (ICD 203): built-in alternative explanations per tool signal, so every flag carries some even in offline mode.
+ALTERNATIVES = {
+    "device_away_from_claimed_location": ["The phone may have been lent to, or carried by, someone else.",
+                                          "The asset may have misremembered taking the phone; a mistaken account is not necessarily a lie.",
+                                          "Location records can be imprecise in dense areas; check the distance against the 200 m radius."],
+    "device_followed_claimed_route": ["The asset may carry the phone out of habit: a tradecraft lapse rather than deception."],
+    "device_present_at_meeting_site": ["The device may belong to the asset's household and have been carried by someone else."],
+    "surveillance_observed": ["The asset may genuinely not have noticed the surveillance.",
+                              "The countersurveillance team may have misidentified an ordinary pedestrian."],
+    "published_before_report": ["The asset may have learned it independently and the press simply reported it first.",
+                                "A hostile service may have leaked it to the press to make the asset look copied (PRD 8)."],
+    "names_differ": ["The press may have the names wrong, or the list may have changed after the asset heard it."],
+    "possible_common_sourcing": ["Both sources may have heard the same genuine rumor inside the embassy."],
+}
+CHECK_ALTERNATIVES = {
+    "prior_reporting": ["The asset's position may really have changed (a promotion is plausible); confirm through another source.",
+                        "Earlier statements may have understated access out of caution."],
+    "cross_source": ["The other source may be wrong or out of date; check its date and sub-source."],
+}
+CLASSIFICATION = {"banner": "UNCLASSIFIED // SYNTHETIC DATA - TRAINING AND DEMONSTRATION USE ONLY",
+                  "portion_marking": "(U) applies to every text field in this packet",
+                  "note": "All data is synthetic. A deployment would carry real classification and control markings under ICD 710."}
+
+
+def _alternatives(results, evidence, status, proposed):
+    if status not in FLAG_STATUSES:
+        return []
+    out = [a for a in proposed if a]
+    for r in results:
+        for s in r["signals"]:
+            out += ALTERNATIVES.get(s["type"], []) if s["severity"] in ("discrepancy", "match") else []
+    for k in {e["check"] for e in evidence}:
+        out += CHECK_ALTERNATIVES.get(k, [])
+    seen, uniq = set(), []
+    for a in out:
+        if a.lower() not in seen:
+            seen.add(a.lower())
+            uniq.append(a)
+    return uniq[:5]
+
+
+def cite(e):
+    """PROTOTYPE (ICD 206): a standard reference for one cited record."""
+    r, k = e.get("record") or {}, e.get("check")
+    if k == "location_records":
+        return f"SIGINT location record {r.get('record_id')} (synthetic): {r.get('device') or r.get('device_id')}, {str(r.get('ts', ''))[:16].replace('T', ' ')}, near {r.get('nearest_place') or 'unknown place'}. Obtained by an EO 12333 location query inside the claim window; logged as a collection act."
+    if k == "ci_surveillance":
+        return f"Station countersurveillance report {r.get('record_id')}, {r.get('date')}, {str(r.get('start', ''))[11:16]}-{str(r.get('end', ''))[11:16]}, {r.get('location')}. Station holdings."
+    if k == "prior_reporting":
+        return f"Asset's prior report {r.get('record_id')}, {r.get('doc_ref')}, dated {r.get('date')}. Station holdings."
+    if k == "cross_source":
+        return f"{r.get('source_desc') or r.get('source_id')}, report {r.get('report_ref')} ({r.get('record_id')}), dated {r.get('date')}. Station or liaison holdings."
+    if k == "open_source":
+        return f"{r.get('outlet')}, \u201c{r.get('title')}\u201d, published {r.get('published') or 'undated'}, {r.get('url') or ''}. Open source."
+    return f"Record {e.get('record_id')} ({k})."
+
+
 def finalize(run_id: str, claim: dict, proposal: dict | None, mode: str) -> dict:
     notes = []
     results = _results_for(run_id, claim["claim_id"])
@@ -55,7 +112,7 @@ def finalize(run_id: str, claim: dict, proposal: dict | None, mode: str) -> dict
         status, summary, evidence = "NEEDS_CLARIFICATION", claim["clarification_reason"] or "Ambiguous claim.", []
         uncertainties = ["Referred for human clarification before any check is run."]
     elif proposal is None:
-        status, summary, evidence = "UNCHECKED", "The agent did not complete a finding for this claim.", []
+        status, summary, evidence = "UNCHECKED", "AAVS did not complete a finding for this claim.", []
         uncertainties = ["Agent produced no finding; treat as unchecked."]
         notes.append("G3: no finding proposed - recorded as UNCHECKED.")
     else:
@@ -111,6 +168,8 @@ def finalize(run_id: str, claim: dict, proposal: dict | None, mode: str) -> dict
 
     if claim.get("extraction_notes"):
         uncertainties.insert(0, "From the claim itself: " + claim["extraction_notes"])
+    alternatives = _alternatives(results, evidence, status,
+                                 [_scrub(a, notes) for a in (proposal or {}).get("alternative_explanations", [])])
     if mode == "offline":
         notes.append("Produced by the OFFLINE rule-based planner (no Claude API key); demo mode.")
 
@@ -122,14 +181,15 @@ def finalize(run_id: str, claim: dict, proposal: dict | None, mode: str) -> dict
                             # officer can order more (PRD 5.2, feedback on "objective" compilation).
                             "not_selected": [k for k in CHECK_TYPES if k not in {r["check_type"] for r in results}]},
         "checks_not_completed": not_completed, "uncertainties": uncertainties, "guardrail_notes": notes,
+        "alternatives": alternatives,
     }
     with app_tx() as c:
         c.execute("INSERT INTO findings (finding_id, run_id, claim_id, status, is_flag, summary, evidence, checks_selected,"
-                  " checks_not_completed, uncertainties, guardrail_notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                  " checks_not_completed, uncertainties, guardrail_notes, alternatives) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                   (finding["finding_id"], run_id, claim["claim_id"], status, finding["is_flag"], summary,
                    json.dumps(evidence, ensure_ascii=False, default=str), json.dumps(finding["checks_selected"], ensure_ascii=False),
                    json.dumps(not_completed, ensure_ascii=False), json.dumps(uncertainties, ensure_ascii=False),
-                   json.dumps(notes, ensure_ascii=False)))
+                   json.dumps(notes, ensure_ascii=False), json.dumps(alternatives, ensure_ascii=False)))
     return finding
 
 
@@ -152,6 +212,10 @@ def load_packet(run_id: str) -> dict:
         if f:
             for k in ("evidence", "checks_selected", "checks_not_completed", "uncertainties", "guardrail_notes"):
                 f[k] = json.loads(f[k])
+            f["alternatives"] = json.loads(f.get("alternatives") or "[]")
+            seen = set()
+            f["sources_cited"] = [{"n": i + 1, "record_id": e["record_id"], "check": e["check"], "reference": cite(e)}
+                                  for i, e in enumerate(x for x in f["evidence"] if not (x["record_id"] in seen or seen.add(x["record_id"])))]
             f["dispositions"] = latest.get(f["finding_id"], [])
         cl["places"] = json.loads(cl["places"] or "[]")
         items.append({"claim": cl, "finding": f})
@@ -162,4 +226,4 @@ def load_packet(run_id: str) -> dict:
     for i in items:
         s = i["finding"]["status"] if i["finding"] else "UNCHECKED"
         counts[s] = counts.get(s, 0) + 1
-    return {"run": run, "items": items, "counts": counts}
+    return {"classification": CLASSIFICATION, "run": run, "items": items, "counts": counts}

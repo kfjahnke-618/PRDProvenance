@@ -1,0 +1,200 @@
+{
+ "_note": "PROTOTYPE demo overlay. ALL SYNTHETIC. Invented people, devices, pings, reports and articles. Neighbourhood-level coordinates only (3 decimals).",
+ "places": [
+  {
+   "place_id": "PL-HOLESOVICE",
+   "name": "Holešovice Market",
+   "aliases": [
+    "holesovice market",
+    "holešovice market",
+    "holesovice",
+    "holešovice"
+   ],
+   "lat": 50.099,
+   "lon": 14.444
+  },
+  {
+   "place_id": "PL-ZIZKOV-RES",
+   "name": "Asset residence, Žižkov (A-022)",
+   "aliases": [
+    "zizkov",
+    "žižkov"
+   ],
+   "lat": 50.083,
+   "lon": 14.453
+  }
+ ],
+ "location_pings": [
+  {
+   "ping_id": "LP-3001",
+   "device_id": "DEV-017-P1",
+   "ts": "2026-09-15T17:45:00",
+   "lat": 50.1003,
+   "lon": 14.3968,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-3002",
+   "device_id": "DEV-017-P1",
+   "ts": "2026-09-15T19:30:00",
+   "lat": 50.1003,
+   "lon": 14.3968,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-3003",
+   "device_id": "DEV-017-P1",
+   "ts": "2026-09-15T21:50:00",
+   "lat": 50.1003,
+   "lon": 14.3968,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-3004",
+   "device_id": "DEV-017-W1",
+   "ts": "2026-09-15T17:05:00",
+   "lat": 50.0997,
+   "lon": 14.4046,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-4001",
+   "device_id": "DEV-017-P1",
+   "ts": "2026-11-10T17:50:00",
+   "lat": 50.0703,
+   "lon": 14.4036,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-4002",
+   "device_id": "DEV-017-P1",
+   "ts": "2026-11-10T18:30:00",
+   "lat": 50.0645,
+   "lon": 14.418,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-4003",
+   "device_id": "DEV-017-P1",
+   "ts": "2026-11-10T19:05:00",
+   "lat": 50.0753,
+   "lon": 14.4374,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-4004",
+   "device_id": "DEV-017-P1",
+   "ts": "2026-11-10T19:14:00",
+   "lat": 50.0771,
+   "lon": 14.4423,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-5001",
+   "device_id": "DEV-022-P1",
+   "ts": "2026-10-02T18:10:00",
+   "lat": 50.0991,
+   "lon": 14.4441,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-5002",
+   "device_id": "DEV-022-P1",
+   "ts": "2026-10-02T19:40:00",
+   "lat": 50.0992,
+   "lon": 14.444,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-5101",
+   "device_id": "DEV-022-P1",
+   "ts": "2026-10-23T18:50:00",
+   "lat": 50.099,
+   "lon": 14.4442,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-5102",
+   "device_id": "DEV-022-P1",
+   "ts": "2026-10-23T19:25:00",
+   "lat": 50.0925,
+   "lon": 14.45,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-5201",
+   "device_id": "DEV-022-P1",
+   "ts": "2026-11-06T18:55:00",
+   "lat": 50.0924,
+   "lon": 14.4502,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-5202",
+   "device_id": "DEV-022-P1",
+   "ts": "2026-11-06T19:40:00",
+   "lat": 50.0926,
+   "lon": 14.4499,
+   "source": "SYNTHETIC-SIGINT"
+  }
+ ],
+ "ci_surveillance": [
+  {
+   "record_id": "CI-0503",
+   "asset_id": "A-017",
+   "date": "2026-09-15",
+   "start": "2026-09-15T18:20:00",
+   "end": "2026-09-15T18:50:00",
+   "location": "Letná Park",
+   "observation": "Countersurveillance team covered the asset's route near Letná Park and saw no surveillance indicators."
+  },
+  {
+   "record_id": "CI-0504",
+   "asset_id": "A-017",
+   "date": "2026-11-10",
+   "start": "2026-11-10T17:55:00",
+   "end": "2026-11-10T18:25:00",
+   "location": "Anděl to Vyšehrad",
+   "observation": "Station countersurveillance team observed an unidentified man following the asset from Anděl toward Vyšehrad."
+  },
+  {
+   "record_id": "CI-0505",
+   "asset_id": "A-022",
+   "date": "2026-10-23",
+   "start": "2026-10-23T18:30:00",
+   "end": "2026-10-23T19:10:00",
+   "location": "Holešovice",
+   "observation": "Countersurveillance team covered the asset's drive to Holešovice and saw no surveillance indicators."
+  }
+ ],
+ "prior_reporting": [
+  {
+   "record_id": "PR-0106",
+   "asset_id": "A-017",
+   "date": "2026-08-18",
+   "doc_ref": "PRAGUE-OPS-2026-0261 line 9",
+   "topic": "access",
+   "text": "Asset stated registry clerks have no access to the ambassador's meetings or to classified cable traffic."
+  }
+ ],
+ "press_articles": [
+  {
+   "article_id": "OS-7010",
+   "outlet": "Prague Morning (synthetic stand-in)",
+   "language": "en",
+   "published": "2026-09-26",
+   "url": "https://example.invalid/pm/2026-09-26-reception",
+   "title": "Russian ambassador hosts reception for Czech business leaders",
+   "snippet": "The Russian ambassador hosted Czech business leaders at the embassy on 25 September, a rare event amid strained relations."
+  },
+  {
+   "article_id": "OS-7011",
+   "outlet": "Radio Prague International (synthetic stand-in)",
+   "language": "en",
+   "published": "2026-11-09",
+   "url": "https://example.invalid/rpi/2026-11-09-expulsions",
+   "title": "Czech government to expel three Russian diplomats",
+   "snippet": "The foreign ministry named second secretaries Volkov, Orlov and Belov and gave the three Russian diplomats until 12 November to leave."
+  }
+ ]
+}

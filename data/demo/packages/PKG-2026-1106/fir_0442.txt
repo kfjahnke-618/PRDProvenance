@@ -1,0 +1,11 @@
+CLASSIFICATION: SYNTHETIC // TRAINING USE ONLY
+REPORT: PRAGUE-FIR-2026-0442
+DATE: 2026-11-07
+ASSET: A-022
+SOURCE: GS/TINDERBOX, a trade mission driver who overhears mission staff.
+DATE OF INFORMATION: 2026-11-06
+SUBJECT: CONSULAR SECTION AND EXPULSIONS
+
+1. SUMMARY: Source passed on mission talk about the consular section and expected expulsions.
+2. The embassy will close its consular section to the public from 1 December for two weeks for a security review.
+3. The Czech government is preparing to expel three Russian diplomats in mid-November.

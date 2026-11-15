@@ -1,0 +1,14 @@
+CLASSIFICATION: SYNTHETIC // TRAINING USE ONLY
+CABLE: PRAGUE-OPS-2026-0388
+DATE: 2026-10-24
+FROM: PRAGUE STATION
+SUBJECT: GS/TINDERBOX (A-022) MEETING OF 2026-10-23
+ASSET: A-022
+MEETING DATE: 2026-10-23
+MEETING SITE: KARLIN
+
+1. SUMMARY: C/O met GS/TINDERBOX in Karlín from 1930 to 2030 local on 23 October 2026.
+2. ASSET STATED they drove a trade mission vehicle to Holešovice Market, parked at approximately 1845 and walked to Karlín.
+3. ASSET STATED they observed no surveillance during the drive.
+4. C/O OBSERVATION: Asset brought a list of mission vehicle registrations without being asked.
+5. NEXT MEETING: 6 November 2026, Karlín, 1930.

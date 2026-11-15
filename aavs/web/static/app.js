@@ -1,5 +1,5 @@
 /* AAVS — guided validation workflow. Plain JS, no build step.
-   Each package moves through four steps: Intake -> Agent read -> Review -> Release.
+   Each package moves through four steps: Intake -> AAVS read -> Review -> Release.
    The server enforces every permission; this file only decides layout. */
 (() => {
 "use strict";
@@ -9,11 +9,11 @@ const S = {
   session: null, users: [], packages: [], view: "home",
   pkgId: null, step: 1, runId: null, run: null, docs: null, docTab: 0,
   claimId: null, drafts: {}, relDraft: {}, open: { reading: false, checks: false },
-  poll: null, progress: null, released: null, relPkg: null, network: null, audit: null, auditQ: "",
+  poll: null, progress: null, released: null, relPkg: null, network: null, audit: null, auditQ: "", leafletMap: null, mapTimer: null, sourceId: null, profile: null, auditF: null, tlFilter: "all", netFilter: null,
 };
 const ORDER = ["DISCREPANCY", "SIGNIFICANT_MATCH", "NEEDS_CLARIFICATION", "UNCHECKED", "CORROBORATED"];
 const FLAGS = new Set(["DISCREPANCY", "SIGNIFICANT_MATCH"]);
-const STEPS = ["Intake", "Agent read", "Review", "Release"];
+const STEPS = ["Intake", "AAVS read", "Review", "Release"];
 const DECISION_SHORT = { confirmed: "Confirmed", dismissed: "Dismissed", further_validation: "More validation" };
 const CHECK_LABEL = { location_records: "Location records", open_source: "Open-source press", prior_reporting: "Asset's prior reporting",
   cross_source: "Other sources", ci_surveillance: "CI surveillance" };
@@ -32,11 +32,16 @@ const h = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<"
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const fmtDate = (d) => { if (!d) return "—"; const [y, m, dd] = String(d).slice(0, 10).split("-"); return `${+dd} ${MON[+m - 1]} ${y}`; };
 const fmtTime = (ts) => String(ts || "").slice(11, 16);
-const dur = (s) => { s = Math.round(s || 0); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`; };
-const initials = (n) => (n || "?").replace(/\(.*?\)/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+const dur = (s) => { if ((s || 0) < 1) return "under 1 s"; s = Math.round(s); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`; };
+const countsText = (counts) => ORDER.filter((k) => counts?.[k]).map((k) => `<span class="ct s-${k}"><b>${counts[k]}</b> ${h(label(k).toLowerCase())}</span>`).join("");
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const can = (p) => S.session?.permissions?.includes(p);
 const label = (s) => S.session?.status_labels?.[s] || s;
+// PROTOTYPE (ICD 710): portion mark on every paragraph AAVS writes or a ruling records. All data here is synthetic and unclassified.
+const PM = '<span class="pm" title="Portion marking: Unclassified (synthetic data)">(U)</span> ';
+const STATUS_ICON = { DISCREPANCY: "x", SIGNIFICANT_MATCH: "alert", CORROBORATED: "check", UNCHECKED: "minus", NEEDS_CLARIFICATION: "info" };
+const shortClaim = (t) => { const x = String(t).replace(/^(ASSET STATED( that)?|SOURCE COMMENT:|ASSET REPORTED)\s*/i, ""); return x.charAt(0).toUpperCase() + x.slice(1); };
 const modeLabel = (m) => S.session?.mode_labels?.[m] || m || "";
 const roleColor = (role) => ({ validation_officer: "#2f54eb", case_officer: "#0e7c66", cmo: "#7a5af8", chief_of_station: "#b54708" }[role] || "#475467");
 
@@ -89,7 +94,7 @@ const openFlags = () => items().filter((i) => isFlag(i) && !lastRuling(i));
 
 /* Where a package stands in the workflow, from the server's summary. */
 function stageOf(p) {
-  if (p.running) return { step: 2, text: "Agent is reading", tone: "busy" };
+  if (p.running) return { step: 2, text: "AAVS is reading", tone: "busy" };
   const l = p.latest;
   if (!l) return { step: 1, text: "Ready for a validation read", tone: "todo" };
   if (l.open_flags) return { step: 3, text: `${plural(l.open_flags, "flag")} to rule`, tone: "attn" };
@@ -105,42 +110,283 @@ async function loadPackages() {
 async function boot() {
   S.users = await api("/api/users");
   const s = await api("/api/session");
-  if (!s.user) return renderPicker();
+  if (!s.user) return renderLanding();
   S.session = s;
-  await loadPackages();
+  await loadHomeData();
+  startFollowupPolling();
   if (!can("view_packet")) S.released = await api("/api/released").catch(() => []);
   restoreFromHash();
 }
+// ------------------------------------------------------------------ welcome screen + secure sign-in (prototype)
+const EAGLE_SVG = `<svg class="eagle" viewBox="0 0 200 200" role="img" aria-label="AAVS emblem">
+  <defs>
+    <linearGradient id="eg-steel" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f7f9fc"/><stop offset=".45" stop-color="#c3ccd9"/><stop offset="1" stop-color="#6b778c"/></linearGradient>
+    <linearGradient id="eg-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6dc8a"/><stop offset=".55" stop-color="#c99a2e"/><stop offset="1" stop-color="#7d5a12"/></linearGradient>
+    <linearGradient id="eg-rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d7dde8"/><stop offset=".5" stop-color="#7f8aa0"/><stop offset="1" stop-color="#3a4357"/></linearGradient>
+    <radialGradient id="eg-disc" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#16213a"/><stop offset="1" stop-color="#05080f"/></radialGradient>
+    <clipPath id="eg-headclip"><path id="eg-head" d="M58 168 C54 138 56 112 68 92 C80 72 102 58 128 56 C146 55 160 61 168 72 L171 78 C160 82 150 85 141 88 C129 93 121 103 118 116 C116 128 118 140 124 152 L116 145 L112 160 L104 148 L98 164 L90 151 L83 166 L76 152 L68 168 L63 156 Z"/></clipPath>
+    <path id="eg-text" d="M22 100 a78 78 0 1 1 156 0"/><path id="eg-text2" d="M30 100 a70 70 0 1 0 140 0"/>
+  </defs>
+  <circle cx="100" cy="100" r="97" fill="url(#eg-disc)" stroke="url(#eg-rim)" stroke-width="3"/>
+  <circle cx="100" cy="100" r="88" fill="none" stroke="#c99a2e" stroke-width=".8" opacity=".8"/>
+  <g fill="#c99a2e"><path d="M33 128l1.4 2.8 3.1.5-2.2 2.2.5 3.1-2.8-1.5-2.8 1.5.5-3.1-2.2-2.2 3.1-.5zM167 128l1.4 2.8 3.1.5-2.2 2.2.5 3.1-2.8-1.5-2.8 1.5.5-3.1-2.2-2.2 3.1-.5z"/></g>
+  <circle class="eg-ring" cx="100" cy="100" r="62" fill="none" stroke="url(#eg-rim)" stroke-width="1.6"/>
+  <g class="eg-words" font-family="Orbitron, 'Segoe UI', sans-serif" font-weight="700" fill="#c7cfdc">
+    <text font-size="10" letter-spacing="2.4"><textPath href="#eg-text" startOffset="50%" text-anchor="middle">ASSET VALIDATION SYSTEM</textPath></text>
+    <text font-size="8.5" letter-spacing="3" dy="8"><textPath href="#eg-text2" startOffset="50%" text-anchor="middle">TRUST NOTHING</textPath></text></g>
+  <g transform="translate(100 106) scale(.74) translate(-123 -112)"><g class="eg-bird">
+    <use href="#eg-head" fill="url(#eg-steel)"/>
+    <g clip-path="url(#eg-headclip)" fill="none" stroke="#56627a" stroke-width="1" opacity=".75">
+      <path d="M62 150q7-7 14 0 7-7 14 0 7-7 14 0 7-7 14 0M58 136q7-7 14 0 7-7 14 0 7-7 14 0 7-7 14 0M60 122q7-7 14 0 7-7 14 0 7-7 14 0 7-7 14 0M64 108q7-7 14 0 7-7 14 0 7-7 14 0 7-7 14 0M72 94q7-6 14 0 7-6 14 0 7-6 14 0"/>
+      <path d="M84 80q6-5 12 0 6-5 12 0 6-5 12 0M98 68q5-4 10 0 5-4 10 0" opacity=".7"/>
+    </g>
+    <path d="M166 70 C181 70 192 83 192 99 C192 111 186 120 177 123 C180 114 178 106 171 103 L140 90 C150 85 160 79 166 70 Z" fill="url(#eg-gold)"/>
+    <path d="M141 92 L170 104 C168 111 160 114 152 111 L136 101 Z" fill="#8a6414"/>
+    <path d="M140 89 L171 103 L139 94 Z" fill="#05080f"/>
+    <path d="M118 77 L156 72 L136 82 Z" fill="#1d2638" opacity=".9"/>
+    <circle cx="138" cy="77.5" r="5.4" fill="#e3b437" stroke="#05080f" stroke-width="1.6"/>
+    <circle cx="139.2" cy="77.3" r="2.5" fill="#05080f"/>
+    <path d="M130 84 C134 86 140 86 145 84" stroke="#1d2638" stroke-width="1.4" fill="none"/>
+  </g></g>
+</svg>`;
+
+let globeRAF = null, globeData = null, clockTimer = null;
+const loadGlobeData = () => globeData ? Promise.resolve(globeData)
+  : fetch("/static/globe.json").then((r) => r.json()).then((d) => (globeData = d)).catch(() => (globeData = { dots: [], borders: [], scale: 10 }));
+
+function startGlobe(canvas, hud) {
+  cancelAnimationFrame(globeRAF);
+  const ctx = canvas.getContext("2d"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const R2D = Math.PI / 180, tilt = 16 * R2D;
+  const cities = [[38.9, -77.0], [51.5, -0.1], [55.8, 37.6], [48.9, 2.4], [52.5, 13.4], [50.1, 14.4], [41.9, 12.5], [59.3, 18.1], [35.7, 139.7], [-33.9, 151.2],
+    [1.35, 103.8], [25.2, 55.3], [-23.6, -46.6], [19.4, -99.1], [30.0, 31.2], [64.1, -21.9], [39.9, 116.4], [28.6, 77.2], [-1.3, 36.8], [6.5, 3.4],
+    [37.6, 127.0], [-34.6, -58.4], [45.4, -75.7], [33.9, 35.5], [41.0, 28.9], [60.2, 24.9], [-26.2, 28.0], [13.8, 100.5], [49.8, 24.0], [34.0, -118.2]];
+  const COLORS = ["200,210,225", "200,210,225", "150,170,200", "220,60,70"];
+  let rot = -10, vel = 0.006, last = performance.now(), drag = null;
+  const links = [];
+  const spawn = (now) => {
+    const a = Math.floor(Math.random() * cities.length); let b = a;
+    while (b === a) b = Math.floor(Math.random() * cities.length);
+    return { a, b, born: now + Math.random() * 1500, life: 2600 + Math.random() * 2600, c: COLORS[Math.floor(Math.random() * COLORS.length)] };
+  };
+  for (let i = 0; i < 16; i++) links.push(spawn(performance.now() - Math.random() * 4000));
+  let cw = 0, ch = 0;
+  function size() {
+    const d = devicePixelRatio || 1; cw = canvas.clientWidth; ch = canvas.clientHeight;
+    canvas.width = Math.round(cw * d); canvas.height = Math.round(ch * d); ctx.setTransform(d, 0, 0, d, 0, 0);
+  }
+  size(); addEventListener("resize", size);
+  canvas.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, rot }; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener("pointermove", (e) => { if (drag) rot = drag.rot + (e.clientX - drag.x) * 0.25; });
+  canvas.addEventListener("pointerup", () => (drag = null));
+  function proj(lat, lon, cx, cy, r) {
+    const la = lat * R2D, lo = (lon + rot) * R2D, cl = Math.cos(la);
+    const x = cl * Math.sin(lo), y = Math.sin(la), z = cl * Math.cos(lo);
+    return [cx + x * r, cy - (y * Math.cos(tilt) - z * Math.sin(tilt)) * r, y * Math.sin(tilt) + z * Math.cos(tilt)];
+  }
+  function slerp(a, b, t) {
+    const v = ([la, lo]) => [Math.cos(la * R2D) * Math.cos(lo * R2D), Math.cos(la * R2D) * Math.sin(lo * R2D), Math.sin(la * R2D)];
+    const A = v(a), B = v(b), d = Math.acos(Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2])) || 1e-6;
+    const s1 = Math.sin((1 - t) * d) / Math.sin(d), s2 = Math.sin(t * d) / Math.sin(d);
+    const p = [A[0] * s1 + B[0] * s2, A[1] * s1 + B[1] * s2, A[2] * s1 + B[2] * s2];
+    return [Math.asin(p[2] / Math.hypot(...p)) / R2D, Math.atan2(p[1], p[0]) / R2D, 1 + Math.sin(Math.PI * t) * 0.18 * d];
+  }
+  function frame(now) {
+    if (!canvas.isConnected) { removeEventListener("resize", size); return; }
+    const dt = Math.min(64, now - last); last = now;
+    if (!still && !drag) rot += dt * vel;
+    if (canvas.clientWidth !== cw || canvas.clientHeight !== ch) size();
+    const w = cw, hgt = ch, cx = w / 2, cy = hgt / 2, r = Math.min(w, hgt) * 0.4;
+    ctx.clearRect(0, 0, w, hgt);
+    const halo = ctx.createRadialGradient(cx, cy, r * .9, cx, cy, r * 1.32);
+    halo.addColorStop(0, "rgba(120,140,170,.16)"); halo.addColorStop(1, "rgba(120,140,170,0)");
+    ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, r * 1.32, 0, Math.PI * 2); ctx.fill();
+    const body = ctx.createRadialGradient(cx - r * .4, cy - r * .45, r * .05, cx, cy, r);
+    body.addColorStop(0, "#1a2333"); body.addColorStop(.7, "#0a0f18"); body.addColorStop(1, "#04060a");
+    ctx.fillStyle = body; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    const g = globeData, k = g ? g.scale : 10;
+    if (g) {
+      // Country borders and coastlines.
+      ctx.lineWidth = .7;
+      for (const line of g.borders) {
+        ctx.beginPath(); let pen = false, zsum = 0, n = 0;
+        for (let i = 0; i < line.length; i += 2) {
+          const [x, y, z] = proj(line[i] / k, line[i + 1] / k, cx, cy, r);
+          if (z > 0) { pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true; zsum += z; n++; } else pen = false;
+        }
+        if (n) { ctx.strokeStyle = `rgba(170,185,205,${0.12 + 0.4 * zsum / n})`; ctx.stroke(); }
+      }
+      // Land as halftone dots.
+      for (let i = 0; i < g.dots.length; i += 2) {
+        const [x, y, z] = proj(g.dots[i] / k, g.dots[i + 1] / k, cx, cy, r); if (z <= 0) continue;
+        ctx.fillStyle = `rgba(205,215,230,${0.1 + z * 0.5})`; const s = 0.8 + z * 0.9; ctx.fillRect(x - s / 2, y - s / 2, s, s);
+      }
+    }
+    // Network links that blink in, pulse across and fade out.
+    let active = 0;
+    links.forEach((L, idx) => {
+      const t = (now - L.born) / L.life;
+      if (t > 1) { links[idx] = spawn(now); return; }
+      if (t < 0) return;
+      active++;
+      const fade = Math.min(1, t * 6, (1 - t) * 6), blink = 0.75 + 0.25 * Math.sin(now / 90 + idx);
+      ctx.beginPath(); let pen = false;
+      for (let s = 0; s <= 48; s++) {
+        const [la, lo, lift] = slerp(cities[L.a], cities[L.b], s / 48), [x, y, z] = proj(la, lo, cx, cy, r);
+        const X = cx + (x - cx) * lift, Y = cy + (y - cy) * lift;
+        if (z > -0.15) { pen ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); pen = true; } else pen = false;
+      }
+      ctx.strokeStyle = `rgba(${L.c},${0.55 * fade * blink})`; ctx.lineWidth = 1.2; ctx.stroke();
+      const head = Math.min(1, t * 1.6), [la, lo, lift] = slerp(cities[L.a], cities[L.b], head), [x, y, z] = proj(la, lo, cx, cy, r);
+      if (z > 0) { ctx.fillStyle = `rgba(255,255,255,${fade})`; ctx.beginPath(); ctx.arc(cx + (x - cx) * lift, cy + (y - cy) * lift, 2, 0, Math.PI * 2); ctx.fill(); }
+      for (const c of [cities[L.a], cities[L.b]]) {
+        const [px, py, pz] = proj(c[0], c[1], cx, cy, r); if (pz <= 0) continue;
+        ctx.fillStyle = `rgba(${L.c},${fade})`; ctx.beginPath(); ctx.arc(px, py, 2.2, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = `rgba(${L.c},${fade * (1 - ((now / 1200) % 1))})`; ctx.beginPath(); ctx.arc(px, py, 3 + 8 * ((now / 1200) % 1), 0, Math.PI * 2); ctx.stroke();
+      }
+    });
+    ctx.strokeStyle = "rgba(170,185,205,.35)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+    // Scanner: a thin red arc sweeping the rim.
+    const sa = (now / 2400) % (Math.PI * 2);
+    ctx.strokeStyle = "rgba(220,60,70,.55)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, r + 10, sa, sa + 0.5); ctx.stroke();
+    ctx.strokeStyle = "rgba(220,60,70,.18)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, r + 10, 0, Math.PI * 2); ctx.stroke();
+    if (hud) {
+      const lon = ((((-rot) % 360) + 540) % 360) - 180;
+      hud.textContent = `CENTER ${(16).toFixed(2)}°N ${Math.abs(lon).toFixed(2)}°${lon < 0 ? "W" : "E"} · LINKS ${active}`;
+    }
+    if (!still) globeRAF = requestAnimationFrame(frame);
+  }
+  loadGlobeData().then(() => { globeRAF = requestAnimationFrame(frame); });
+}
+
+function utcClock(el) {
+  clearInterval(clockTimer);
+  const tick = () => { if (!el.isConnected) return clearInterval(clockTimer); el.textContent = new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC"; };
+  tick(); clockTimer = setInterval(tick, 1000);
+}
+function preShell(inner, cls = "") {
+  document.body.classList.add("pre");
+  $("#nav").innerHTML = ""; $("#topActions").innerHTML = "";
+  $("#stage").className = "stage";
+  $("#stage").innerHTML = `<div class="pre-wrap ${cls}">
+    <canvas class="globe" aria-hidden="true"></canvas><div class="pre-sweep" aria-hidden="true"></div>
+    <div class="hud h-tl"><span>AAVS</span><b>//</b><span>SECURE TERMINAL</span></div><div class="hud h-tr" id="hudClock"></div>
+    <div class="hud h-bl" id="hudGlobe"></div><div class="hud h-br">TEAM PROVENANCE · INTA 689 · SYNTHETIC DATA</div>
+    ${inner}</div>`;
+  startGlobe($(".globe"), $("#hudGlobe")); utcClock($("#hudClock"));
+}
+function renderLanding() {
+  S.session = null;
+  preShell(`<div class="landing-in">
+      ${EAGLE_SVG}
+      <p class="l-kicker"><span>Validation Directorate · Restricted Terminal</span></p>
+      <h1 class="l-title">AAVS</h1>
+      <p class="l-sub">Automated Asset Validation System</p>
+      <p class="l-lede">Trust nothing. Verify everything.</p>
+      <button class="l-enter" data-act="enter">Enter system <span aria-hidden="true">→</span></button>
+    </div>`, "landing");
+}
+// Enter: the landing content and globe pull away behind a gradient wipe, then the sign-in terminal comes up.
+function leaveLanding() {
+  const wrap = $(".pre-wrap");
+  if (!wrap || matchMedia("(prefers-reduced-motion: reduce)").matches) return renderPicker();
+  wrap.classList.add("leaving");
+  setTimeout(renderPicker, 750);
+}
+// PROTOTYPE: demo order, with why each identity exists. Signed-in identities are ticked off for this browser tab.
+const DEMO_ORDER = ["u.co", "u.vo", "u.cmo", "u.cos", "u.ci", "u.co22"];
+const DEMO_WHY = {
+  "u.co": "Runs GS/AMBERLINE (A-017) · files the meeting package",
+  "u.vo": "Cleared for both assets · validates with AAVS and rules on flags",
+  "u.cmo": "Holds intelligence reports until validation is done",
+  "u.cos": "Accountable officer · countersigns dismissals, authorizes meetings",
+  "u.ci": "Same job as step 2, cleared for AMBERLINE only · shows need-to-know limits",
+  "u.co22": "Runs GS/TINDERBOX (A-022) only · sees nothing about AMBERLINE",
+};
+function demoDone() { try { return JSON.parse(sessionStorage.getItem("aavsDemoDone") || "[]"); } catch (_) { return []; } }
+function markDemoDone(uid) { try { const d = demoDone(); if (!d.includes(uid)) sessionStorage.setItem("aavsDemoDone", JSON.stringify([...d, uid])); } catch (_) {} }
 function renderPicker() {
   S.session = null;
-  $("#nav").innerHTML = ""; $("#topActions").innerHTML = "";
-  const rank = { validation_officer: 0, chief_of_station: 1, cmo: 2, case_officer: 3 };
-  const opts = [...S.users].sort((a, b) => rank[a.role] - rank[b.role] || a.name.localeCompare(b.name)).map((u) => `
-    <button class="opt" data-user="${h(u.user_id)}"><span class="avatar" style="background:${roleColor(u.role)}">${h(initials(u.name))}</span>
-      <span><b>${h(u.name)}</b><span>${h(ROLE_LABEL[u.role] || u.role)} · compartments ${h(u.compartments.join(", "))}</span></span>${ic("right")}</button>`).join("");
-  $("#stage").className = "stage";
-  $("#stage").innerHTML = `<div class="center"><div class="card picker"><h1>Who's signing in?</h1>
-    <p>Demo identities. A deployment binds to Station PKI. Each role sees only what its compartments and permissions allow.</p>${opts}</div></div>`;
+  const rank = (u) => (DEMO_ORDER.indexOf(u.user_id) + 1) || 99;
+  const done = demoDone(), users = [...S.users].sort((a, b) => rank(a) - rank(b));
+  const nextUp = users.find((u) => !done.includes(u.user_id))?.user_id;
+  const opts = users.map((u, i) => `
+    <button class="t-opt ${done.includes(u.user_id) ? "done" : ""} ${u.user_id === nextUp && done.length ? "next" : ""}" data-user="${h(u.user_id)}" style="--i:${i}">
+      <span class="t-step">${done.includes(u.user_id) ? "✓" : rank(u) < 99 ? rank(u) : ""}</span>${avatarFor(u)}
+      <span><b>${h(u.name)}</b><span>${h(DEMO_WHY[u.user_id] || persona(u).job || ROLE_LABEL[u.role] || u.role)}</span></span>
+      ${u.user_id === nextUp && done.length ? `<em class="t-next">Next up</em>` : `<i aria-hidden="true">›</i>`}</button>`).join("");
+  preShell(`<div class="term">
+      <div class="term-h"><span class="dot"></span>IDENTITY SELECTION<span class="term-id">${h(String(S.users.length).padStart(2, "0"))} PROFILES</span></div>
+      <h2>Who's signing in?</h2>
+      <p class="term-p">Listed in demo order. <b>Why two case officers and two validation officers?</b> Each officer is cleared only for certain assets (compartments, need-to-know). Steps 5 and 6 sign in as officers with narrower clearance to show what they cannot see.</p>
+      <div class="t-list">${opts}</div>
+      ${done.length ? `<button class="linkbtn t-reset" data-act="demoreset">Start the demo order over</button>` : ""}
+      <button class="linkbtn t-back" data-act="tolanding">‹ Back</button></div>`, "auth");
 }
-async function signIn(userId) {
+function renderPassphrase(userId) {
+  const u = S.users.find((x) => x.user_id === userId);
+  if (!u) return renderPicker();
+  S.pendingUser = userId;
+  preShell(`<form class="term pass" id="passForm" autocomplete="off">
+      <div class="term-h"><span class="dot"></span>AUTHENTICATION<span class="term-id">${h(u.user_id.toUpperCase())}</span></div>
+      <div class="pass-who">${avatarFor(u)}
+        <span><b>${h(u.name)}</b><span>${h(ROLE_LABEL[u.role] || u.role)} · compartments ${h(u.compartments.join(", "))}</span></span></div>
+      <label for="passphrase">Passphrase</label>
+      <input id="passphrase" name="passphrase" type="password" placeholder="••••••••" autocomplete="off" required>
+      <button class="l-enter wide" type="submit">Authenticate</button>
+      <div class="auth-status" id="authStatus" aria-live="polite"></div>
+      <p class="pass-note">Demo build: any passphrase is accepted and nothing is stored. A deployment would bind to Station PKI.</p>
+      <button type="button" class="linkbtn t-back" data-act="pickback">‹ Choose a different identity</button>
+    </form>`, "auth");
+  $("#passphrase").focus();
+}
+async function authenticate() {
+  const st = $("#authStatus"), u = S.users.find((x) => x.user_id === S.pendingUser), quick = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  $("#passForm").classList.add("busy");
+  const say = (html, cls) => { st.className = "auth-status " + (cls || ""); st.innerHTML = html; };
+  say(`<span class="bar"><i></i></span>VERIFYING CREDENTIALS`);
+  if (!quick) await new Promise((r) => setTimeout(r, 900));
+  let sess;
+  try { sess = await api("/api/session", { method: "POST", json: { user_id: S.pendingUser, passphrase: $("#passphrase")?.value || "" } }); }
+  catch (e) { $("#passForm").classList.remove("busy"); say(`ACCESS DENIED · ${h(e.message.toUpperCase())}`, "bad"); $("#passphrase").value = ""; $("#passphrase").focus(); return; }
+  say(`ACCESS GRANTED · ${h((ROLE_LABEL[u?.role] || "").toUpperCase())}`, "ok");
+  if (!quick) await new Promise((r) => setTimeout(r, 650));
+  cancelAnimationFrame(globeRAF); clearInterval(clockTimer);
+  document.body.classList.remove("pre");
+  return signIn(S.pendingUser, sess);
+}
+async function signIn(userId, sess) {
   closeOverlays(); clearInterval(S.poll);
-  S.session = await api("/api/session", { method: "POST", json: { user_id: userId } });
+  S.session = sess || await api("/api/session");
+  if (!S.session?.user) return renderPicker();
   Object.assign(S, { view: "home", pkgId: null, run: null, runId: null, docs: null, claimId: null, drafts: {}, relDraft: {},
     released: null, relPkg: null, network: null, audit: null, progress: null });
-  await loadPackages();
-  if (!can("view_packet")) S.released = await api("/api/released").catch(() => []);
+  await loadHomeData();
   render();
+  startFollowupPolling();
+  if (!sess) return;
+  markDemoDone(userId);
+  briefModal();      // PROTOTYPE: situation briefing right after sign-in
 }
 
 // ------------------------------------------------------------------ navigation
 async function go(view) {
   S.view = view;
+  if (view === "network" && !S._keepNetFilter) S.netFilter = null;
+  if (view === "audit") S.auditF = { cat: S.session.user.role === "chief_of_station" ? "sensitive" : "all", who: "", asset: "", period: "all", hideRoutine: true };
+  S._keepNetFilter = false;
+  if (view !== "followups") S.fuFocus = null;
   if (view === "home") { S.pkgId = null; clearInterval(S.poll); await loadPackages(); }
   render();
   try {
     if (view === "released") S.released = await api("/api/released");
     if (view === "network") S.network = await api("/api/network");
     if (view === "audit") S.audit = await api("/api/audit");
+    if (view === "home") await loadHomeData();
+    if (view === "followups") { await Promise.all([loadThreads(), loadPackages(), isField() ? api("/api/released").then((r) => (S.released = r)).catch(() => (S.released = [])) : null]); }
+    if (view === "standards" && !S.standards) S.standards = await api("/api/standards");
+    if (view === "standards" && can("view_audit")) S.metrics = await api("/api/metrics").catch(() => null);
+    if (view === "sources") await loadCatalog();
   } catch (e) { toast(e.message, true); }
   render();
 }
@@ -171,11 +417,12 @@ async function openRun(runId) {
   S.runId = runId;
   try { S.run = await api(`/api/runs/${runId}`); S.claimId = null; S.relDraft = {}; }
   catch (e) { S.run = null; toast(e.message, true); }
+  await loadTrace(runId);
 }
 
 // ------------------------------------------------------------------ runs
-async function startRun() {
-  const mode = $("#modeSel")?.value || null;
+async function startRun(forced) {
+  const mode = forced || $("#modeSel")?.value || null;
   try {
     const r = await api(`/api/packages/${S.pkgId}/runs`, { method: "POST", json: { mode } });
     S.runId = r.run_id; S.run = null; S.step = 2; S.progress = { elapsed_s: 0, claims: 0, checks: 0, findings: 0 };
@@ -189,6 +436,7 @@ function startPolling(runId) {
     try {
       const st = await api(`/api/runs/${runId}/status`);
       S.progress = st;
+      if (st.status === "running") await loadTrace(runId);
       if (st.status === "complete" || st.status === "failed") {
         clearInterval(S.poll); S.poll = null; S.progress = null;
         await loadPackages();
@@ -203,7 +451,10 @@ function startPolling(runId) {
           if (S.step === 1 && !S.docs) S.docs = await api(`/api/packages/${S.pkgId}/documents`).catch(() => []);
         }
         if (S.view === "pkg") render();
-      } else if (S.view === "pkg" && S.step === 2) renderMain();
+      } else if (S.view === "pkg" && S.step === 2) {
+        renderMain();
+        const l = $(".wl-live .wl"); if (l) l.scrollTop = l.scrollHeight;     // keep the newest step in view during a live read
+      }
     } catch (e) { clearInterval(S.poll); toast(e.message, true); }
   };
   tick(); S.poll = setInterval(tick, 1500);
@@ -213,7 +464,7 @@ function startPolling(runId) {
 function render() {
   if (!S.session) return renderPicker();
   // Keep the place in the address bar so a reload returns to the same package and step.
-  const hash = S.view === "pkg" ? `#/pkg/${S.pkgId}/${S.step}` : S.view === "home" ? "#/" : `#/${S.view}`;
+  const hash = S.view === "pkg" ? `#/pkg/${S.pkgId}/${S.step}` : S.view === "home" ? "#/" : S.view === "source" ? `#/source/${S.sourceId}` : `#/${S.view}`;
   if (location.hash !== hash) history.replaceState(null, "", hash);
   renderTop(); renderMain();
 }
@@ -221,28 +472,35 @@ function restoreFromHash() {
   const [, view, id, step] = location.hash.split("/");
   if (view === "pkg" && can("view_packet") && S.packages.some((p) => p.package_id === id)) return openPackage(id, +step || undefined);
   if (["released", "network", "audit"].includes(view) && can(`view_${view}`)) return go(view);
+  if (["packages", "followups", "standards", "sources", "brief"].includes(view)) return go(view);
+  if (view === "source" && id && can("view_network")) return openSource(decodeURIComponent(id));
   render();
 }
 
 function renderTop() {
+  const field = isField(), waiting = (S.threads || []).filter((t) => t.status === "open" && t.waiting_on === (field ? "field" : "station")).length;
   const tabs = [
-    ["home", "Packages"], !can("view_packet") && can("view_released") && ["released", "Released to you"],
-    can("view_network") && ["network", "Network view"], can("view_audit") && ["audit", "Audit log"],
+    ["home", "Home"], ["brief", "Briefing"], can("view_packet") && ["packages", "Packages"],
+    !can("view_packet") && !field && can("view_released") && ["released", "Released to you"],
+    ["followups", `Follow-ups${waiting ? `<span class="tcount">${waiting}</span>` : ""}`],
+    can("view_network") && ["network", "Network view"], (can("view_packet") || can("view_network")) && ["sources", "Sources"], can("view_audit") && ["audit", "Audit log"],
   ].filter(Boolean);
-  const active = S.view === "pkg" ? "home" : S.view;
+  const active = S.view === "pkg" ? "packages" : S.view === "source" ? "network" : S.view;
   $("#nav").innerHTML = tabs.map(([v, t]) => `<button class="tab ${active === v ? "on" : ""}" data-view="${v}">${t}</button>`).join("");
   const u = S.session.user;
   $("#topActions").innerHTML = `
     ${can("upload") ? `<button class="btn" data-act="upload">${ic("upload")}<span class="hide-sm">Upload package</span></button>` : ""}
-    <button class="who" data-act="who"><span class="avatar" style="background:${roleColor(u.role)}">${h(initials(u.name))}</span>
-      <span class="meta"><b>${h(u.name.replace(/\s*\(.*\)/, ""))}</b><span>${h(ROLE_LABEL[u.role] || u.role)}</span></span></button>`;
+    ${bellButton()}
+    <button class="who" data-act="who">${avatarFor(u)}
+      <span class="meta"><b>${h(persona(u).title)}</b><span>${h(persona(u).abbr)} · ${h(u.compartments.join(", "))}</span></span></button>`;
 }
 
 function renderMain() {
+  renderOps();
   const st = $("#stage");
   const fixed = S.view === "pkg" && S.step === 3 && S.run;
   st.className = "stage" + (fixed ? " fixed" : "");
-  if (S.view === "home") st.innerHTML = home();
+  if (S.view === "home") st.innerHTML = homeDash();
   else if (S.view === "pkg") {
     const keep = $(".focus")?.scrollTop || 0, keepNav = $(".navlist")?.scrollTop || 0;
     st.innerHTML = packageView();
@@ -250,30 +508,29 @@ function renderMain() {
     if ($(".navlist")) $(".navlist").scrollTop = keepNav;
     S._keepScroll = false;
     $(".nrow.on")?.scrollIntoView({ block: "nearest" });
-  } else st.innerHTML = { released: releasedPage, network: networkPage, audit: auditPage }[S.view]();
+  } else st.innerHTML = { released: releasedPage, network: networkPage, audit: auditPage, source: sourcePage, packages: packagesPage, followups: followupsPage, brief: briefPage, standards: standardsPage, sources: sourcesPage }[S.view]();
+  initLeafletMap();
+  initProfileMap();
+  initCoMap();
 }
 
 // ------------------------------------------------------------------ home
-function home() {
+function packagesPage() {
   const packetRole = can("view_packet");
   const groups = {};
   for (const p of S.packages) (groups[p.asset_id] ||= { name: p.cryptonym, items: [] }).items.push(p);
   const body = Object.entries(groups).map(([aid, g]) => `
-    <section class="asset"><div class="asset-h"><b>${h(g.name || aid)}</b><span>${h(aid)}</span></div>
+    <section class="asset"><div class="asset-h">${can("view_network") ? `<button class="linkbtn strong" data-act="source" data-src="${h(aid)}" title="Open source profile">${h(g.name || aid)}</button>` : `<b>${h(g.name || aid)}</b>`}<span>${h(aid)}</span></div>
       ${g.items.map((p) => packetRole ? pkgCard(p) : pkgCardLimited(p)).join("")}</section>`).join("");
   const empty = `<div class="card emptycard"><span class="glyph">${ic("inbox")}</span><h3>No packages in your compartments</h3>
     <p>${can("upload") ? "Upload an Ops Cable and its FIRs to begin." : "Nothing to show yet."}</p>
     ${can("upload") ? `<button class="btn primary" data-act="upload">${ic("upload")} Upload package</button>` : ""}</div>`;
   return `<div class="page narrow">
     <div class="page-head"><div><h1>Meeting packages</h1>
-      <p>${packetRole ? "Each package moves through four steps: intake, the agent's read, your review, and release. Pick one to continue where it stands."
+      <p>${packetRole ? "Each package moves through four steps: intake, the AAVS read, your review, and release. Pick one to continue where it stands."
         : "Packages for your assets. You see findings only after a validation officer has ruled on them and released them to you."}</p></div></div>
     ${body || empty}
-    <div class="foot-note"><span class="dot"></span>Agent: ${h(modeLabel(S.session.agent_mode))} · Press search: ${h({ offline: "synthetic corpus", tavily: "Tavily", brave: "Brave", gdelt: "GDELT" }[S.session.osint_backend] || S.session.osint_backend)}</div>
   </div>`;
-}
-function miniSteps(step, done) {
-  return `<span class="mini">${STEPS.map((t, i) => `<i class="${i + 1 < step || done ? "d" : i + 1 === step ? "c" : ""}" title="${t}"></i>`).join("")}</span>`;
 }
 function statusBar(l) {
   const total = l.findings || 1;
@@ -285,9 +542,9 @@ function pkgCard(p) {
   return `<div class="pcard" data-pkg="${h(p.package_id)}" role="button" tabindex="0">
     <div class="pc-a"><div class="pc-date">${h(fmtDate(p.meeting_date))}</div>
       <div class="pc-sub"><span class="mono">${h(p.package_id)}</span> · ${plural(p.documents.length, "document")}</div></div>
-    <div class="pc-b">${miniSteps(st.step, st.tone === "done")}
-      <div class="pc-stage ${st.tone}">${st.tone === "busy" ? '<span class="spin"></span> ' : ""}Step ${st.step} of 4 · ${h(st.text)}</div>
-      ${p.latest ? statusBar(p.latest) : ""}</div>
+    <div class="pc-b"><div class="pc-stage ${st.tone}">${st.tone === "busy" ? '<span class="spin"></span> ' : ""}${h(STEPS[st.step - 1])} (step ${st.step} of 4) · ${h(st.text)}</div>
+      ${p.synopsis ? `<div class="pc-syn">${h(p.synopsis)}</div>` : ""}
+      ${p.latest ? `${statusBar(p.latest)}<div class="pc-counts">${modeChip(p.latest.mode)} ${countsText(p.latest.counts)}</div>` : ""}</div>
     <span class="btn ${st.tone === "done" ? "" : "primary"} sm">${cta} ${ic("right")}</span></div>`;
 }
 function pkgCardLimited(p) {
@@ -295,7 +552,7 @@ function pkgCardLimited(p) {
   return `<div class="pcard" data-pkg="${h(p.package_id)}" role="button" tabindex="0">
     <div class="pc-a"><div class="pc-date">${h(fmtDate(p.meeting_date))}</div>
       <div class="pc-sub"><span class="mono">${h(p.package_id)}</span> · ${plural(p.documents.length, "document")}</div></div>
-    <div class="pc-b"><div class="pc-stage ${n ? "attn" : ""}">${n ? `${plural(n, "finding")} released to you` : "Nothing released to you yet"}</div></div>
+    <div class="pc-b">${p.synopsis ? `<div class="pc-syn">${h(p.synopsis)}</div>` : ""}<div class="pc-stage ${n ? "attn" : ""}">${n ? `${plural(n, "finding")} released to you` : "Nothing released to you yet"}</div></div>
     ${n ? `<span class="btn sm">View ${ic("right")}</span>` : ""}</div>`;
 }
 
@@ -319,13 +576,15 @@ function packageView() {
       <span class="num">${done[i] ? ic("check") : i + 1}</span><span class="st-t"><b>${t}</b><span>${h(subs[i])}</span></span></button>`).join('<span class="conn"></span>');
   const body = S.step === 1 ? stepIntake(p) : S.step === 2 ? stepRead(p) : S.step === 3 ? stepReview() : stepRelease();
   return `<div class="pkgview">
-    <div class="pkg-head"><div class="ph-row"><button class="crumb" data-view="home">${ic("back")} Packages</button>
-        <h1>${h(p.cryptonym || p.asset_id)} · ${h(fmtDate(p.meeting_date))}</h1><span class="mono ph-id hide-sm">${h(p.package_id)}</span></div>
+    <div class="pkg-head"><div class="ph-row"><button class="crumb" data-view="packages">${ic("back")} Packages</button>
+        <h1>${h(p.cryptonym || p.asset_id)} · ${h(fmtDate(p.meeting_date))}</h1><span class="mono ph-id hide-sm">${h(p.package_id)}</span>
+        ${can("run_validation") && !p.running ? `<button class="btn live-btn" data-act="liveread" title="Start a new read with Claude and watch AAVS work live (about 3 minutes)"><i class="rec"></i>Live read with Claude</button>` : ""}</div>
       <div class="stepper">${stepper}</div></div>
+    ${suspiciousBanner()}
     <div class="pkg-body ${S.step === 3 && run ? "review" : ""}">${body}</div></div>`;
 }
 function modeSelect() {
-  return `<select class="select" id="modeSel" title="Which agent runs the read">${Object.entries(S.session.mode_labels)
+  return `<select class="select" id="modeSel" title="Which AI engine runs the read">${Object.entries(S.session.mode_labels)
     .map(([k, v]) => `<option value="${k}" ${k === S.session.agent_mode ? "selected" : ""}>${h(v)}</option>`).join("")}</select>`;
 }
 
@@ -336,14 +595,14 @@ function stepIntake(p) {
   const tabs = S.docs.map((x, i) => `<button class="doctab ${i === S.docTab ? "on" : ""}" data-doc-tab="${i}">${ic("file")}
       <span><b>${x.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR"}</b><span>${h(x.doc_ref || x.filename)}</span></span></button>`).join("");
   const next = S.run || p.running
-    ? `<button class="btn primary" data-step="2">${p.running ? "View progress" : "See the agent's read"} ${ic("right")}</button>`
+    ? `<button class="btn primary" data-step="2">${p.running ? "View progress" : "See the AAVS read"} ${ic("right")}</button>`
     : can("run_validation") ? `${modeSelect()}<button class="btn primary" data-act="run">${ic("play")} Start validation read</button>` : "";
   return `<div class="col-wrap">
     <div class="lead"><h2>What was filed</h2><p>These are the original records for this meeting. They are read-only from the moment they are ingested, and every line is numbered so any later flag traces to the exact sentence.</p></div>
     <div class="doctabs">${tabs}</div>
-    <div class="card">${d ? `<div class="source full">${d.lines.map((l) => `<div class="ln"><span class="n">${l.line_no}</span><span class="t">${h(l.text) || " "}</span></div>`).join("")}</div>
+    <div class="card">${d ? `${DOC_KEY}<div class="source full">${d.lines.map((l) => docLine(l, false)).join("")}</div>
       <div class="source-foot"><span>${ic("lock")} Original record · read-only</span><span>${d.lines.length} lines</span></div>` : ""}</div>
-    <div class="actions"><span class="hint">${S.run || p.running ? "" : "The agent will extract each claim and pick only the checks that bear on it. Claude-backed reads take 3–5 minutes."}</span>${next}</div>
+    <div class="actions"><span class="hint">${S.run || p.running ? "" : "AAVS will extract each claim and pick only the checks that bear on it. Claude-backed reads take 3–5 minutes."}</span>${next}</div>
   </div>`;
 }
 
@@ -358,6 +617,7 @@ function stepRead(p) {
       .map(([t, n], i) => `<div class="prow ${i < phase ? "done" : i === phase ? "now" : ""}"><span class="ring"></span><span>${t}</span><span class="mono">${n}</span></div>`).join("");
     return `<div class="col-wrap slim"><div class="card runner"><div class="eyebrow">Validation read in progress · ${h(modeLabel(p.running.mode))}</div>
       <div class="elapsed">${dur(st.elapsed_s)}</div>${rows}
+      ${S.trace?.run_id === p.running.run_id ? `<div class="wl-live"><div class="wl-h"><b>${ic("bolt")} What AAVS is doing</b><span class="hint">Live · newest at the bottom</span></div>${workLog(S.trace, { live: true })}</div>` : ""}
       <p class="fine">Every query is logged. Location pulls are limited to the asset's own devices and each claim's time window. You can leave this page; the read keeps going.</p></div></div>`;
   }
   if (!S.run) return `<div class="col-wrap slim"><div class="card emptycard"><h3>No validation read yet</h3><p>Start one from Intake.</p><button class="btn" data-step="1">Go to Intake</button></div></div>`;
@@ -369,11 +629,15 @@ function stepRead(p) {
       <div class="t"><span class="sdot"></span>${h(label(s))}</div><div class="d">${STATUS_HELP[s]}</div></div>`).join("");
   const runs = (p.runs || []).filter((x) => x.status === "complete");
   return `<div class="col-wrap">
-    <div class="lead"><h2>${flags ? `The agent raised ${plural(flags, "flag")} for your review` : "The agent raised no flags"}</h2>
+    <div class="lead"><h2>${flags ? `AAVS raised ${plural(flags, "flag")} for your review` : "AAVS raised no flags"}</h2>
       <p>It extracted ${plural(its.length, "claim")} and ran ${plural(checks, "check")} in ${dur(r.duration_s)} (${h(modeLabel(r.mode))}). It compiles evidence and does not rate the asset. Every ruling is yours.</p></div>
+    ${readStamp(r, its.length, checks)}
+    ${decisionsPanel(r)}
     <div class="tiles">${tiles}</div>
+    ${workLogCard(r)}
     <div class="actions"><span class="hint">${open ? "Flags come first in review. Unchecked and corroborated claims follow for awareness; ruling on those is optional." : "Every flag has a ruling."}</span>
       <button class="btn primary" data-step="${open || !flags ? 3 : 4}">${open ? "Begin review" : flags ? "Go to release" : "Look through the claims"} ${ic("right")}</button></div>
+    ${coverageGrid()}
     <details class="more"><summary>Run again or open an earlier read</summary><div class="more-b">
       ${runs.length > 1 ? `<label>Earlier reads <select class="select" data-act="runsel">${runs.map((x) => `<option value="${x.run_id}" ${x.run_id === r.run_id ? "selected" : ""}>${h(fmtDate(x.started_at))} ${fmtTime(x.started_at)} · ${h(modeLabel(x.mode))}</option>`).join("")}</select></label>` : ""}
       ${can("run_validation") ? `<label>New read ${modeSelect()}</label><button class="btn" data-act="run">${ic("play")} Run again</button>` : ""}
@@ -387,7 +651,7 @@ function stepReview() {
   const flags = its.filter(isFlag), rest = its.filter((i) => !isFlag(i));
   const row = (it) => { const d = lastRuling(it), s = it.finding?.status || "UNCHECKED";
     return `<button class="nrow s-${s} ${it.claim.claim_id === S.claimId ? "on" : ""}" data-claim="${h(it.claim.claim_id)}">
-      <span class="sdot"></span><span class="nt">${h(it.claim.text)}</span>${d ? `<span class="ok">${ic("check")}</span>` : ""}</button>`; };
+      <span class="sico" title="${h(label(s))}">${ic(STATUS_ICON[s] || "info")}</span><span class="nt">${h(shortClaim(it.claim.text))}</span>${d ? `<span class="ok" title="Ruled">${ic("check")}</span>` : ""}</button>`; };
   const nav = `<aside class="navlist">
     <div class="ng">Flags <span>${flags.length - openFlags().length}/${flags.length} ruled</span></div>${flags.map(row).join("") || '<div class="nnone">None</div>'}
     <div class="ng">For awareness <span>${rest.length}</span></div>${rest.map(row).join("")}</aside>`;
@@ -407,9 +671,9 @@ function focusPanel() {
   ].filter(Boolean).join("");
   const allDone = flags.length && !openFlags().length;
   const reading = (f.summary || (f.uncertainties || []).length) ? `<details class="fold" data-fold="reading" ${S.open.reading ? "open" : ""}>
-      <summary><b>The agent's reading</b><span>${(f.uncertainties || []).length ? plural(f.uncertainties.length, "open question") : "its description of the records"}</span></summary>
-      <div class="fold-b">${f.summary ? `<p>${h(f.summary)}</p>` : ""}
-        ${(f.uncertainties || []).length ? `<div class="eyebrow">Open questions</div><ul class="qs">${f.uncertainties.map((u) => `<li>${h(u)}</li>`).join("")}</ul>` : ""}</div></details>` : "";
+      <summary><b>AAVS's reading</b><span>${(f.uncertainties || []).length ? plural(f.uncertainties.length, "open question") : "its description of the records"}</span></summary>
+      <div class="fold-b">${f.summary ? `<p>${PM}${h(f.summary)}</p>` : ""}
+        ${(f.uncertainties || []).length ? `<div class="eyebrow">Open questions</div><ul class="qs">${f.uncertainties.map((u) => `<li>${PM}${h(u)}</li>`).join("")}</ul>` : ""}</div></details>` : "";
   return `<div class="ins">
     ${allDone ? `<div class="callout good">${ic("check")}<span>Every flag in this read has a ruling.</span><button class="btn primary sm" data-step="4">Go to release ${ic("right")}</button></div>` : ""}
     <div class="ins-head"><span class="pos">${fi >= 0 ? `Flag ${fi + 1} of ${flags.length}` : `Claim ${idx + 1} of ${its.length}`}</span>
@@ -418,21 +682,66 @@ function focusPanel() {
       <span class="nav2"><button class="btn ghost icon sm" data-act="prev" title="Previous (k)" ${idx <= 0 ? "disabled" : ""}>${ic("up")}</button>
         <button class="btn ghost icon sm" data-act="next" title="Next (j)" ${idx >= its.length - 1 ? "disabled" : ""}>${ic("down")}</button></span></div>
     <h2>${h(c.text)}</h2>
+    ${handoff(it)}
+    ${isFlag(it) ? `<p class="flag-note">${ic("info")} A flag is a question for you to weigh, not a finding about the asset.</p>` : ""}
     ${facts ? `<div class="facts">${facts}</div>` : ""}
+    ${checkedAgainst(f)}
     <div class="section"><div class="eyebrow">What the asset said</div>
       <div class="card">${sourceExcerpt(doc, c.line_no)}
         <div class="source-foot"><span>${ic("lock")} Original record</span><button class="linkbtn" data-act="doc" data-doc="${h(c.doc_id)}" data-line="${c.line_no}">Open full document</button></div></div></div>
     ${evidenceSection(it)}
+    ${altSection(f)}
+    ${citeSection(f)}
     ${reading}
     ${checksFold(f)}
     ${composer(it)}
+    ${reviewFollowup(it)}
   </div>`;
 }
+function reviewFollowup(it) {
+  const f = it.finding; if (!f) return "";
+  const rel = (lastRuling(it)?.release_to || []).includes("case_officer"), t = threadFor("finding", f.finding_id);
+  if (!rel && !t) return "";
+  return `<div class="section review-fu"><div class="eyebrow">Follow-up with the case officer</div><div class="card" style="padding:12px 14px">${threadPreview("finding", f.finding_id, { title: "Thread with the case officer", label: it.claim?.text || f.claim_text || "", empty: "Released to the case officer. Their replies appear in Follow-ups." })}</div></div>`;
+}
 
+// Documents read like cables: a shaded header, spaced paragraphs, and the phrases that decide what becomes a claim marked.
+function docLine(l, hit, idAttr = "") {
+  const t = l.text || "", m = t.match(/^(\d+)\.\s+(.*)$/);
+  let kind = "", body;
+  if (m) {
+    const rest = m[2];
+    kind = /^(C\/O|CO) OBSERVATION/i.test(rest) ? "para co" : /^(ASSET (STATED|REPORTED|CLAIMED|SAID)|SOURCE (COMMENT|SAID|STATED))/i.test(rest) ? "para asset" : /^(SUMMARY|NEXT MEETING|MEETING ARRANGEMENTS):/i.test(rest) ? "para sec" : "para";
+    body = `<span class="pn">${m[1]}.</span> ` + h(rest)
+      .replace(/^(ASSET (?:STATED|REPORTED|CLAIMED|SAID)|SOURCE (?:COMMENT:|SAID|STATED))/i, '<b class="mk mk-asset">$1</b>')
+      .replace(/^((?:C\/O|CO) OBSERVATION:)/i, '<b class="mk mk-co">$1</b>')
+      .replace(/^(SUMMARY:|NEXT MEETING:|MEETING ARRANGEMENTS:)/i, '<b class="mk mk-sec">$1</b>');
+  } else if (/^[A-Z][A-Z \/&-]+:/.test(t)) {
+    const k = t.indexOf(":");
+    kind = t.startsWith("CLASSIFICATION:") ? "hdr cls" : "hdr";
+    body = `<b>${h(t.slice(0, k + 1))}</b>${h(t.slice(k + 1))}`;
+  } else body = h(t) || " ";
+  return `<div class="ln ${kind} ${hit ? "hit" : ""}" ${idAttr}><span class="n">${l.line_no}</span><span class="t">${body}</span></div>`;
+}
+const DOC_KEY = `<div class="doc-key"><span><i class="claimbar"></i>Lines with a blue bar become claims AAVS checks: <b class="mk mk-asset">ASSET STATED</b> in a cable, every numbered paragraph after the summary in an FIR</span><span><b class="mk mk-co">C/O OBSERVATION</b> the case officer's own note, not a claim</span><span><b class="mk mk-sec">SUMMARY</b> section labels</span></div>`;
+// ICD 203: other explanations to weigh before concluding anything. ICD 206: a standard reference for each cited record.
+function altSection(f) {
+  const a = f?.alternatives || [];
+  if (!a.length) return "";
+  return `<div class="section"><div class="eyebrow">Other explanations to weigh <span class="std-tag">ICD 203</span></div>
+    <div class="card alts"><ul>${a.map((x) => `<li>${PM}${h(x)}</li>`).join("")}</ul>
+    <p class="hint">AAVS lists these so the flag is weighed, not assumed. It does not judge which is true.</p></div></div>`;
+}
+function citeSection(f) {
+  const c = f?.sources_cited || [];
+  if (!c.length) return "";
+  return `<div class="section"><div class="eyebrow">Sources cited <span class="std-tag">ICD 206</span></div>
+    <div class="card cites"><ol>${c.map((x) => `<li><span class="mono faint">[${x.n}]</span> ${PM}${h(x.reference)}</li>`).join("")}</ol></div></div>`;
+}
 function sourceExcerpt(doc, line) {
   if (!doc) return "";
   const lines = doc.lines.filter((l) => l.line_no >= line - 1 && l.line_no <= line + 1 && (l.text.trim() || l.line_no === line));
-  return `<div class="source">${lines.map((l) => `<div class="ln ${l.line_no === line ? "hit" : ""}"><span class="n">${l.line_no}</span><span class="t">${h(l.text)}</span></div>`).join("")}</div>`;
+  return `<div class="source">${lines.map((l) => docLine(l, l.line_no === line)).join("")}</div>`;
 }
 
 function evidenceSection(it) {
@@ -461,37 +770,118 @@ function evCard(e) {
   const extra = e.excerpt && e.excerpt !== body && !B.includes(X.slice(0, 40)) && !X.includes(B.slice(0, 40));
   return `<div class="ev"><span class="ico">${ic(e.check)}</span><div>
       <div class="top"><b>${h(CHECK_LABEL[e.check] || e.check)}</b><span>${h(title)}</span><span class="mono">${h(e.record_id)}</span></div>
-      <div class="what">${h(body)}</div>${extra ? `<div class="why2">${h(e.excerpt)}</div>` : ""}
+      <div class="what">${PM}${h(body)}</div>${extra ? `<div class="why2">${PM}${h(e.excerpt)}</div>` : ""}
       <details><summary>Record detail</summary><dl class="kv">${kv}</dl></details></div></div>`;
 }
 
-// A small, honest map: named places as reference points, the cited pings in time order.
+// Interactive ping map: street or satellite basemap, named places, and a time slider over the cited pings.
 function pingMap(pings, it) {
   const places = S.run.places || [];
   const claimed = (it.claim.places || []).map((x) => x.toLowerCase());
   const named = new Set(pings.map((p) => p.record.nearest_place));
   const isClaimed = (pl) => claimed.some((c) => pl.name.toLowerCase().includes(c) || c.includes(pl.name.toLowerCase().split(" (")[0]));
   const show = places.filter((pl) => named.has(pl.name) || isClaimed(pl));
-  const pts = [...show.map((p) => [p.lat, p.lon]), ...pings.map((p) => [p.record.lat, p.record.lon])];
-  const lat0 = pts.reduce((a, p) => a + p[0], 0) / pts.length, k = Math.cos((lat0 * Math.PI) / 180);
-  const xs = pts.map((p) => p[1] * k), ys = pts.map((p) => p[0]);
-  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const W = 640, H = 220, pad = 46, span = Math.max(maxX - minX, (maxY - minY) * (W / H), 0.004);
-  const sx = (lon) => W / 2 + ((lon * k - (minX + maxX) / 2) / span) * (W - 2 * pad);
-  const sy = (lat) => H / 2 + (((minY + maxY) / 2 - lat) / span) * (W - 2 * pad);
-  const ordered = [...pings].sort((a, b) => String(a.record.ts).localeCompare(String(b.record.ts)));
   const col = it.finding.status === "DISCREPANCY" ? "var(--disc)" : it.finding.status === "CORROBORATED" ? "var(--ok)" : "var(--match)";
-  const path = ordered.map((p, i) => `${i ? "L" : "M"}${sx(p.record.lon).toFixed(1)},${sy(p.record.lat).toFixed(1)}`).join(" ");
-  const placeSvg = show.map((pl) => { const x = sx(pl.lon), y = sy(pl.lat), c = isClaimed(pl);
-    return `<g><circle cx="${x}" cy="${y}" r="${c ? 9 : 4}" fill="${c ? "none" : "var(--faint)"}" stroke="${c ? "var(--accent)" : "none"}" stroke-width="2" ${c ? 'stroke-dasharray="3 2"' : ""}/>
-      <text x="${x + (c ? 13 : 8)}" y="${y + 4}" font-size="11" fill="var(--muted)">${h(pl.name.replace(/\s*\(.*\)/, ""))}</text></g>`; }).join("");
-  const pingSvg = ordered.map((p, i) => `<g><circle cx="${sx(p.record.lon)}" cy="${sy(p.record.lat)}" r="10" fill="${col}"/>
-      <text x="${sx(p.record.lon)}" y="${sy(p.record.lat) + 4}" font-size="10.5" font-weight="700" text-anchor="middle" fill="#fff">${i + 1}</text></g>`).join("");
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Device pings relative to named places">
-      <rect x="1" y="1" width="${W - 2}" height="${H - 2}" rx="8" fill="var(--panel-2)" stroke="var(--line)"/>
-      <path d="${path}" fill="none" stroke="${col}" stroke-width="1.6" stroke-dasharray="5 4" opacity=".7"/>${placeSvg}${pingSvg}</svg>
-    <div class="legend"><span><i style="background:${col}"></i>Phone ping, numbered in time order</span><span><i style="border:2px dashed var(--accent)"></i>Place the asset named</span></div>`;
+  const mapData = JSON.stringify({
+    pings: pings.map((p) => ({ lat: p.record.lat, lon: p.record.lon, ts: p.record.ts, place: p.record.nearest_place, id: p.record_id })),
+    places: show.map((pl) => ({ name: pl.name.replace(/\s*\(.*\)/, ""), lat: pl.lat, lon: pl.lon, claimed: isClaimed(pl) })),
+    status: it.finding.status, window: [it.claim.window_start, it.claim.window_end],
+  });
+  const n = pings.length;
+  const slider = n > 1 ? `<div class="map-time">
+      <button type="button" class="btn ghost icon sm" id="mapPlay" title="Play the pings in time order" aria-label="Play">▶</button>
+      <input type="range" id="mapSlider" min="1" max="${n}" step="1" value="${n}" aria-label="Show pings up to">
+      <span class="map-time-label" id="mapTimeLabel" aria-live="polite"></span></div>` : "";
+  return `<div class="map-leaflet" id="ping-map" data-map="${h(mapData)}"></div>${slider}
+    <div class="legend">${it.claim.window_start ? `<span class="win">Claim window ${fmtTime(it.claim.window_start)}–${fmtTime(it.claim.window_end)}</span>` : ""}<span><i style="background:${col}"></i>Phone ping, numbered in time order</span><span><i style="border:2px dashed var(--accent);background:transparent"></i>Place the asset named</span><span class="legend-note">Basemap is real public geography · all plotted data is synthetic</span></div>`;
 }
+
+function initLeafletMap() {
+  if (S.mapTimer) { clearInterval(S.mapTimer); S.mapTimer = null; }
+  if (S.leafletMap) { S.leafletMap.remove(); S.leafletMap = null; }
+  const container = $("#ping-map");
+  if (!container) return;
+  if (typeof L === "undefined") {
+    container.innerHTML = `<div class="map-fallback">Map library didn't load (offline, or the page is stale — try a hard refresh).</div>`;
+    $(".map-time")?.remove();
+    return;
+  }
+  let data;
+  try { data = JSON.parse(container.dataset.map); } catch (_) { return; }
+  const { pings, places, status } = data;
+  if (!pings.length) return;
+
+  // Basemaps: Esri street map and Esri satellite with labels; both work keyless.
+  // (OSM's own tile servers serve "Access blocked" tiles to apps like this, and CARTO now needs an API key.)
+  const esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+  const street = L.tileLayer(esri + "World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+    { attribution: "Tiles &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors", maxZoom: 19, maxNativeZoom: 19 });
+  const satellite = L.layerGroup([
+    L.tileLayer(esri + "World_Imagery/MapServer/tile/{z}/{y}/{x}", { attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics", maxZoom: 19, maxNativeZoom: 18 }),
+    L.tileLayer(esri + "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18 }),
+  ]);
+  const map = L.map(container, { layers: [street], scrollWheelZoom: true });
+  S.leafletMap = map;
+  map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
+  L.control.layers({ Street: street, Satellite: satellite }, null, { position: "topright" }).addTo(map);
+  L.control.scale({ imperial: false }).addTo(map);
+
+  const col = ({ DISCREPANCY: "#d92d20", CORROBORATED: "#067647" })[status] || "#c4590b";
+  const ordered = [...pings].sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  const n = ordered.length;
+  const fmt = (ts) => (ts ? String(ts).replace("T", " ").slice(0, 16) : "time unknown");
+  map.fitBounds([...ordered.map((p) => [p.lat, p.lon]), ...places.map((p) => [p.lat, p.lon])], { padding: [36, 36], maxZoom: 17 });
+
+  for (const pl of places) {
+    const opts = pl.claimed
+      ? { radius: 10, color: "#2f54eb", fillColor: "#2f54eb", fillOpacity: 0.08, weight: 2, dashArray: "4 3" }
+      : { radius: 5, color: "#6b7686", fillColor: "#6b7686", fillOpacity: 0.6, weight: 1 };
+    L.circleMarker([pl.lat, pl.lon], opts).addTo(map).bindTooltip(h(pl.name) + (pl.claimed ? "" : ""), pl.claimed
+      ? { permanent: true, direction: "right", offset: [12, 0], className: "plabel" } : { direction: "top" });
+  }
+
+  const trail = L.polyline([], { color: col, weight: 2.5, dashArray: "5 5", opacity: 0.8 }).addTo(map);
+  const markers = ordered.map((p, i) => {
+    const icon = L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -16],
+      html: `<div style="width:30px;height:30px;border-radius:50%;background:${col};display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,.35);border:3px solid #fff">${i + 1}</div>` });
+    return L.marker([p.lat, p.lon], { icon, title: `Ping ${i + 1} · ${fmt(p.ts)}` })
+      .bindPopup(`<b>Ping ${i + 1} of ${n}</b> · ${h(fmt(p.ts))}${p.place ? "<br>Near " + h(p.place) : ""}<br><small>${h(p.id)}</small>`);
+  });
+
+  // Time slider: show pings 1..k, the latest one at full strength and the trail up to it.
+  const sl = $("#mapSlider"), label = $("#mapTimeLabel"), play = $("#mapPlay");
+  const showUpTo = (k) => {
+    markers.forEach((m, i) => {
+      if (i < k) { if (!map.hasLayer(m)) m.addTo(map); m.setOpacity(i === k - 1 ? 1 : 0.55); m.setZIndexOffset(i === k - 1 ? 1000 : 0); }
+      else if (map.hasLayer(m)) m.remove();
+    });
+    trail.setLatLngs(ordered.slice(0, k).map((p) => [p.lat, p.lon]));
+    const ts = ordered[k - 1].ts, w = data.window || [], inWin = w[0] && ts >= w[0] && ts <= w[1];
+    if (label) label.textContent = `Ping ${k} of ${n} · ${fmt(ts)}${w[0] ? (inWin ? " · inside the claim window" : " · outside the claim window") : ""}`;
+  };
+  const stop = () => {
+    if (S.mapTimer) { clearInterval(S.mapTimer); S.mapTimer = null; }
+    if (play) { play.textContent = "▶"; play.setAttribute("aria-label", "Play"); }
+  };
+  if (sl) {
+    sl.addEventListener("input", () => { stop(); showUpTo(+sl.value); });
+    play.addEventListener("click", () => {
+      if (S.mapTimer) return stop();
+      if (+sl.value >= n) sl.value = 1;
+      showUpTo(+sl.value);
+      play.textContent = "❚❚"; play.setAttribute("aria-label", "Pause");
+      S.mapTimer = setInterval(() => {
+        if (!document.body.contains(sl)) return stop();
+        const k = +sl.value + 1;
+        if (k > n) return stop();
+        sl.value = k; showUpTo(k);
+      }, 1000);
+    });
+  }
+  showUpTo(n);
+  setTimeout(() => S.leafletMap && S.leafletMap.invalidateSize(), 50);
+}
+
 
 function checksFold(f) {
   const cs = f.checks_selected || {}, checks = cs.checks || [];
@@ -501,9 +891,10 @@ function checksFold(f) {
   const notRun = (cs.not_selected || []).map((k) => CHECK_LABEL[k] || k);
   const nc = f.checks_not_completed || [], notes = f.guardrail_notes || [];
   return `<details class="fold" data-fold="checks" ${S.open.checks ? "open" : ""}>
-    <summary><b>How the agent checked</b><span>${plural(checks.length, "check")} run${notRun.length ? ` · ${notRun.length} not selected` : ""}${nc.length ? ` · ${nc.length} not completed` : ""}</span></summary>
-    <div class="fold-b">${steps ? `<ul class="steps">${steps}</ul>` : `<p>No checks ran for this claim.</p>`}
-      ${notRun.length ? `<p class="fine">Not selected: ${h(notRun.join(", "))}. Choosing checks is the agent's judgment. Rule "More validation" if you want them run.</p>` : ""}
+    <summary><b>How AAVS checked</b><span>${plural(checks.length, "check")} run${notRun.length ? ` · ${notRun.length} not selected` : ""}${nc.length ? ` · ${nc.length} not completed` : ""}</span></summary>
+    <div class="fold-b">${cs.why && /\s/.test(cs.why) ? `<p class="aavs-why"><span class="who-tag ai">${ic("bolt")} AAVS's decision</span> ${h(cs.why)}</p>` : ""}
+      ${steps ? `<ul class="steps">${steps}</ul>` : `<p>No checks ran for this claim.</p>`}
+      ${notRun.length ? `<p class="fine">Not selected: ${h(notRun.join(", "))}. Choosing checks is a judgment AAVS makes. Rule "More validation" if you want them run.</p>` : ""}
       ${nc.length ? `<p class="fine bad">Not completed: ${nc.map(h).join(" · ")}</p>` : ""}
       ${notes.length ? `<div class="eyebrow">System notes</div><ul class="qs">${notes.map((n) => `<li>${h(n)}</li>`).join("")}</ul>` : ""}</div></details>`;
 }
@@ -515,7 +906,7 @@ function composer(it) {
   const last = lastRuling(it);
   if (last && !d.open) {
     return `<div class="dock ruled"><span class="pill ${last.decision}">${ic("check")} ${h(DECISION_SHORT[last.decision])}</span>
-      <span class="quote">“${h(last.rationale)}”</span><button class="btn sm" data-act="opencomposer">Change ruling</button>
+      <span class="quote">“${h(last.rationale)}”</span>${secondReviewChip(f)}<button class="btn sm" data-act="opencomposer">Change ruling</button>
       <button class="btn primary sm" data-act="nextopen">${openFlags().length ? "Next open flag" : "Go to release"} ${ic("right")}</button></div>`;
   }
   if (!isFlag(it) && !d.open) {
@@ -541,16 +932,17 @@ function stepRelease() {
   const dirty = ruled.filter((it) => draft(it).slice().sort().join() !== lastRuling(it).release_to.slice().sort().join());
   const rows = ruled.map((it) => { const d = lastRuling(it), dr = draft(it), s = it.finding.status;
     return `<div class="rrow"><div class="r-main"><div class="r-claim">${h(it.claim.text)}</div>
-        <div class="r-meta"><span class="badge s-${s}">${h(label(s))}</span><span class="pill ${d.decision}">${h(DECISION_SHORT[d.decision])}</span>
+        <div class="r-meta"><span class="lbl">Finding</span><span class="badge s-${s}">${h(label(s))}</span><span class="lbl">Your ruling</span><span class="pill ${d.decision}">${h(DECISION_SHORT[d.decision])}</span>
           <button class="linkbtn" data-claim="${h(it.claim.claim_id)}" data-goto="3">Open in review</button></div>
-        <div class="r-rat">“${h(d.rationale)}”</div></div>
+        <div class="r-rat">${PM}“${h(d.rationale)}”</div></div>
       <div class="r-to">${roles.map((r) => { const blocked = r === "case_officer" && d.decision === "further_validation";
-        return `<button class="toggle ${dr.includes(r) ? "on" : ""}" data-rel="${r}" data-fid="${h(it.finding.finding_id)}" ${blocked ? 'disabled title="Open questions are not passed to the handler"' : ""}>${h(ROLE_LABEL[r])}</button>`; }).join("")}</div></div>`; }).join("");
+        return `<button class="toggle ${dr.includes(r) ? "on" : ""}" data-rel="${r}" data-fid="${h(it.finding.finding_id)}" ${blocked ? 'disabled title="Open questions are not passed to the handler"' : ""}>${h(ROLE_LABEL[r])}</button>`; }).join("")}
+        ${d.decision === "further_validation" ? `<span class="held">${ic("lock")} Held from the case officer until validation is complete</span>` : ""}</div></div>`; }).join("");
   return `<div class="col-wrap">
     <div class="lead"><h2>Decide who sees your rulings</h2><p>Nothing leaves this screen until you release it. Recipients see the claim, your ruling and your reasoning. They never see location or CI records.</p></div>
     ${open.length ? `<div class="callout warn">${ic("alert")}<span>${plural(open.length, "flag")} still ${open.length === 1 ? "has" : "have"} no ruling.</span><button class="btn sm" data-step="3">Back to review</button></div>` : ""}
     ${ruled.length ? `<div class="card"><div class="rhead"><span>${plural(ruled.length, "ruling")}</span>
-        <span class="r-all"><span class="hint">Release all to</span>${roles.map((r) => `<button class="toggle" data-relall="${r}">${h(ROLE_LABEL[r])}</button>`).join("")}</span></div>${rows}</div>
+        <span class="r-all"><span class="hint">Shortcut · release every ruling to:</span>${roles.map((r) => `<button class="toggle" data-relall="${r}">${h(ROLE_LABEL[r])}</button>`).join("")}</span></div>${rows}</div>
       <div class="actions"><span class="hint">${dirty.length ? `${plural(dirty.length, "change")} not saved yet.` : "Release settings are saved."}</span>
         <button class="btn primary" data-act="saverelease" ${dirty.length ? "" : "disabled"}>${ic("check")} Save release</button></div>`
       : `<div class="card emptycard"><h3>No rulings yet</h3><p>Rule on the flags in Review, then come back to release them.</p><button class="btn primary" data-step="3">Go to review</button></div>`}
@@ -567,36 +959,1000 @@ function releasedPage() {
   const rel = S.relPkg ? S.released.filter((r) => r.package_id === S.relPkg) : S.released;
   const rows = rel.map((r) => `<div class="card rel"><div><div class="r-claim">${h(r.claim_text)}</div>
       <div class="src">${h(r.asset_id)} · ${h(r.doc_ref || r.filename)} line ${r.line_no}</div></div>
-      <div class="r-meta"><span class="badge s-${r.status}">${h(label(r.status))}</span><span class="pill ${r.decision}">${h(DECISION_SHORT[r.decision])}</span></div>
-      <div class="r-rat">“${h(r.rationale)}”<div class="src">${h(r.decided_by)} · ${h(fmtDate(r.decided_at))} ${fmtTime(r.decided_at)}</div></div></div>`).join("");
+      <div class="r-meta"><span class="who-lbl">AAVS found</span><span class="badge s-${r.status}">${h(label(r.status))}</span><span class="who-lbl">Station ruled</span><span class="pill ${r.decision}">${h(DECISION_SHORT[r.decision])}</span></div>
+      <div class="r-rat">${PM}“${h(r.rationale)}”<div class="src">${h(r.decided_by)} · ${h(fmtDate(r.decided_at))} ${fmtTime(r.decided_at)}</div></div></div>`).join("");
   return `<div class="page narrow"><div class="page-head"><div><h1>Released to you</h1>
       <p>Findings a validation officer has ruled on and released to your role. You see the ruling and the reasoning, never the raw location or CI records.</p></div>
       ${S.relPkg ? `<button class="btn sm" data-act="allrel">Showing ${h(S.relPkg)} · show all</button>` : ""}</div>
     ${rows || `<div class="callout">${ic("inbox")}<span>Nothing has been released to you${S.relPkg ? " for this package" : ""} yet.</span></div>`}</div>`;
 }
+// ------------------------------------------------------------------ PROTOTYPE: personas, role homes, follow-ups, standards
+const PERSONA = {
+  "u.vo": { abbr: "VO", title: "Validation / CI Officer", color: "#2f54eb", icon: "shield", job: "Validate each asset's reporting and rule on every flag, independent of the case officers." },
+  "u.ci": { abbr: "VO", title: "Validation / CI Officer", color: "#2f54eb", icon: "shield", job: "Validate each asset's reporting and rule on every flag, independent of the case officers." },
+  "u.cos": { abbr: "COS", title: "Chief of Station", color: "#b54708", icon: "star", job: "Oversee every source, every ruling and every collection act." },
+  "u.cmo": { abbr: "CMO", title: "Collection Management Officer", color: "#7a5af8", icon: "layers", job: "Hold each FIR until it is validated, then disseminate using the station's rulings." },
+  "u.co": { abbr: "CO", title: "Case Officer", color: "#15803d", icon: "briefcase", job: "Submit meeting reporting and act on the station's feedback." },
+  "u.co22": { abbr: "CO", title: "Case Officer", color: "#a15c07", icon: "briefcase", job: "Submit meeting reporting and act on the station's feedback." },
+};
+Object.assign(ICON, {
+  seal: '<path d="M12 2.5l2.2 1.6 2.7-.2.9 2.6 2.3 1.4-.6 2.6 1 2.5-2 1.8-.3 2.7-2.7.5-1.7 2.1-2.5-1.1L9.8 21l-1.7-2.1-2.7-.5-.3-2.7-2-1.8 1-2.5-.6-2.6 2.3-1.4.9-2.6 2.7.2L12 2.5z"/><path d="M8.5 12.2l2.4 2.4 4.6-4.8"/>',
+  star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3z"/>',
+  layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
+  briefcase: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M3 12h18"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4V5z"/><path d="M8 9h8M8 12h5"/>',
+  home: '<path d="M4 11l8-7 8 7v9H4v-9z"/><path d="M10 20v-6h4v6"/>',
+  book: '<path d="M4 4h7a2 2 0 012 2v14a2 2 0 00-2-2H4V4zM20 4h-7a2 2 0 00-2 2v14a2 2 0 012-2h7V4z"/>',
+  flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+  minus: '<path d="M6 12h12"/>',
+  checklist: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M3.5 6l1.5 1.5L8 4.5M3.5 12l1.5 1.5L8 10.5M3.5 18l1.5 1.5L8 16.5"/>',
+});
+const persona = (u) => PERSONA[u?.user_id] || { abbr: (ROLE_LABEL[u?.role] || "?").slice(0, 2).toUpperCase(), title: ROLE_LABEL[u?.role] || u?.role || "", color: roleColor(u?.role), icon: "info", job: "" };
+const userById = (id) => S.users.find((u) => u.user_id === id) || { user_id: id, name: id };
+function avatarFor(u, cls = "") {
+  const p = persona(u);
+  return `<span class="avatar role-av ${cls}" style="background:${p.color}" title="${h(p.title)} (${h(p.abbr)})">${ic(p.icon)}</span>`;
+}
+const isField = () => S.session?.user?.role === "case_officer";
+const meId = () => S.session?.user?.user_id;
+
+async function loadThreads() { try { S.threads = await api("/api/followups"); } catch (_) { S.threads = []; } }
+async function loadHomeData() {
+  const jobs = [loadPackages(), loadThreads()];
+  if (can("view_released")) jobs.push(api("/api/released").then((r) => (S.released = r)).catch(() => (S.released = [])));
+  if (can("view_network") && !S.network?.clusters?.length) jobs.push(api("/api/network").then((r) => (S.network = r)).catch(() => {}));
+  if (can("view_audit")) jobs.push(api("/api/audit").then((r) => (S.audit = r)).catch(() => {}));
+  if (isField()) jobs.push(loadMyAssets(), api("/api/my-reporting").then((r) => (S.myReporting = r)).catch(() => (S.myReporting = [])));
+  if (can("view_network")) jobs.push(loadAssetProfiles());
+  jobs.push(loadOversight());
+  await Promise.all(jobs);
+}
+const threadFor = (type, id) => (S.threads || []).find((t) => t.subject_type === type && t.subject_id === id);
+const myAssets = () => {
+  const out = {};
+  for (const p of S.packages || []) (out[p.asset_id] ||= { id: p.asset_id, name: p.cryptonym, cover: p.cover_position, pkgs: [] }).pkgs.push(p);
+  for (const a of S.session.user.compartments) out[a] ||= { id: a, name: srcName(a) !== a ? srcName(a) : a, cover: "", pkgs: [] };
+  return Object.values(out);
+};
+
+// ---- thread widget, used on the follow-ups page, the case officer home and in Review
+function threadBox(type, id, opts = {}) {
+  const t = threadFor(type, id), msgs = t?.messages || [], station = can("dispose");
+  const log = msgs.map((m) => {
+    const u = userById(m.author), mine = m.author === meId();
+    if (m.kind !== "message") return `<div class="fu-event">${m.kind === "resolved" ? ic("check") : ic("flag")}<span>${h(persona(u).title)} ${m.kind === "resolved" ? "marked this resolved" : "reopened this"} · ${h(fmtDate(m.created_at))} ${fmtTime(m.created_at)}${m.body ? ` · “${h(m.body)}”` : ""}</span></div>`;
+    return `<div class="fu-msg ${mine ? "mine" : ""}">${avatarFor(u, "xs")}<div><div class="fu-meta"><b>${h(persona(u).title)}</b> ${h(persona(u).abbr === "CO" ? "· field" : "· station")} · ${h(fmtDate(m.created_at))} ${fmtTime(m.created_at)}</div><p>${h(m.body)}</p></div></div>`;
+  }).join("");
+  const key = `${type}-${id}`.replace(/[^A-Za-z0-9_-]/g, "_");
+  const status = threadStatus(t);
+  const ctrl = station && t ? (t.status === "resolved"
+    ? `<button class="btn sm" data-act="fustatus" data-st="${type}" data-sid="${h(id)}" data-res="0">Reopen</button>`
+    : `<button class="btn sm" data-act="fustatus" data-st="${type}" data-sid="${h(id)}" data-res="1">${ic("check")} Mark resolved</button>`) : "";
+  const hint = !isField() && type === "package" ? "Write in your own words. Don't paste location or CI record details." : !isField() ? "The case officer sees this reply next to the released ruling." : "The station sees your reply next to its ruling.";
+  return `<div class="fu ${opts.compact ? "compact" : ""}">
+    ${opts.title === false ? "" : `<div class="fu-h"><b>${opts.title || "Follow-up"}</b>${status}${ctrl}</div>`}
+    ${log ? `<div class="fu-log">${log}</div>` : `<p class="hint">${opts.empty || "No messages yet."}</p>`}
+    ${t?.status === "resolved" && !station ? "" : `<div class="fu-reply"><textarea id="fu_${key}" rows="2" placeholder="${isField() ? "Reply to the station…" : "Write to the case officer…"}"></textarea>
+      <div class="fu-row"><span class="hint">${hint}</span><button class="btn primary sm" data-act="fusend" data-st="${type}" data-sid="${h(id)}" data-key="${key}">${ic("chat")} Send</button></div></div>`}
+  </div>`;
+}
+
+function threadStatus(t) {
+  if (!t) return "";
+  const yours = t.status === "open" && t.waiting_on === (isField() ? "field" : "station");
+  return `<span class="fu-status ${t.status} ${yours ? "fu-you" : ""}">${t.status === "resolved" ? "Resolved" : yours ? "Waiting on you" : t.waiting_on ? `Waiting on ${t.waiting_on === "field" ? "the case officer" : "the station"}` : "Open"}</span>`;
+}
+// Follow-ups is the one place messages are written; everywhere else shows a preview and a button into it.
+function threadPreview(type, id, opts = {}) {
+  const t = threadFor(type, id), msgs = (t?.messages || []).filter((m) => m.kind === "message"), last = msgs[msgs.length - 1];
+  const yours = !t ? isField() : t.status === "open" && t.waiting_on === (isField() ? "field" : "station");
+  const lu = last && userById(last.author);
+  const line = last ? `<div class="tpv-last">${avatarFor(lu, "xs")}<span><b>${h(persona(lu).title)}:</b> ${h(last.body.length > 120 ? last.body.slice(0, 117) + "…" : last.body)}</span></div>`
+    : `<p class="hint">${opts.empty || "No messages yet."}</p>`;
+  return `<div class="tpv ${yours ? "hot" : ""}"><div class="tpv-h"><b>${ic("chat")} ${opts.title || "Follow-up"}</b>${t ? threadStatus(t) : isField() ? `<span class="fu-status fu-you">Not answered yet</span>` : ""}
+      ${msgs.length ? `<span class="faint small">${plural(msgs.length, "message")}</span>` : ""}</div>${line}
+    <button class="btn ${yours ? "primary" : ""} sm" data-act="fuopen" data-st="${type}" data-sid="${h(id)}" data-label="${h(opts.label || "")}" data-asset="${h(opts.asset || t?.asset_id || "")}">
+      ${yours ? "Reply" : "Open the thread"} in Follow-ups ${ic("right")}</button></div>`;
+}
+
+// ---- role homes
+function stepStrip(steps) {
+  return `<ol class="wf-steps">${steps.map((s, i) => `<li class="${s.state || ""}"><button ${s.act || ""}><span class="n">${i + 1}</span>
+      <span class="st-t"><b>${h(s.t)}</b><span>${s.sub}</span></span>${s.count != null ? `<span class="st-c ${s.count ? "hot" : ""}">${s.count}</span>` : ""}</button></li>`).join("")}</ol>`;
+}
+function hello(extra = "") {
+  const u = S.session.user, p = persona(u);
+  return `<div class="hello card">${avatarFor(u, "lg")}<div class="hello-t"><span class="eyebrow">${h(p.abbr)} · compartments ${h(u.compartments.join(", "))}</span>
+    <h1>${h(p.title)}${u.user_id === "u.co" || u.user_id === "u.co22" ? ` <span class="faint">· ${h(u.compartments.join(", "))}</span>` : ""}</h1><p>${h(p.job)}</p></div>${extra}</div>${briefStrip()}`;
+}
+function queueRow(icon, title, sub, btn, cls = "") {
+  return `<div class="q-row ${cls}"><span class="q-ic">${ic(icon)}</span><div class="q-t"><b>${title}</b><span>${sub}</span></div>${btn}</div>`;
+}
+function homeDash() {
+  if (!S.session) return loading;
+  const u = S.session.user;
+  if (u.role === "validation_officer") return officerHome(true);
+  if (u.role === "chief_of_station") return chiefHome();
+  if (u.role === "cmo") return cmoHome();
+  return fieldHome();
+}
+function officerHome(ci) {
+  const pk = S.packages || [];
+  const unread = pk.filter((p) => !p.latest && !p.running), running = pk.filter((p) => p.running);
+  const openFl = pk.reduce((a, p) => a + (p.latest?.open_flags || 0), 0);
+  const toRelease = pk.reduce((a, p) => a + Math.max(0, (p.latest?.ruled || 0) - (p.latest?.released || 0)), 0);
+  const fieldWaiting = (S.threads || []).filter((t) => t.status === "open" && t.waiting_on === "station");
+  const first = (pred) => pk.find(pred)?.package_id;
+  const go4 = (id, step) => id ? `data-pkg="${h(id)}" data-gostep="${step}"` : `data-view="packages"`;
+  const steps = stepStrip([
+    { t: "Intake", sub: "New meeting packages", count: unread.length, act: go4(first((p) => !p.latest && !p.running), 1) },
+    { t: "AAVS read", sub: running.length ? "Reading now" : "Start a read", count: running.length, act: go4(first((p) => p.running) || first((p) => !p.latest), 2) },
+    { t: "Review", sub: "Rule on each flag", count: openFl, act: go4(first((p) => p.latest?.open_flags), 3) },
+    { t: "Release & follow up", sub: "Send rulings, answer the field", count: toRelease + fieldWaiting.length, act: go4(first((p) => (p.latest?.ruled || 0) > (p.latest?.released || 0)), 4) },
+  ]);
+  const q = [];
+  for (const p of pk) {
+    const nm = `${h(p.cryptonym || p.asset_id)} · ${h(fmtDate(p.meeting_date))}`;
+    const due = dueChip(p);
+    if (p.running) q.push(queueRow("play", `AAVS is reading ${nm}`, "Results appear in Review when it finishes.", `<button class="btn sm" data-pkg="${h(p.package_id)}" data-gostep="2">Watch</button>`));
+    else if (!p.latest) q.push(queueRow("inbox", `New package: ${nm} ${due}`, `${plural(p.documents.length, "document")} · not read yet`, `<button class="btn primary sm" data-pkg="${h(p.package_id)}" data-gostep="2">Start read</button>`));
+    else if (p.latest.open_flags) q.push(queueRow("flag", `${plural(p.latest.open_flags, "flag")} to rule on · ${nm} ${due}`, `${p.latest.flags} flagged of ${p.latest.findings} claims`, `<button class="btn primary sm" data-pkg="${h(p.package_id)}" data-gostep="3">Review</button>`, p.latest.counts?.DISCREPANCY ? "urgent" : ""));
+    else if ((p.latest.ruled || 0) > (p.latest.released || 0)) q.push(queueRow("upload", `Rulings ready to release · ${nm}`, `${p.latest.ruled - p.latest.released} not yet sent to anyone`, `<button class="btn sm" data-pkg="${h(p.package_id)}" data-gostep="4">Release</button>`));
+  }
+  fieldWaiting.forEach((t) => q.push(queueRow("chat", `Case officer replied · ${h(srcName(t.asset_id))}`, h((t.messages.filter((m) => m.kind === "message").pop() || {}).body?.slice(0, 90) || ""), `<button class="btn primary sm" data-act="fuopen" data-st="${t.subject_type}" data-sid="${h(t.subject_id)}">Answer</button>`, "urgent")));
+  const pairs = (S.network?.pairs || []).filter((p) => p.count >= 2);
+  const disc = pk.reduce((a, p) => a + (p.latest?.counts?.DISCREPANCY || 0), 0);
+  const pulls = (S.audit || []).filter((r) => r.action === "collection:location_query").length;
+  const ciPanel = ci ? `<div class="card panel ci"><div class="panel-h"><b>${ic("shield")} Counterintelligence signals</b><button class="linkbtn" data-view="network">Network view ›</button></div>
+      <div class="sig-grid"><div><b class="${pairs.length ? "t-disc" : ""}">${pairs.length}</b><span>source pairs aligning on 2+ stories</span></div>
+        <div><b class="${disc ? "t-disc" : ""}">${disc}</b><span>discrepancies in the latest reads</span></div>
+        <div><b>${pulls}</b><span>location pulls logged</span></div></div>
+      ${pairs.map((p) => `<div class="callout warn">${ic("alert")}<span><b>${p.sources.map((s) => h(srcName(s))).join(" ↔ ")}</b> aligned on ${p.count} stories. <button class="linkbtn" data-act="pairfilter" data-a="${h(p.sources[0])}" data-b="${h(p.sources[1])}">See the stories</button></span></div>`).join("")}</div>` : "";
+  const assets = myAssets().map((a) => `<button class="srcrow" data-act="source" data-src="${h(a.id)}"><b>${h(a.name || a.id)}</b><span class="mono faint">${h(a.id)}</span><span>${plural(a.pkgs.length, "package")}</span>${ic("right")}</button>`).join("");
+  return `<div class="page">${hello(`<button class="btn" data-act="upload">${ic("upload")} Upload package</button>`)}
+    ${nextMeetingsPanel()}
+    <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
+    ${assetGlance()}
+    <div class="dash-cols"><div class="card panel"><div class="panel-h"><b>Your queue</b><span class="hint">Most urgent first</span></div>
+        ${q.length ? q.join("") : `<div class="empty">${ic("check")}<b>Nothing waiting on you.</b><span>New packages, flags to rule on and replies from the field appear here.</span></div>`}</div>
+      <div class="dash-side">${ciPanel}<div class="card panel"><div class="panel-h"><b>Sources you cover</b></div>${assets}</div></div></div>
+    ${standardsLink()}</div>`;
+}
+function chiefHome() {
+  const rel = S.released || [], th = S.threads || [], audit = S.audit || [], pk = S.packages || [];
+  const denials = audit.filter((r) => r.action.startsWith("denied")).length, pulls = audit.filter((r) => r.action.startsWith("collection:")).length;
+  const pairs = (S.network?.pairs || []).filter((p) => p.count >= 2);
+  const tile = (n, t, tone, act) => `<button class="atile ${n && tone ? "t-" + tone : ""}" ${act}><b>${n}</b><span>${t}</span></button>`;
+  const rows = myAssets().map((a) => {
+    const r = rel.filter((x) => x.asset_id === a.id), last = a.pkgs.map((p) => p.meeting_date).sort().pop();
+    const conf = r.filter((x) => x.decision === "confirmed" && x.status === "DISCREPANCY").length;
+    const openT = th.filter((t) => t.asset_id === a.id && t.status === "open").length;
+    const al = pairs.filter((p) => p.sources.includes(a.id)).length;
+    return `<tr data-act="source" data-src="${h(a.id)}"><td><b>${h(a.name || a.id)}</b> <span class="mono faint">${h(a.id)}</span><div class="faint small">${h(a.cover || "")}</div></td>
+      <td>${last ? h(fmtDate(last)) : "—"}</td><td class="num">${a.pkgs.length}</td><td class="num">${r.length}</td>
+      <td class="num ${conf ? "t-disc" : "faint"}">${conf}</td><td class="num ${al ? "t-match" : "faint"}">${al}</td><td class="num ${openT ? "t-match" : "faint"}">${openT}</td></tr>`;
+  }).join("");
+  const steps = stepStrip([
+    { t: "Station picture", sub: "Every source at a glance", act: `data-act="jump" data-to="master"` },
+    { t: "Alerts", sub: "Alignments, refusals", count: pairs.length + denials, act: `data-view="network"` },
+    { t: "Rulings", sub: "What reached you", count: rel.length, act: `data-view="released"` },
+    { t: "Oversight", sub: "Audit log", count: pulls, act: `data-view="audit"` },
+  ]);
+  return `<div class="page">${hello()}
+    ${countersignPanel()}
+    <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
+    <div class="atiles">${tile(myAssets().length, "sources", "", `data-act="jump" data-to="master"`)}${tile(pk.length, "meeting packages", "", `data-act="jump" data-to="master"`)}
+      ${tile(rel.length, "rulings released to you", "", `data-view="released"`)}${tile(pairs.length, "repeated alignments", "match", `data-view="network"`)}
+      ${tile(denials, "refused requests", "disc", `data-view="audit"`)}${tile(pulls, "location pulls", "disc", `data-view="audit"`)}</div>
+    ${assetGlance()}
+    <div class="card panel" id="master"><div class="panel-h"><b>Station picture · every source</b><span class="hint">Click a source for its profile</span></div>
+      <div class="tblwrap"><table class="master"><thead><tr><th>Source</th><th>Last meeting</th><th class="num">Packages</th><th class="num">Rulings to you</th><th class="num">Confirmed discrepancies</th><th class="num">Alignments</th><th class="num">Open follow-ups</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    ${pairs.length ? `<div class="callout warn">${ic("alert")}<span>${pairs.map((p) => `<b>${p.sources.map((s) => h(srcName(s))).join(" ↔ ")}</b> aligned on ${p.count} separate stories.`).join(" ")} <button class="linkbtn" data-view="network">Open network view</button></span></div>` : ""}
+    ${standardsLink()}</div>`;
+}
+function cmoHome() {
+  const rel = S.released || [];
+  const by = {};
+  rel.forEach((r) => { const b = (by[r.asset_id] ||= { n: 0, confirmed: 0, dismissed: 0, disc: 0 }); b.n++; b[r.decision] = (b[r.decision] || 0) + 1; if (r.status === "DISCREPANCY" && r.decision === "confirmed") b.disc++; });
+  const rows = myAssets().map((a) => { const b = by[a.id] || { n: 0, confirmed: 0, dismissed: 0, disc: 0 };
+    return `<tr><td><b>${h(a.name || a.id)}</b> <span class="mono faint">${h(a.id)}</span></td><td class="num">${b.n}</td><td class="num">${b.confirmed || 0}</td><td class="num">${b.dismissed || 0}</td><td class="num ${b.disc ? "t-disc" : "faint"}">${b.disc}</td></tr>`; }).join("");
+  const steps = stepStrip([
+    { t: "Released rulings", sub: "What the station decided", count: rel.length, act: `data-view="released"` },
+    { t: "Rulings by source", sub: "What was confirmed or dismissed", act: `data-act="jump" data-to="bysrc"` },
+    { t: "Follow up", sub: "Ask the station", count: (S.threads || []).filter((t) => t.status === "open").length, act: `data-view="followups"` },
+  ]);
+  return `<div class="page">${hello(`<button class="btn" data-act="upload">${ic("upload")} Upload FIR</button>`)}
+    <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
+    ${disseminationPanel()}
+    <div class="card panel" id="bysrc"><div class="panel-h"><b>Released rulings by source</b></div>
+      <div class="tblwrap"><table class="master"><thead><tr><th>Source</th><th class="num">Released</th><th class="num">Confirmed</th><th class="num">Dismissed</th><th class="num">Confirmed discrepancies</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    <div class="card panel"><div class="panel-h"><b>Latest rulings</b><button class="linkbtn" data-view="released">All released ›</button></div>
+      ${rel.slice(0, 5).map(relRow).join("") || `<div class="empty">${ic("inbox")}<b>Nothing released to you yet.</b><span>Rulings appear here once a validation officer releases them to Collection Management.</span></div>`}</div>
+    ${standardsLink()}</div>`;
+}
+function relRow(r) {
+  return `<div class="q-row"><span class="q-ic">${ic("file")}</span><div class="q-t"><b>${h(r.claim_text)}</b>
+    <span><span class="badge s-${r.status}">${h(label(r.status))}</span> <span class="pill ${r.decision}">${h(DECISION_SHORT[r.decision])}</span> · ${h(srcName(r.asset_id))} · ${h(fmtDate(r.decided_at))}</span></div></div>`;
+}
+// ---- follow-ups page
+function followupsPage() {
+  const real = S.threads || [], f = S.fuFilter || "mine", fx = S.fuFocus;
+  // Released rulings the case officer has not answered yet start here too, so every conversation lives on this page.
+  const pending = isField() ? (S.released || []).filter((r) => !threadFor("finding", r.finding_id)).map((r) => ({ subject_type: "finding", subject_id: r.finding_id, asset_id: r.asset_id, claim_text: r.claim_text, status: "open", waiting_on: "field", fresh: true })) : [];
+  if (fx && !real.some((t) => t.subject_type === fx.type && t.subject_id === fx.id) && !pending.some((t) => t.subject_id === fx.id))
+    pending.unshift({ subject_type: fx.type, subject_id: fx.id, asset_id: fx.asset, claim_text: fx.label, status: "open", fresh: true });
+  const th = [...pending, ...real];
+  const mine = (t) => t.status === "open" && t.waiting_on === (isField() ? "field" : "station");
+  const isFx = (t) => fx && t.subject_type === fx.type && t.subject_id === fx.id;
+  const list = th.filter((t) => f === "all" ? true : f === "open" ? t.status === "open" : f === "resolved" ? t.status === "resolved" : mine(t))
+    .sort((a, b) => isFx(b) - isFx(a));
+  const chip = (k, t, n) => `<button class="fchip ${f === k ? "on" : ""}" data-act="fufilter" data-k="${k}">${t}${n != null ? ` · ${n}` : ""}</button>`;
+  const pkgs = S.packages || [];
+  const cards = list.map((t) => `<div class="card fthread ${isFx(t) ? "focused" : ""} ${t.fresh && isField() ? "fresh" : ""}"><div class="ft-h"><span class="eyebrow">${t.subject_type === "finding" ? (t.fresh && isField() ? "New ruling · not answered yet" : "Released ruling") : "Meeting package"}${t.asset_id ? ` · ${h(srcName(t.asset_id))}` : ""}</span>
+      <b>${t.subject_type === "finding" ? h(t.claim_text || "") : `Package ${h(t.subject_id)}`}</b>
+      ${t.subject_type === "finding" && can("view_packet") && t.package_id ? `<button class="linkbtn" data-pkg="${h(t.package_id)}" data-gostep="3">Open the package in Review</button>` : ""}</div>
+      ${threadBox(t.subject_type, t.subject_id, { title: "Thread", empty: t.fresh && isField() ? "Acknowledge the ruling, add context, or tell the station your next step." : undefined })}</div>`).join("");
+  return `<div class="page narrow"><div class="page-head"><div><h1>Follow-ups</h1>
+      <p>${isField() ? "Conversations with the station about your reporting." : "Conversations with the field about released rulings and meeting packages."}</p></div></div>
+    <div class="card fu-new"><b>${ic("chat")} Start a thread about a meeting package</b>
+      <div class="fu-row"><select class="select sm" id="fuNewPkg">${pkgs.map((p) => `<option value="${h(p.package_id)}">${h(p.cryptonym || p.asset_id)} · ${h(fmtDate(p.meeting_date))} · ${h(p.package_id)}</option>`).join("")}</select></div>
+      <textarea id="fuNewBody" rows="2" placeholder="${isField() ? "Send the station an update or a question…" : "Ask the case officer to re-debrief or clarify… (no location or CI record details)"}"></textarea>
+      <div class="fu-row"><span class="hint">Every message is permanent and recorded in the audit log.</span><button class="btn primary sm" data-act="funew">${ic("chat")} Send</button></div></div>
+    <div class="fchips">${chip("mine", "Waiting on you", th.filter(mine).length)}${chip("open", "Open", th.filter((t) => t.status === "open").length)}${chip("resolved", "Resolved")}${chip("all", "All")}</div>
+    ${cards || `<div class="card empty">${ic("chat")}<b>No threads here.</b><span>${f === "mine" ? "Nothing is waiting on you." : "Start one above."}</span></div>`}</div>`;
+}
+
+// ---- standards page (for reviewers; keeps the working screens uncluttered)
+const GUARDRAILS = [
+  ["No characterization of the asset; every ruling has a written reason", "No score appears anywhere. A ruling cannot be saved without at least 20 characters of reasoning.", "Review → ruling bar"],
+  ["Every flag traces to a source line and a record", "Each claim shows its cable line; each flag cites the records a check returned.", "Review → What the asset said / What the records show"],
+  ["Unchecked claims are reported as unchecked, never clean", "Failed, refused or empty checks leave the claim Unchecked.", "Review → status badges"],
+  ["Compartmented access; every query and ruling logged", "Each role sees only its compartments; every view, check, ruling, release, refusal and follow-up is in the append-only log.", "Audit log"],
+  ["Case officers get dispositioned findings only", "Case officers see the claim, ruling and reasoning, never location or CI records. Open questions are not released to them.", "Case officer home → Station feedback"],
+  ["Read-only holdings; no tasking, edits or contact", "Source records and original documents cannot be changed; AAVS only reads.", "Intake → original documents"],
+  ["Location queries limited to the asset's devices and the claim window", "Pulls outside the window or on case officer devices are refused and logged as collection acts.", "Audit log → Location pulls"],
+  ["Chief of Station is accountable", "The Chief of Station sees every source, all released rulings and the full audit log.", "Chief of Station home"],
+];
+const MCRIT = [["M1", "Ingest packages and extract claims, each quoting its line"], ["M2", "Plan checks per claim with a stated reason"], ["M3", "Check behavior against location records"],
+  ["M4", "Find information published before the asset reported it"], ["M5", "Compare with the asset's own earlier reporting"], ["M6", "Compare with other sources; near-identical wording is not corroboration"],
+  ["M7", "Evidence packet for every finding; no asset score"], ["M8", "Human ruling with written rationale; append-only"], ["M9", "Compartmented access and complete audit"], ["M10", "Station-wide pattern detection across sources"]];
+function standardsLink() { return `<p class="std-link">${ic("book")} <button class="linkbtn" data-view="standards">Standards &amp; roles</button> · how AAVS meets the PRD guardrails</p>`; }
+function standardsPage() {
+  const s = S.standards;
+  if (!s) return loading;
+  const perms = Object.keys(s.permissions), LBL = { upload: "Upload packages", run_validation: "Run AAVS reads", view_packet: "See full evidence", dispose: "Rule & release", view_released: "See released rulings", view_audit: "See audit log", view_network: "Network view & profiles" };
+  const roleCols = ["validation_officer", "chief_of_station", "cmo", "case_officer"], me = S.session.user;
+  const PRD_PLACE = { validation_officer: ["Primary user", "PRD §3.1. You validate each asset's reporting, rule on every flag with a written reason, and decide who sees each ruling."],
+    case_officer: ["Secondary user", "PRD §3.2. You run the asset and upload meeting reporting. You receive the station's rulings once they are released to you, never the raw location or CI records, and you can answer the station."],
+    cmo: ["Secondary user", "PRD §3.2. You manage reporting and receive released findings that may need more scrutiny before you disseminate an FIR."],
+    chief_of_station: ["Secondary user, accountable officer", "PRD §3.2 and §9.4. You oversee Station operations, receive released summaries, see the full audit log, and answer for how Station uses AAVS."] }[me.role] || ["", ""];
+  const can_ = perms.filter((p) => s.permissions[p].includes(me.role)), cannot = perms.filter((p) => !s.permissions[p].includes(me.role));
+  const yourRole = `<div class="card panel you-card"><div class="panel-h"><b>${avatarFor(me, "xs")} Your role: ${h(persona(me).title)} (${h(persona(me).abbr)}) · ${h(me.compartments.join(", "))}</b><span class="tag-you">${h(PRD_PLACE[0])}</span></div>
+      <p>${h(PRD_PLACE[1])}</p>
+      <div class="you-perms"><div><span class="eyebrow">You can</span>${can_.map((p) => `<span class="pchip ok">${ic("check")} ${h(LBL[p] || p)}</span>`).join("")}</div>
+        <div><span class="eyebrow">You cannot</span>${cannot.map((p) => `<span class="pchip no">${ic("minus")} ${h(LBL[p] || p)}</span>`).join("") || `<span class="hint">Nothing withheld from your role.</span>`}</div></div>
+      <p class="hint">The rest of this page describes the whole system and is the same for everyone.</p></div>`;
+  const AB = { validation_officer: "VO / CI", chief_of_station: "COS", cmo: "CMO", case_officer: "CO" };
+  const matrix = `<table class="master matrix"><thead><tr><th>Permission</th>${roleCols.map((r) => `<th class="num ${r === me.role ? "mine" : ""}" title="${h(ROLE_LABEL[r])}">${AB[r]}${r === me.role ? `<span class="you">You</span>` : ""}</th>`).join("")}</tr></thead><tbody>
+    ${perms.map((p) => `<tr><td>${h(LBL[p] || p)} <span class="mono faint code">${h(p)}</span></td>${roleCols.map((r) => `<td class="num ${r === me.role ? "mine" : ""}">${s.permissions[p].includes(r) ? `<span class="yes">${ic("check")}</span>` : `<span class="faint">—</span>`}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  const people = s.users.map((u) => `<tr class="${u.user_id === me.user_id ? "mine" : ""}"><td>${avatarFor(u, "xs")}<b>${h(persona(u).title)}</b> <span class="mono faint">${h(persona(u).abbr)}</span>${u.user_id === me.user_id ? `<span class="you">You</span>` : ""}</td><td data-l="Role">${h(ROLE_LABEL[u.role])}</td><td data-l="Compartments">${h(u.compartments.join(", "))}</td><td data-l="Job">${h(persona(u).job)}</td></tr>`).join("");
+  return `<div class="page narrow std"><div class="page-head"><div><h1>Standards &amp; roles</h1>
+      <p>How this prototype meets the PRD's guardrails and acceptance criteria, in one place. The working screens show only what each person needs.</p></div></div>
+    ${yourRole}
+    ${standardsExtras()}
+    <div class="card panel"><div class="panel-h"><b>Roles and what each can do</b><span class="hint">Enforced on the server, independent of the AI</span></div><div class="tblwrap">${matrix}</div>
+      <p class="hint">VO / CI = Validation / CI Officer · COS = Chief of Station · CMO = Collection Management Officer · CO = Case Officer</p></div>
+    <div class="card panel"><div class="panel-h"><b>Demo identities</b></div><div class="tblwrap"><table class="master stack"><thead><tr><th>Person</th><th>Role</th><th>Compartments</th><th>Job</th></tr></thead><tbody>${people}</tbody></table></div></div>
+    <div class="card panel"><div class="panel-h"><b>Guardrails (PRD §9.5)</b></div>
+      <ol class="guard">${GUARDRAILS.map(([t, d, w], i) => `<li><span class="gn">${i + 1}</span><div><b>${h(t)}</b><p>${h(d)}</p><span class="where-chip">Where to see it: ${h(w)}</span></div></li>`).join("")}</ol></div>
+    <div class="card panel"><div class="panel-h"><b>Acceptance criteria M1–M10</b><span class="hint">Each is an automated test in tests/test_acceptance.py</span></div>
+      <ul class="mlist">${MCRIT.map(([id, t]) => `<li><span class="mono">${id}</span>${h(t)}</li>`).join("")}</ul></div>
+    <div class="card panel"><div class="panel-h"><b>How agreement between sources is treated</b></div><p class="hint" style="padding:0 2px 6px">${h(S.network?.caveat || "Agreement between sources is evidence to weigh, not corroboration. It can reflect a genuine event, a shared sub-source, or one service feeding several sources. Prior consistency never clears an asset.")}</p></div>
+    <div class="card panel"><div class="panel-h"><b>This deployment</b></div><p class="hint" style="padding:0 2px 6px">AI engine: ${h(modeLabel(S.session.agent_mode))} · Press search: ${h({ offline: "synthetic corpus", tavily: "Tavily", brave: "Brave", gdelt: "GDELT" }[S.session.osint_backend] || S.session.osint_backend)} · All data synthetic.</p></div>
+  </div>`;
+}
+// ------------------------------------------------------------------ PROTOTYPE: notifications, case officer home, source coverage
+Object.assign(ICON, {
+  bell: '<path d="M6 16V11a6 6 0 1112 0v5l1.5 2h-15L6 16z"/><path d="M10 20a2 2 0 004 0"/>',
+  logout: '<path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3"/><path d="M10 16l-4-4 4-4M6 12h10"/>',
+  grid: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
+  database: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>',
+});
+const CHECK_ORDER = ["location_records", "ci_surveillance", "prior_reporting", "cross_source", "open_source"];
+
+// ---- notifications: rulings released to you, messages from the other side, threads closed
+const seenKey = () => `aavs.seen.${meId()}`;
+const lastSeen = () => { try { return localStorage.getItem(seenKey()) || ""; } catch (_) { return ""; } };
+function notifications() {
+  const me = meId(), out = [];
+  if (!can("view_packet")) (S.released || []).forEach((r) => out.push({ at: r.decided_at, icon: "file", tone: r.status === "DISCREPANCY" ? "disc" : "",
+    title: `New ruling: ${DECISION_SHORT[r.decision]}`, text: r.claim_text, go: isField() ? `data-act="jump" data-to="feedback"` : `data-view="released"` }));
+  (S.threads || []).forEach((t) => t.messages.forEach((m) => {
+    if (m.author === me) return;
+    const who = persona(userById(m.author)).title;
+    if (m.kind === "message") out.push({ at: m.created_at, icon: "chat", title: `${who} wrote`, text: m.body, go: `data-view="followups"` });
+    else out.push({ at: m.created_at, icon: "check", title: `${who} ${m.kind === "resolved" ? "resolved a thread" : "reopened a thread"}`, text: t.claim_text || t.subject_id, go: `data-view="followups"` });
+  }));
+  const seen = lastSeen();
+  out.forEach((n) => (n.unread = String(n.at) > seen));
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+function bellButton() {
+  const n = notifications().filter((x) => x.unread).length;
+  return `<button class="btn ghost icon bell ${n ? "has" : ""}" data-act="bell" title="Notifications" aria-label="Notifications${n ? `, ${n} new` : ""}">${ic("bell")}${n ? `<span class="bdot">${n}</span>` : ""}</button>`;
+}
+function notifRow(n) {
+  return `<button class="nrow2 ${n.unread ? "unread" : ""}" ${n.go}><span class="q-ic ${n.tone ? "t-" + n.tone : ""}">${ic(n.icon)}</span>
+    <span class="nt"><b>${h(n.title)}</b><span>${h(String(n.text || "").slice(0, 110))}</span><i>${h(fmtDate(n.at))} ${fmtTime(n.at)}</i></span></button>`;
+}
+function bellMenu(anchor) {
+  closeOverlays();
+  const r = anchor.getBoundingClientRect(), list = notifications().slice(0, 12);
+  document.body.insertAdjacentHTML("beforeend", `<div class="menu notif" style="top:${r.bottom + 6}px;right:${Math.max(8, innerWidth - r.right)}px">
+    <div class="mh">Notifications${list.some((n) => n.unread) ? `<button class="linkbtn" data-act="markread">Mark all read</button>` : ""}</div>
+    ${list.map(notifRow).join("") || `<p class="hint" style="padding:10px 12px">Nothing yet. New rulings and messages appear here.</p>`}</div>`);
+}
+function markRead() { try { localStorage.setItem(seenKey(), new Date().toISOString().replace("T", " ").slice(0, 19)); } catch (_) {} }
+
+// ---- case officer: a picture of their own reporting (their own documents and released rulings only)
+function coReportingPanel() {
+  const ms = S.myReporting || [];
+  if (!ms.length) return "";
+  const today = new Date().toISOString().slice(0, 10);
+  const pending = (m) => m.released_ids.filter((id) => { const t = threadFor("finding", id); return !t || (t.status === "open" && t.waiting_on === "field"); }).length;
+  const waitingYou = ms.reduce((a, m) => a + pending(m), 0) + (S.threads || []).filter((t) => t.subject_type === "package" && t.status === "open" && t.waiting_on === "field").length;
+  const released = ms.reduce((a, m) => a + m.released_total, 0), withStation = ms.filter((m) => !m.released_total).length;
+  const last = ms[ms.length - 1], nx = last.next && last.next.date && last.next.date >= today ? last.next : null;
+  const days = nx ? Math.round((Date.parse(nx.date) - Date.parse(today)) / DAY_MS) : null;
+  const tile = (n, t, tone, act) => `<button class="co-tile ${tone}" ${act}><b>${n}</b><span>${t}</span></button>`;
+  const steps = ms.map((m) => { const pend = pending(m), got = m.released_total;
+    const st = !got ? ["wait", "With the station"] : pend ? ["act", `${plural(got, "ruling")} · ${pend} to answer`] : ["done", `${plural(got, "ruling")} · answered`];
+    return `<li class="co-step ${st[0]}" ${got ? `data-act="jump" data-to="feedback"` : ""}><span class="co-node">${st[0] === "done" ? ic("check") : st[0] === "act" ? ic("alert") : ic("minus")}</span>
+      <b>${h(fmtDate(m.meeting_date).replace(/ \d{4}$/, ""))}</b><span class="co-chip">${h(st[1])}</span></li>`; }).join("");
+  const nextStep = nx ? `<li class="co-step next"><span class="co-node">${ic("play")}</span><b>${h(fmtDate(nx.date).replace(/ \d{4}$/, ""))}</b>
+      <span class="co-chip">Next meeting · in ${days} day${days === 1 ? "" : "s"}</span></li>` : "";
+  const tot = {}; ms.forEach((m) => Object.entries(m.released).forEach(([k, v]) => (tot[k] = (tot[k] || 0) + v)));
+  const all = Object.values(tot).reduce((a, b) => a + b, 0), DCOL = { confirmed: "#067647", dismissed: "#64748b" };
+  return `<div class="card panel co-rep"><div class="panel-h"><b>${ic("checklist")} My reporting</b><span class="hint">From your own cables and the rulings released to you</span></div>
+    <div class="co-tiles">${tile(waitingYou, "waiting on you", waitingYou ? "hot" : "", `data-view="followups"`)}${tile(released, "rulings released to you", "", `data-act="jump" data-to="feedback"`)}
+      ${tile(withStation, `meeting${withStation === 1 ? "" : "s"} with the station`, "", "")}${tile(nx ? fmtDate(nx.date).replace(/ \d{4}$/, "") : "—", nx ? `next meeting · in ${days} day${days === 1 ? "" : "s"}${nx.site ? " · " + h(nx.site) : ""}` : "no next meeting set", nx && days <= 3 ? "soon" : "", "")}</div>
+    <ol class="co-steps">${steps}${nextStep}</ol>
+    ${all ? `<div class="co-fb"><span class="eyebrow">Station feedback so far</span><div class="co-bar">${Object.entries(tot).map(([k, v]) => `<i style="width:${(v / all) * 100}%;background:${DCOL[k] || "#999"}"></i>`).join("")}</div>
+      <div class="co-legend">${Object.entries(tot).map(([k, v]) => `<span><i style="background:${DCOL[k] || "#999"}"></i><b>${v}</b> ${h((DECISION_SHORT[k] || k).toLowerCase())}</span>`).join("")}</div></div>` : ""}
+    <p class="co-note">${ic("lock")} You see the station's rulings and reasoning once they are released to you. Location and CI records are never shown to case officers.</p></div>`;
+}
+function initCoMap() {}
+
+// ---- case officer home
+async function loadMyAssets() { try { S.myAssets = await api("/api/my-assets"); } catch (_) { S.myAssets = []; } }
+function fieldHome() {
+  const rel = S.released || [], th = S.threads || [], pk = S.packages || [];
+  const assets = (S.myAssets && S.myAssets.length ? S.myAssets : myAssets().map((a) => ({ asset_id: a.id, cryptonym: a.name, cover_position: a.cover })));
+  const waitingMe = th.filter((t) => t.status === "open" && t.waiting_on === "field").length;
+  const unanswered = rel.filter((r) => !threadFor("finding", r.finding_id)).length;
+  const notes = notifications(), unread = notes.filter((n) => n.unread).length;
+  const steps = stepStrip([
+    { t: "Submit reporting", sub: "Upload the meeting package", act: `data-act="upload"` },
+    { t: "Station validates", sub: `${plural(pk.length, "meeting")} submitted · you're notified of rulings`, state: "info" },
+    { t: "Read the feedback", sub: "Rulings released to you", count: rel.length, act: `data-act="jump" data-to="feedback"` },
+    { t: "Respond", sub: "Answer questions, send updates", count: waitingMe + unanswered, act: `data-view="followups"` },
+  ]);
+  const cards = assets.map((a) => {
+    const ap = pk.filter((p) => p.asset_id === a.asset_id).sort((x, y) => String(y.meeting_date).localeCompare(String(x.meeting_date)));
+    const ar = rel.filter((r) => r.asset_id === a.asset_id), aw = th.filter((t) => t.asset_id === a.asset_id && t.status === "open" && t.waiting_on === "field").length;
+    const next = aw ? `${plural(aw, "message")} waiting on you` : ar.some((r) => !threadFor("finding", r.finding_id)) ? "New ruling to read and acknowledge" : ap.length ? "Waiting on station validation" : "Upload the first meeting package";
+    return `<div class="card acard" style="border-top:5px solid ${(ASSET_STYLE[a.asset_id] || {}).color || "var(--line)"}"><div class="acard-h">${assetBadge(a.asset_id, 40)}<div><b>${h(a.cryptonym || a.asset_id)}</b><span class="mono faint">${h(a.asset_id)}</span></div>
+        <span class="acard-next ${aw ? "hot" : ""}">${h(next)}</span></div>
+      <dl class="acard-kv"><dt>Cover</dt><dd>${h(a.cover_position || "—")}</dd><dt>Station</dt><dd>${h(a.station || "—")}</dd><dt>Recruited</dt><dd>${h(a.recruited ? fmtDate(a.recruited) : "—")}</dd>
+        <dt>Last meeting</dt><dd>${ap[0] ? h(fmtDate(ap[0].meeting_date)) : "None yet"}</dd><dt>Meetings logged</dt><dd>${ap.length}</dd><dt>Rulings received</dt><dd>${ar.length}</dd></dl>
+      <div class="acard-hist">${ap.map((p) => `<div class="hist-row"><div><b>Meeting ${h(fmtDate(p.meeting_date))}</b><span><span class="mono">${h(p.package_id)}</span> · ${plural(rel.filter((r) => r.package_id === p.package_id).length, "ruling")} released to you</span></div>
+          <button class="btn sm ghost" data-act="fupkg" data-sid="${h(p.package_id)}">${ic("chat")} Message</button></div>`).join("") || `<p class="hint">No meetings logged yet.</p>`}</div></div>`;
+  }).join("");
+  const fb = rel.map((r) => `<div class="card fb"><div class="fb-claim">${h(r.claim_text)}</div>
+      <div class="r-meta"><span class="who-lbl">AAVS found</span><span class="badge s-${r.status}">${h(label(r.status))}</span><span class="who-lbl">Station ruled</span><span class="pill ${r.decision}">${h(DECISION_SHORT[r.decision])}</span><span class="faint small">${h(srcName(r.asset_id))} · ${h(fmtDate(r.decided_at))}</span></div>
+      <p class="fb-why">${PM}<b>Station's reasoning:</b> “${h(r.rationale)}”</p>
+      ${threadPreview("finding", r.finding_id, { title: "Your response", label: r.claim_text, asset: r.asset_id, empty: "Add context, confirm you will re-debrief, or ask the station a question." })}</div>`).join("");
+  return `<div class="page">${hello(`<button class="btn primary" data-act="upload">${ic("upload")} Upload meeting package</button>`)}
+    <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
+    ${coReportingPanel()}
+    <div class="dash-cols"><div class="dash-main">
+        <div class="eyebrow sec">Your assets</div><div class="acards">${cards}</div>
+        <div id="feedback"><div class="eyebrow sec">Station feedback</div>
+          ${fb || `<div class="card empty">${ic("inbox")}<b>No rulings released to you yet.</b><span>When the station rules on your reporting and releases it to you, it appears here with space to respond. You never see the raw location or CI records.</span></div>`}</div></div>
+      <div class="dash-side"><div class="card panel board"><div class="panel-h"><b>${ic("bell")} Notifications ${unread ? `<span class="bdot inline">${unread} new</span>` : ""}</b>${unread ? `<button class="linkbtn" data-act="markread">Mark all read</button>` : ""}</div>
+          ${notes.slice(0, 8).map(notifRow).join("") || `<p class="hint">Nothing yet. You'll see new rulings and station messages here.</p>`}</div></div></div>
+    ${standardsLink()}</div>`;
+}
+
+// ---- what each claim was checked against
+function checkState(f, key) {
+  const cs = f?.checks_selected || {}, ch = (cs.checks || []).find((c) => c.check === key);
+  if (!ch) return { s: "none", t: "Not run", tip: (cs.not_selected || []).includes(key) ? "AAVS did not select this check for this claim." : "Not run." };
+  if (ch.status === "denied" || ch.status === "error") return { s: "fail", t: ch.status === "denied" ? "Refused" : "Failed", tip: ch.reason };
+  const cited = (f.evidence || []).some((e) => e.check === key);
+  if (!ch.records_returned) return { s: "empty", t: "Nothing found", tip: ch.reason };
+  if (cited) return { s: { DISCREPANCY: "disc", SIGNIFICANT_MATCH: "match", CORROBORATED: "ok" }[f.status] || "seen", t: `${plural(ch.records_returned, "record")} · cited`, tip: ch.reason };
+  return { s: "seen", t: plural(ch.records_returned, "record"), tip: ch.reason };
+}
+function checkedAgainst(f) {
+  return `<div class="cov-strip" aria-label="Sources this claim was checked against"><span class="cov-l">Checked against</span>${CHECK_ORDER.map((k) => {
+    const st = checkState(f, k);
+    return `<span class="cov c-${st.s}" title="${h(CHECK_LABEL[k])}: ${h(st.tip || st.t)}">${ic(k)}<b>${h(CHECK_LABEL[k])}</b><i>${h(st.t)}</i></span>`; }).join("")}
+    <button class="linkbtn" data-view="sources">About these sources</button></div>`;
+}
+function coverageGrid() {
+  const its = items();
+  if (!its.length) return "";
+  const head = CHECK_ORDER.map((k) => `<th class="cg-h" title="${h(CHECK_LABEL[k])}">${ic(k)}<span>${h(CHECK_LABEL[k])}</span></th>`).join("");
+  const rows = its.map((it) => { const f = it.finding || {}, s = f.status || "UNCHECKED";
+    return `<tr data-claim="${h(it.claim.claim_id)}" data-goto="1"><td class="cg-claim"><span class="badge s-${h(s)}">${h(label(s))}</span><span>${h(shortClaim(it.claim.text))}</span></td>
+      ${CHECK_ORDER.map((k) => { const st = checkState(f, k); return `<td class="cg c-${st.s}" title="${h(st.tip || st.t)}"><span>${{ none: "—", empty: "○", fail: "✕", seen: "●", disc: "●", match: "●", ok: "●" }[st.s]}</span></td>`; }).join("")}</tr>`; }).join("");
+  return `<div class="card covgrid"><div class="panel-h"><b>${ic("grid")} What was checked against what</b><span class="hint">Click a claim to open it in Review</span></div>
+    <div class="tblwrap"><table><thead><tr><th>Claim</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="cg-key"><span><i class="c-disc">●</i> cited, conflicts</span><span><i class="c-match">●</i> cited, a concern</span><span><i class="c-ok">●</i> cited, supports</span><span><i class="c-seen">●</i> records found</span><span><i class="c-empty">○</i> checked, nothing found</span><span><i class="c-fail">✕</i> refused or failed</span><span><i class="c-none">—</i> not run</span></div></div>`;
+}
+
+// ---- validation sources page
+const SOURCE_INFO = {
+  location_records: { what: "Phone pings from the asset's own devices.", tests: "Where the asset was and when: routes, meetings, “I left my phone at home”.", limits: "Only the asset's devices, only inside the claim's time window, never case officer devices. Every pull is logged as a collection act.", who: "Validation officers" },
+  ci_surveillance: { what: "Station countersurveillance observations.", tests: "Claims about being followed, or seeing no surveillance.", limits: "Shown only to validation officers; never released to case officers.", who: "Validation officers" },
+  prior_reporting: { what: "The asset's own earlier reports.", tests: "Changes in claimed access or story over time.", limits: "Can raise a question but never counts as corroboration on its own.", who: "Validation officers" },
+  cross_source: { what: "Reporting from other Station sources and liaison services.", tests: "Whether others report the same thing, contradict it, or use the same words.", limits: "Agreement is weighed, not counted as proof; near-identical wording is flagged as possible common sourcing.", who: "Validation officers; patterns in the Network view" },
+  open_source: { what: "Press and public reporting.", tests: "Whether a story was public before the asset reported it, and what public reporting says.", limits: "Searches are restricted to before and after the report date; in demo mode it searches a synthetic press corpus.", who: "Validation officers" },
+};
+const PROPOSED_SOURCES = [
+  ["Live news monitoring", "Continuous search of Czech, Russian and international outlets for events the asset reports, e.g. an expulsion story naming different diplomats than the asset named.", "Partly built: the Tavily press-search mode searches real news today. A continuous feed and name matching are not built.", "proposed"],
+  ["Official public records", "Diplomatic lists, foreign-ministry announcements and gazettes, to confirm names, titles and postings the asset reports.", "Not connected. Public data; low legal risk.", "proposed"],
+  ["Asset's public social media", "Public posts by the asset or their circle, to test travel, events and associations.", "Not connected. Public posts only, and it needs a minimization rule like the location window before use.", "proposed"],
+  ["Search-engine or browsing history", "What the asset searched for online.", "Out of scope. This is not open-source information: it needs device access or provider records under specific legal authority, and it would break the system's read-only, minimization guardrails.", "out"],
+];
+async function loadCatalog() { try { S.catalog = await api("/api/sources-catalog"); } catch (e) { S.catalog = { error: e.message }; } }
+function sourcesPage() {
+  const c = S.catalog;
+  if (!c) return loading;
+  const span = (s) => s && s.a ? `${fmtDate(s.a)} – ${fmtDate(s.b)}` : "—";
+  const cards = CHECK_ORDER.map((k) => { const i = SOURCE_INFO[k], d = c[k] || {};
+    return `<div class="card src-card"><div class="src-h"><span class="q-ic">${ic(k)}</span><div><b>${h(CHECK_LABEL[k])}</b><span class="src-live">Connected</span></div>
+        <div class="src-n"><b>${d.records ?? "—"}</b><span>records</span></div><div class="src-n"><b>${d.checks_run ?? "—"}</b><span>checks run</span></div></div>
+      <dl class="acard-kv"><dt>What it holds</dt><dd>${h(i.what)}${k === "location_records" && d.devices ? ` ${plural(d.devices, "device")} on file.` : ""}</dd>
+        <dt>Tests claims about</dt><dd>${h(i.tests)}</dd><dt>Limits</dt><dd>${h(i.limits)}</dd><dt>Coverage</dt><dd>${h(span(d.span))}${k === "open_source" && d.backend ? ` · search backend: ${h(d.backend)}` : ""}</dd><dt>Who sees results</dt><dd>${h(i.who)}</dd></dl></div>`; }).join("");
+  const prop = PROPOSED_SOURCES.map(([t, d, st, kind]) => `<div class="card src-card prop ${kind}"><div class="src-h"><span class="q-ic">${ic(kind === "out" ? "lock" : "database")}</span><div><b>${h(t)}</b>
+      <span class="src-${kind === "out" ? "out" : "prop"}">${kind === "out" ? "Out of scope" : "Proposed"}</span></div></div><p>${h(d)}</p><p class="hint">${h(st)}</p></div>`).join("");
+  return `<div class="page narrow"><div class="page-head"><div><h1>Validation sources</h1>
+      <p>Every claim can be tested against these sources. AAVS picks the ones that fit each claim and states why; Review shows which it used.</p></div></div>
+    ${c.error ? `<div class="callout">${ic("alert")}<span>${h(c.error)}</span></div>` : `<div class="src-grid">${cards}</div>`}
+    <div class="eyebrow sec">Not connected yet</div><div class="src-grid">${prop}</div>${standardsLink()}</div>`;
+}
+// ------------------------------------------------------------------ PROTOTYPE: asset identity, charts, claim web, popups
+const ASSET_STYLE = {
+  "A-017": { color: "#c98a0b", mono: "AMB", tag: "Consular registry, Russian Embassy" },
+  "A-022": { color: "#0e8fa8", mono: "TIN", tag: "Driver, Russian trade mission" },
+  "S-HALYARD": { color: "#7a5af8", mono: "HAL", tag: "Separate Station asset" },
+  "LIAISON-CZ": { color: "#64748b", mono: "CZ", tag: "Czech liaison service" },
+  "S-NOTIONAL-3": { color: "#94a3b8", mono: "PTR", tag: "Partner service" },
+};
+const STATUS_COLOR = { DISCREPANCY: "#d92d20", SIGNIFICANT_MATCH: "#c4590b", CORROBORATED: "#067647", UNCHECKED: "#8a94a6", NEEDS_CLARIFICATION: "#6941c6" };
+const STATUS_WORDS = { DISCREPANCY: "contradicted by records", SIGNIFICANT_MATCH: "match that raises a concern", CORROBORATED: "supported by an outside record", UNCHECKED: "could not be checked", NEEDS_CLARIFICATION: "needs clarification" };
+const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0);
+function assetBadge(id, size = 40) {
+  const st = ASSET_STYLE[id] || { color: srcColor(id), mono: String(id).replace(/^[A-Z]+-/, "").slice(0, 3) };
+  return `<svg class="abadge" width="${size}" height="${size}" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 1.5l16 9.2v18.6L20 38.5 4 29.3V10.7z" fill="${st.color}"/>
+    <path d="M20 5l13 7.5v15L20 35 7 27.5v-15z" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1"/>
+    <text x="20" y="24" text-anchor="middle" font-size="${st.mono.length > 2 ? 10.5 : 12}" font-weight="800" fill="#fff" font-family="system-ui, sans-serif" letter-spacing=".5">${h(st.mono)}</text></svg>`;
+}
+
+// ---- charts
+function donut(counts, total, size = 132) {
+  const r = 48, c = 2 * Math.PI * r; let off = 0;
+  const segs = ORDER.filter((s) => counts[s]).map((s) => { const len = (counts[s] / total) * c;
+    const seg = `<circle r="${r}" cx="60" cy="60" fill="none" stroke="${STATUS_COLOR[s]}" stroke-width="16" stroke-dasharray="${len} ${c - len}" stroke-dashoffset="${-off}" transform="rotate(-90 60 60)"><title>${h(label(s))}: ${counts[s]} (${pct(counts[s], total)}%)</title></circle>`;
+    off += len; return seg; }).join("");
+  return `<svg class="donut" width="${size}" height="${size}" viewBox="0 0 120 120" role="img" aria-label="Claims by outcome"><circle r="${r}" cx="60" cy="60" fill="none" stroke="var(--line-2)" stroke-width="16"/>${segs}
+    <text x="60" y="58" text-anchor="middle" font-size="24" font-weight="800" fill="var(--ink)">${total}</text><text x="60" y="75" text-anchor="middle" font-size="10" fill="var(--muted)">claims</text></svg>`;
+}
+function pctRows(counts, total) {
+  return `<div class="pct-rows">${ORDER.filter((s) => counts[s]).map((s) => `<div class="pct-row"><span class="pct-n" style="color:${STATUS_COLOR[s]}">${pct(counts[s], total)}%</span>
+    <span class="pct-t"><b>${counts[s]} of ${total}</b> ${h(STATUS_WORDS[s] || label(s))}</span><span class="pct-bar"><i style="width:${pct(counts[s], total)}%;background:${STATUS_COLOR[s]}"></i></span></div>`).join("")}</div>`;
+}
+function trendRows(pkgs) {
+  const read = pkgs.filter((p) => Object.keys(p.counts || {}).length);
+  if (!read.length) return `<p class="hint">No meetings read yet.</p>`;
+  return `<div class="trend">${read.map((p) => { const t = Object.values(p.counts).reduce((a, b) => a + b, 0), d = p.counts.DISCREPANCY || 0;
+    return `<button class="trend-row" data-pkg="${h(p.package_id)}" title="Open ${h(p.package_id)}"><span class="tr-date">${h(fmtDate(p.meeting_date))}</span>
+      <span class="tr-bar">${ORDER.filter((s) => p.counts[s]).map((s) => `<i style="width:${(p.counts[s] / t) * 100}%;background:${STATUS_COLOR[s]}" title="${h(label(s))}: ${p.counts[s]}"></i>`).join("")}</span>
+      <span class="tr-n ${d ? "t-disc" : ""}"><b>${pct(d, t)}%</b> contradicted</span></button>`; }).join("")}</div>`;
+}
+function sparkline(pkgs, color) {
+  const pts = pkgs.filter((p) => Object.keys(p.counts || {}).length).map((p) => { const t = Object.values(p.counts).reduce((a, b) => a + b, 0); return pct(p.counts.DISCREPANCY || 0, t); });
+  if (pts.length < 2) return "";
+  const W = 120, H = 34, step = W / (pts.length - 1);
+  const d = pts.map((v, i) => `${i ? "L" : "M"}${(i * step).toFixed(1)},${(H - 3 - (v / 100) * (H - 8)).toFixed(1)}`).join(" ");
+  const last = pts[pts.length - 1];
+  return `<svg class="spark" width="${W}" height="${H}" viewBox="-2 0 ${W + 4} ${H}" aria-label="Share of claims contradicted, by meeting"><path d="${d}" fill="none" stroke="${color}" stroke-width="2"/>
+    <circle cx="${W}" cy="${(H - 3 - (last / 100) * (H - 8)).toFixed(1)}" r="3" fill="${color}"/></svg>`;
+}
+
+// ---- claim web: meetings -> claims -> evidence and other sources
+function claimWeb(p) {
+  const cl = p.claims || [];
+  if (!cl.length) return `<p class="hint">No claims read yet.</p>`;
+  const meetings = [...new Set(cl.map((c) => c.meeting_date))].sort();
+  const right = [...CHECK_ORDER.map((k) => ({ id: "chk:" + k, label: CHECK_LABEL[k], color: "var(--ink-2)", icon: k })),
+    ...[...new Set(cl.flatMap((c) => c.story_partners))].map((s) => ({ id: "src:" + s, label: srcName(s), color: (ASSET_STYLE[s] || {}).color || srcColor(s), src: s }))];
+  const rowH = 22, H = Math.max(cl.length * rowH + 40, right.length * 40 + 40), W = 900, x1 = 110, x2 = 330, x3 = 700, xo = x2 + 215;
+  const cy = (i, n) => 30 + (i + 0.5) * ((H - 50) / n);
+  const mY = Object.fromEntries(meetings.map((m, i) => [m, cy(i, meetings.length)]));
+  const sorted = [...cl].sort((a, b) => String(a.meeting_date).localeCompare(String(b.meeting_date)));
+  const cY = Object.fromEntries(sorted.map((c, i) => [c.claim_id, cy(i, sorted.length)]));
+  const rY = Object.fromEntries(right.map((r, i) => [r.id, cy(i, right.length)]));
+  const curve = (xa, ya, xb, yb) => `M${xa},${ya} C${(xa + xb) / 2},${ya} ${(xa + xb) / 2},${yb} ${xb},${yb}`;
+  const edges = [];
+  sorted.forEach((c) => {
+    edges.push(`<path class="we" data-n="m:${h(c.meeting_date)} c:${h(c.claim_id)}" d="${curve(x1 + 8, mY[c.meeting_date], x2 - 6, cY[c.claim_id])}" stroke="${STATUS_COLOR[c.status] || "#999"}"/>`);
+    c.cited_checks.forEach((k) => edges.push(`<path class="we" data-n="c:${h(c.claim_id)} chk:${h(k)}" d="${curve(xo, cY[c.claim_id], x3 - 8, rY["chk:" + k])}" stroke="${STATUS_COLOR[c.status] || "#999"}"/>`));
+    c.story_partners.forEach((s) => edges.push(`<path class="we dash" data-n="c:${h(c.claim_id)} src:${h(s)}" d="${curve(xo, cY[c.claim_id], x3 - 8, rY["src:" + s])}" stroke="${(ASSET_STYLE[s] || {}).color || "#999"}"/>`));
+  });
+  const mNodes = meetings.map((m) => `<g class="wn" data-k="m:${h(m)}"><circle cx="${x1}" cy="${mY[m]}" r="8" fill="var(--panel)" stroke="var(--ink-2)" stroke-width="2"/>
+    <text x="${x1 - 14}" y="${mY[m] + 4}" text-anchor="end" font-size="12" font-weight="600" fill="var(--ink)">${h(fmtDate(m))}</text></g>`).join("");
+  const cNodes = sorted.map((c) => `<g class="wn" data-k="c:${h(c.claim_id)}" ${can("view_packet") ? `data-act="netclaim" data-npkg="${h(c.package_id)}" data-nclaim="${h(c.claim_id)}"` : ""}>
+    <title>${h(label(c.status))} · ${h(c.text)}</title><circle cx="${x2}" cy="${cY[c.claim_id]}" r="6" fill="${STATUS_COLOR[c.status] || "#999"}"/>
+    <text x="${x2 + 12}" y="${cY[c.claim_id] + 4}" font-size="11" fill="var(--ink-2)">${h(c.text.replace(/^(ASSET STATED|SOURCE COMMENT:)\s*/i, "").slice(0, 32))}…</text>
+    <line x1="${x2 + 12 + 190}" y1="${cY[c.claim_id]}" x2="${xo}" y2="${cY[c.claim_id]}" stroke="var(--line)" stroke-dasharray="2 3"/></g>`).join("");
+  const rNodes = right.map((r) => `<g class="wn" data-k="${h(r.id)}" ${r.src ? `data-act="source" data-src="${h(r.src)}"` : ""}><circle cx="${x3}" cy="${rY[r.id]}" r="9" fill="${r.src ? r.color : "var(--panel)"}" stroke="${r.src ? r.color : "var(--ink-2)"}" stroke-width="2"/>
+    <text x="${x3 + 16}" y="${rY[r.id] + 4}" font-size="12" font-weight="600" fill="var(--ink)">${h(r.label)}</text>${r.src ? `<text x="${x3 + 16}" y="${rY[r.id] + 17}" font-size="10" fill="var(--muted)">same story, other source</text>` : ""}</g>`).join("");
+  return `<div class="web-wrap"><svg class="web" viewBox="0 0 ${W} ${H}" role="img" aria-label="Meetings, claims and what bore on each claim">
+    <text x="${x1}" y="16" text-anchor="middle" class="wh">MEETINGS</text><text x="${x2}" y="16" text-anchor="middle" class="wh">CLAIMS</text><text x="${x3}" y="16" text-anchor="middle" class="wh">EVIDENCE · OTHER SOURCES</text>
+    ${edges.join("")}${mNodes}${cNodes}${rNodes}</svg></div>
+    <div class="cg-key">${ORDER.filter((s) => STATUS_COLOR[s]).map((s) => `<span><i style="color:${STATUS_COLOR[s]}">●</i> ${h(label(s))}</span>`).join("")}<span>— — same story reported by another source</span><span>Hover to trace a line${can("view_packet") ? " · click a claim to open it" : ""}</span></div>`;
+}
+document.addEventListener("mouseover", (e) => {
+  const svg = e.target.closest?.("svg.web"); if (!svg) return;
+  const n = e.target.closest(".wn"), key = n?.dataset.k;
+  svg.classList.toggle("focus", !!key);
+  if (!key) return;
+  const lit = new Set([key]);
+  svg.querySelectorAll(".we").forEach((p) => { const ks = p.dataset.n.split(" "), on = ks.includes(key); p.classList.toggle("lit", on); if (on) ks.forEach((k) => lit.add(k)); });
+  if (key.startsWith("m:")) svg.querySelectorAll(".we").forEach((p) => { const ks = p.dataset.n.split(" "); if (ks.some((k) => lit.has(k) && k.startsWith("c:"))) { p.classList.add("lit"); ks.forEach((k) => lit.add(k)); } });
+  svg.querySelectorAll(".wn").forEach((g) => g.classList.toggle("lit", lit.has(g.dataset.k)));
+});
+
+// ---- places the asset named, on a map (reference geography only)
+let profileMap = null;
+function initProfileMap() {
+  if (profileMap) { profileMap.remove(); profileMap = null; }
+  const el = $("#prof-map"); if (!el || typeof L === "undefined" || !S.profile) return;
+  const p = S.profile, worst = (sts) => ORDER.find((s) => sts.includes(s)) || "UNCHECKED";
+  const byPlace = {};
+  (p.claims || []).forEach((c) => c.places.forEach((pl) => (byPlace[pl] ||= []).push(c)));
+  const pts = (p.places || []).filter((pl) => byPlace[pl.name]);
+  if (!pts.length) { el.innerHTML = `<p class="hint" style="padding:16px">No named places in this source's claims.</p>`; return; }
+  const esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+  profileMap = L.map(el, { scrollWheelZoom: false, attributionControl: true });
+  profileMap.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
+  L.tileLayer(esri + "World_Street_Map/MapServer/tile/{z}/{y}/{x}", { attribution: "Tiles &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors", maxZoom: 19 }).addTo(profileMap);
+  pts.forEach((pl) => { const cs = byPlace[pl.name], w = worst(cs.map((c) => c.status));
+    L.circleMarker([pl.lat, pl.lon], { radius: 7 + Math.min(10, cs.length * 2), color: "#fff", weight: 2, fillColor: STATUS_COLOR[w], fillOpacity: 0.9 })
+      .addTo(profileMap).bindTooltip(`${h(pl.name.replace(/\s*\(.*\)/, ""))} · ${plural(cs.length, "claim")}`)
+      .bindPopup(`<b>${h(pl.name)}</b><br>${cs.map((c) => `<span style="color:${STATUS_COLOR[c.status]}">●</span> ${h(fmtDate(c.meeting_date))} · ${h(c.text.slice(0, 80))}…`).join("<br>")}`); });
+  profileMap.fitBounds(pts.map((pl) => [pl.lat, pl.lon]), { padding: [30, 30], maxZoom: 15 });
+  setTimeout(() => profileMap && profileMap.invalidateSize(), 60);
+}
+
+// ---- assets at a glance, for the station homes
+async function loadAssetProfiles() {
+  if (!can("view_network")) return;
+  const ids = S.session.user.compartments;
+  const out = {};
+  await Promise.all(ids.map((id) => api(`/api/sources/${encodeURIComponent(id)}`).then((r) => (out[id] = r)).catch(() => {})));
+  S.assetProfiles = out;
+}
+function assetGlance() {
+  const ps = S.assetProfiles || {};
+  const cards = Object.entries(ps).map(([id, p]) => {
+    const t = p.claims_count, sc = p.status_counts, st = ASSET_STYLE[id] || {};
+    const d = sc.DISCREPANCY || 0, al = (p.partners || []).filter((x) => x.stories >= 2);
+    return `<button class="glance card" data-act="source" data-src="${h(id)}" style="--ac:${st.color || "#64748b"}">
+      <div class="gl-h">${assetBadge(id, 44)}<div><b>${h(p.bio.name)}</b><span>${h(id)} · ${h(st.tag || p.bio.desc || "")}</span></div></div>
+      <div class="gl-counts">${ORDER.filter((s) => sc[s]).map((s) => `<span><b style="color:${STATUS_COLOR[s]}">${sc[s]}</b> ${h(label(s).toLowerCase())}</span>`).join("")}<span class="faint">of ${t} claims</span></div>
+      <span class="gl-bar">${ORDER.filter((s) => sc[s]).map((s) => `<i style="width:${(sc[s] / t) * 100}%;background:${STATUS_COLOR[s]}" title="${h(label(s))}: ${sc[s]}"></i>`).join("")}</span>
+      <div class="gl-foot"><span>${plural(p.packages.length, "meeting")} · ${pct(p.independently_checked, t)}% checked against an outside source</span>${sparkline(p.packages, st.color || "#64748b")}</div>
+      ${al.length ? `<div class="gl-alert">${ic("alert")} Repeats ${al.map((x) => h(x.name)).join(", ")} on ${al.reduce((a, x) => a + x.stories, 0)} stories</div>` : ""}</button>`;
+  }).join("");
+  return cards ? `<div class="eyebrow sec nf">Sources at a glance · what the records say about their claims, not a rating of the source</div><div class="glances">${cards}</div>` : "";
+}
+
+// ---- source profile
+function sourcePage() {
+  const p = S.profile;
+  if (!p) return loading;
+  const b = p.bio, st = ASSET_STYLE[b.code] || { color: srcColor(b.code) }, t = p.claims_count || 0, sc = p.status_counts || {};
+  const others = Object.keys(S.assetProfiles || {}).filter((x) => x !== b.code);
+  const flagsBy = {};
+  p.timeline.filter((e) => e.kind === "flag").forEach((e) => (flagsBy[e.package_id] ||= []).push(e));
+  const show = p.timeline.filter((e) => e.kind !== "flag" && (S.tlFilter === "all" || e.kind === S.tlFilter));
+  const ev = (e) => {
+    let body = "";
+    if (e.kind === "report") body = `<p>${h(e.text)} <span class="mono faint">${h(e.ref)}</span></p>`;
+    if (e.kind === "recruited") body = `<p>${h(e.text)}</p>`;
+    if (e.kind === "alignment") body = `<p>${h(e.text || "")}</p><p class="ev-meta">With ${e.partners.map((s) => `<button class="linkbtn" data-act="source" data-src="${h(s)}">${h(srcName(s))}</button>`).join(", ")} · <button class="linkbtn" data-act="story" data-story="${h(e.cluster_id)}">See ${h(e.cluster_id)}</button></p>`;
+    if (e.kind === "package") { const tt = Object.values(e.counts || {}).reduce((a, c) => a + c, 0), fl = flagsBy[e.package_id] || [];
+      body = `<p class="ev-meta">${h(e.text)} · <button class="linkbtn" data-pkg="${h(e.package_id)}">Open package</button></p>${tt ? `<div class="ev-bar">${statusBar({ counts: e.counts, findings: tt })}</div>` : ""}
+        ${fl.length ? `<details class="ev-flags"><summary>${plural(fl.length, "flagged claim")}</summary>${fl.map((f) => `<button class="ev-flag" data-act="netclaim" data-npkg="${h(f.package_id)}" data-nclaim="${h(f.claim_id)}"><span class="badge s-${h(f.status)}">${h(label(f.status))}</span>${f.decision ? `<span class="pill ${h(f.decision)}">${h(DECISION_SHORT[f.decision])}</span>` : `<span class="pill">Not ruled</span>`}<span class="ev-ftext">${h(f.text)}</span></button>`).join("")}</details>` : ""}`; }
+    return `<li class="ev ev-${e.kind}"><span class="ev-date">${h(fmtDate(e.date))}</span><span class="ev-dot"></span><div class="ev-body"><b>${h(e.title)}</b>${body}</div></li>`;
+  };
+  const chips = TL_KINDS.map(([k, tt]) => `<button class="fchip ${S.tlFilter === k ? "on" : ""}" data-act="tlfilter" data-k="${k}">${tt}</button>`).join("");
+  const align = (p.partners || []).filter((x) => x.stories >= 2);
+  return `<div class="page prof" style="--ac:${st.color}">
+    <div class="prof-top"><button class="linkbtn back" data-view="${can("view_network") ? "network" : "home"}">‹ Back</button>
+      ${others.length ? `<span class="hint">Compare: ${others.map((o) => `<button class="srcchip" data-act="source" data-src="${h(o)}">${assetBadge(o, 18)}${h(srcName(o))}</button>`).join(" ")}</span>` : ""}</div>
+    <div class="card prof-hero">${assetBadge(b.code, 72)}<div class="prof-id"><span class="eyebrow">${h(b.kind)} · ${h(b.code)}</span><h1>${h(b.name)}</h1><p>${h(b.desc)}</p>
+        <p class="hint">${b.station ? `Station ${h(b.station)} · ` : ""}${b.recruited ? `Recruited ${h(fmtDate(b.recruited))}` : "Not on the AAVS roster; reporting only"} · ${plural(p.packages.length, "meeting")} · ${plural(p.reporting_count, "prior report")}</p></div>
+      <span class="prof-note">${ic("lock")} ${h(p.note)}</span></div>
+    ${align.length ? `<div class="callout warn big">${ic("alert")}<span><b>Repeats another source.</b> ${align.map((x) => `${h(x.name)} reported ${x.stories} of the same stories`).join("; ")}. Independent sources rarely track each other this closely. <button class="linkbtn" data-act="pairfilter" data-a="${h(b.code)}" data-b="${h(align[0].source)}">See the stories</button></span></div>` : ""}
+    ${t ? `<div class="prof-kpis card"><div class="kpi-donut">${donut(sc, t)}</div><div class="kpi-main"><div class="panel-h"><b>What the records say about ${h(b.name)}'s claims</b><span class="hint">A breakdown of claims, not a rating of the source</span></div>
+        ${pctRows(sc, t)}<p class="kpi-foot"><b>${pct(p.independently_checked, t)}%</b> of claims (${p.independently_checked} of ${t}) were checked against at least one source outside the asset.</p></div></div>` : ""}
+    <div class="prof-grid">
+      <div class="card panel"><div class="panel-h"><b>Meeting by meeting</b><span class="hint">Click a meeting to open it</span></div>${trendRows(p.packages)}</div>
+      <div class="card panel"><div class="panel-h"><b>Places named in claims</b><span class="hint">Colored by the worst outcome there</span></div><div id="prof-map" class="prof-map"></div></div>
+    </div>
+    <div class="card panel"><div class="panel-h"><b>Claim web</b><span class="hint">Which meeting each claim came from, and what bore on it</span></div>${claimWeb(p)}</div>
+    <div class="prof-cols">
+      <div class="card prof-tl"><div class="hd"><b>History</b><div class="fchips">${chips}</div></div><ol class="evlist">${show.map(ev).join("") || `<li class="hint">Nothing of this kind.</li>`}</ol></div>
+      <div class="prof-side"><div class="card side"><div class="hd"><b>Connections</b></div>${(p.partners || []).map((x) => `<div class="partner">
+          <button class="linkbtn strong" data-act="source" data-src="${h(x.source)}">${assetBadge(x.source, 18)} ${h(x.name)}</button><span class="mono faint">${h(x.source)}</span>
+          <span class="pbar"><i style="width:${Math.min(100, x.stories * 16)}%;background:${x.stories >= 2 ? "var(--match)" : "var(--faint)"}"></i></span>
+          <button class="linkbtn" data-act="pairfilter" data-a="${h(b.code)}" data-b="${h(x.source)}">${x.stories} shared ${x.stories === 1 ? "story" : "stories"}</button></div>`).join("") || `<p class="hint">No stories shared with other sources.</p>`}</div></div>
+    </div></div>`;
+}
+
+// ---- live replies: poll follow-ups and pop up anything new from the other side
+let fuPoll = null, fuSeen = null;
+function startFollowupPolling() {
+  clearInterval(fuPoll); fuSeen = null;
+  const tick = async () => {
+    if (!S.session) return clearInterval(fuPoll);
+    let th; try { th = await api("/api/followups"); } catch (_) { return; }
+    const ids = new Set(), fresh = [];
+    th.forEach((t) => t.messages.forEach((m) => { ids.add(m.followup_id); if (fuSeen && !fuSeen.has(m.followup_id) && m.author !== meId()) fresh.push({ t, m }); }));
+    const first = fuSeen === null; fuSeen = ids; S.threads = th;
+    if (first || !fresh.length) return;
+    renderTop();
+    if (["home", "followups"].includes(S.view)) { S._keepScroll = true; renderMain(); }
+    fresh.slice(-2).forEach(({ t, m }) => replyPopup(t, m));
+  };
+  tick(); fuPoll = setInterval(tick, 6000);
+}
+function replyPopup(t, m) {
+  const u = userById(m.author), pid = `pop${m.followup_id}`;
+  document.body.insertAdjacentHTML("beforeend", `<div class="pop" id="${pid}" role="alert">${avatarFor(u)}<div class="pop-b">
+    <span class="eyebrow">${m.kind === "message" ? "New reply" : m.kind === "resolved" ? "Thread resolved" : "Thread reopened"} · ${h(srcName(t.asset_id))}</span>
+    <b>${h(persona(u).title)}${m.kind === "message" ? " wrote:" : ""}</b>${m.body ? `<p>${h(m.body.slice(0, 160))}</p>` : ""}
+    <div class="pop-a"><button class="btn primary sm" data-act="fuopen" data-st="${t.subject_type}" data-sid="${h(t.subject_id)}" data-pop="${pid}">Open</button><button class="btn ghost sm" data-act="popclose" data-pop="${pid}">Dismiss</button></div></div></div>`);
+  setTimeout(() => $(`#${pid}`)?.classList.add("out"), 14000);
+  setTimeout(() => $(`#${pid}`)?.remove(), 14600);
+}
+// ------------------------------------------------------------------ PROTOTYPE: PRD workflow moments, metrics, legal alignment
+const DAY_MS = 864e5;
+const utcMs = (ts) => Date.parse(String(ts).replace(" ", "T") + (String(ts).includes("Z") ? "" : "Z"));
+// PRD 3.1: read within one working day of filing, before the CMO disseminates.
+function dueChip(p) {
+  if (!p.uploaded_at || (p.latest && !p.latest.open_flags)) return "";
+  const left = utcMs(p.uploaded_at) + DAY_MS - Date.now(), hrs = Math.round(Math.abs(left) / 36e5);
+  if (left < 0) return `<span class="due over" title="PRD 3.1: read within one working day, before the CMO disseminates">Overdue ${hrs >= 24 ? Math.round(hrs / 24) + " d" : hrs + " h"}</span>`;
+  return `<span class="due ${hrs <= 6 ? "soon" : ""}" title="PRD 3.1: read within one working day, before the CMO disseminates">Due in ${hrs} h</span>`;
+}
+async function loadOversight() {
+  const jobs = [];
+  if (can("view_packet")) jobs.push(api("/api/next-meetings").then((r) => (S.nextMeetings = r)).catch(() => (S.nextMeetings = [])));
+  if (S.session.user.role === "cmo") jobs.push(api("/api/dissemination").then((r) => (S.dissem = r)).catch(() => (S.dissem = [])));
+  if (can("countersign")) jobs.push(api("/api/countersign-queue").then((r) => (S.csQueue = r)).catch(() => (S.csQueue = [])));
+  await Promise.all(jobs);
+}
+// PRD 3.1 moment (2), the Khost lesson: no high-risk next meeting is authorized on unruled flags.
+function nextMeetingsPanel() {
+  const today = new Date().toISOString().slice(0, 10);
+  const ms = (S.nextMeetings || []).filter((m) => !m.date || m.date >= today);
+  if (!ms.length) return "";
+  const rows = ms.map((m) => {
+    const p = (S.packages || []).find((x) => x.package_id === m.package_id) || {}, l = p.latest || {};
+    const days = m.date ? Math.round((Date.parse(m.date) - Date.parse(today)) / DAY_MS) : null;
+    const waiting = (S.threads || []).filter((t) => t.asset_id === m.asset_id && t.status === "open" && t.waiting_on === "station").length;
+    const items = [
+      { ok: m.read, t: "Last meeting read by AAVS", go: [m.package_id, 2] },
+      { ok: m.read && !m.open_flags, t: m.open_flags ? `${plural(m.open_flags, "flag")} still to rule on` : "Every flag ruled", go: [m.package_id, 3] },
+      { ok: m.read && (l.ruled || 0) <= (l.released || 0), t: (l.ruled || 0) > (l.released || 0) ? `${(l.ruled || 0) - (l.released || 0)} ruling(s) not yet released` : "Rulings released", go: [m.package_id, 4] },
+      { ok: !waiting, t: waiting ? `${plural(waiting, "case officer reply", "case officer replies")} to answer` : "No case officer replies waiting", go: null },
+      { ok: !m.awaiting_second_review && !m.returned_by_chief, go: m.returned_by_chief ? [m.package_id, 3] : null, cos: !m.returned_by_chief && m.awaiting_second_review,
+        t: m.returned_by_chief ? `Chief of Station returned ${plural(m.returned_by_chief, "dismissal")}: rule again`
+          : m.awaiting_second_review ? `${plural(m.awaiting_second_review, "dismissed flag")} awaiting the Chief of Station's second review` : "Dismissed flags reviewed by a second officer" },
+    ];
+    const ready = items.every((i) => i.ok), next = items.find((i) => !i.ok);
+    const when = m.date ? `${fmtDate(m.date)}${m.site ? " · " + h(m.site) : ""}${m.time ? " " + h(m.time.slice(0, 2) + ":" + m.time.slice(2)) : ""}` : h(m.text);
+    return `<div class="pm-row ${ready ? "pm-ready" : "pm-hold"}">
+      <div class="pm-who">${assetBadge(m.asset_id, 34)}<div><b>${h(srcName(m.asset_id))}</b><span>${when}</span></div>
+        ${m.date ? countdown(meetingAt(m), ready ? "ok" : null) : `<span class="pm-days">Date not set</span>`}</div>
+      <ul class="pm-list">${items.map((i) => `<li class="${i.ok ? "ok" : "no"}">${ic(i.ok ? "check" : "x")}<span>${h(i.t)}</span></li>`).join("")}</ul>
+      <div class="pm-act"><span class="pm-state">${ready ? "Ready to authorize" : "Hold"}</span>
+        ${ready ? "" : next.go ? `<button class="btn primary sm" data-pkg="${h(next.go[0])}" data-gostep="${next.go[1]}">Next step ${ic("right")}</button>` : next.cos ? `<span class="pm-wait">With the Chief of Station</span>` : `<button class="btn primary sm" data-view="followups">Answer ${ic("right")}</button>`}</div></div>`;
+  }).join("");
+  return `<div class="card panel premeet"><div class="panel-h"><b>${ic("checklist")} Before the next meeting</b><span class="hint">PRD 3.1 · no high-risk meeting is authorized on unruled flags · dismissals need a second officer</span></div>${rows}</div>`;
+}
+// PRD 3.1 / 3.2: the CMO holds FIRs until validation is finished; shows status only, never what was flagged.
+function disseminationPanel() {
+  const ds = S.dissem || [];
+  if (!ds.length) return "";
+  const lbl = { not_read: ["Hold", "Not validated yet", "disc"], under_review: ["Hold", "Validation in progress", "match"], complete: ["Clear", "Validation complete", "ok"] };
+  return `<div class="card panel"><div class="panel-h"><b>${ic("flag")} Before you disseminate</b><span class="hint">PRD 3.1 · FIRs wait for the validation read</span></div>
+    ${ds.map((d) => { const [tag, txt, tone] = lbl[d.state];
+      return `<div class="q-row ${d.state !== "complete" ? "urgent-soft" : ""}"><span class="q-ic">${assetBadge(d.asset_id, 26)}</span><div class="q-t"><b>${d.firs.map(h).join(", ")}</b>
+        <span>${h(srcName(d.asset_id))} · meeting ${h(fmtDate(d.meeting_date))} · ${txt}${d.released_to_you ? ` · ${plural(d.released_to_you, "ruling")} released to you` : ""}</span></div>
+        <span class="hold t-${tone}">${tag}</span></div>`; }).join("")}</div>`;
+}
+
+// ---- standards page additions
+const ODNI_Q = [
+  ["Who is the accountable human, and where do they enter?", "The Validation / CI Officer rules on every flag with a written reason; the Chief of Station is accountable for Station's use of the system.", "Review → ruling bar; Chief of Station home"],
+  ["How will users understand why the AI produced its output?", "Each claim shows its source line, the checks AAVS chose and why, and the records it cited.", "Review → Checked against, How AAVS checked"],
+  ["Could it cause undesired bias against a person?", "A flag reaches the officer as a question to weigh, never as a finding about the asset. No score or label is ever produced.", "Review status badges; profiles show breakdowns of claims only"],
+  ["Can it withstand adversarial attack?", "Access is split by asset; retrieved documents and web pages are treated as data, never instructions; AAVS can only read.", "Standards → Roles; Audit log"],
+];
+const LEGAL = [
+  ["EO 12333 · collection abroad", "built", "Every location pull is logged as a collection act and limited to the asset's own devices and the claim's time window (max 6 hours)."],
+  ["EO 12333 · U.S. person information", "built", "Case Officer devices can never be queried; nothing outside the claim window is fetched."],
+  ["ODNI ICPM 504(01) · commercially available data", "policy", "Applies only if location data were purchased; the prototype uses synthetic SIGINT-style records. No code path buys data."],
+  ["ODNI AI Ethics Framework (2020)", "built", "Answered below, question by question."],
+  ["Dual-use limit (PRD 9.3)", "built", "Only assets already on the Station roster can be processed; attempts on other names are refused and logged."],
+  ["ICD 203 · Analytic Standards", "built", "Every flag lists other explanations to weigh (ICD 203's alternatives standard), cites its sources, states open questions, and keeps what the records show apart from AAVS's reading and the officer's judgment. Review → Other explanations to weigh."],
+  ["ICD 206 · Sourcing Requirements", "built", "Every finding carries a numbered Sources cited list: which record, from which holding or outlet, dated when, and how it was obtained. Review → Sources cited; also in the exported packet."],
+  ["ICD 710 · Classification and control markings", "demo", "A banner at the top of every screen, (U) portion marks on everything AAVS writes and on every ruling, and a classification block in the exported packet. Demonstrates the mechanism on synthetic, unclassified data; a deployment needs a classification authority and a full marking engine."],
+  ["ICD 503 · IT system security authorization", "missing", "Out of scope for a class prototype: no security assessment or authority to operate exists. A deployment would need both before handling real reporting."],
+  ["Czech liaison question (PRD 9.1)", "open", "Left open, as in the PRD: pulling location data on someone in an allied country raises a liaison question the system cannot settle."],
+];
+const DEV_RESULTS = [["Planted problems detected", "8 of 8 (100%)", "at least 80%"], ["False flags per clean package", "0", "fewer than 1"],
+  ["Flags traceable to source line and record", "100%", "100%"], ["Unverifiable claims reported as unchecked", "100%", "100%"], ["Time per package", "4.2 and 2.6 minutes", "under 20 minutes"]];
+function metricsSection() {
+  const m = S.metrics;
+  const live = m ? [["Flags traceable to source line and record", `${m.traced} of ${m.flags}`, pct(m.traced, m.flags)],
+    ["Claims reported honestly (nothing supported without an outside record)", `${m.honest} of ${m.claims}`, pct(m.honest, m.claims)]] : [];
+  const sp = m ? Object.entries(m.speed).map(([k, v]) => `${h(modeLabel(k) || k)}: slowest ${(v.max_s / 60).toFixed(1)} min over ${plural(v.reads, "read")}`).join(" · ") : "";
+  return `<div class="card panel"><div class="panel-h"><b>Phase 2 success metrics (PRD §7)</b><span class="hint">Targets, the team's development run, and the blind test</span></div>
+    <div class="tblwrap"><table class="master stack"><thead><tr><th>Measure</th><th>Target</th><th>Development run (6 Nov, Claude)</th><th>Blind test (9–14 Nov)</th></tr></thead><tbody>
+    ${DEV_RESULTS.map(([a, b, t]) => `<tr><td><b>${h(a)}</b></td><td data-l="Target">${h(t)}</td><td data-l="Development run">${h(b)}</td><td class="faint" data-l="Blind test">Enter result</td></tr>`).join("")}</tbody></table></div>
+    ${m ? `<div class="metric-live">${live.map(([t, v, p]) => `<div><b class="${p === 100 ? "t-ok" : "t-disc"}">${p}%</b><span>${h(t)} in this deployment (${h(v)})</span></div>`).join("")}
+      ${sp ? `<div><b>${ic("play")}</b><span>Read times here: ${sp}</span></div>` : ""}</div>` : ""}
+    <p class="hint">If blind-test detection comes in under 80%, report the measured figure and explain the misses. The development run used the team's own planted problems and is not a substitute for the blind test.</p></div>`;
+}
+function standardsExtras() {
+  const tone = { built: ["Built in", "ok"], demo: ["Demonstrated", "ok"], partial: ["Partial", "match"], missing: ["Not built", "disc"], policy: ["Policy only", "unc"], open: ["Open question", "unc"] };
+  return `${S.metrics ? metricsSection() : ""}
+    <div class="card panel"><div class="panel-h"><b>Who AAVS is designed for (PRD §3.1–3.2)</b><span class="hint">The users in the PRD, not the person signed in</span></div>
+      <p class="persona"><b>Primary user: the Validation / CI Officer.</b> Secondary users: the <b>Case Officer</b> (uploads reporting, receives released rulings only), the <b>Collection Management Officer</b> (holds FIRs until validated) and the <b>Chief of Station</b> (oversight and accountability).</p>
+      <p class="persona"><b>The primary-user persona.</b> <b>"Dana"</b>, a mid-career Validation / CI Officer at Station Prague, validates 18 recruited assets and is outside every case officer's chain of command. A typical week brings 6–9 Ops Cables and 12–20 FIRs. She uses AAVS at three moments: <b>(1)</b> within one working day of a cable being filed, before the CMO disseminates its FIRs; <b>(2)</b> before authorizing a high-risk next meeting; <b>(3)</b> during periodic revalidation, when the network view shows alignment building across sources.</p>
+      <p class="hint">In this prototype: moment 1 is the "Due in" timer on each new package and the CMO's dissemination hold; moment 2 is "Before the next meeting" on the officer's home; moment 3 is the Network view and source profiles.</p></div>
+    <div class="card panel"><div class="panel-h"><b>Legal and policy alignment</b><span class="hint">What the build enforces, and what it does not</span></div>
+      <div class="tblwrap"><table class="master legal stack"><thead><tr><th>Framework</th><th>Status</th><th>How</th></tr></thead><tbody>
+      ${LEGAL.map(([f, s, how]) => `<tr><td><b>${h(f)}</b></td><td data-l="Status"><span class="lstat t-${tone[s][1]}">${tone[s][0]}</span></td><td data-l="How">${h(how)}</td></tr>`).join("")}</tbody></table></div></div>
+    <div class="card panel"><div class="panel-h"><b>ODNI AI Ethics Framework questions (PRD §9.4)</b></div>
+      <ol class="guard">${ODNI_Q.map(([q, a, w], i) => `<li><span class="gn">${i + 1}</span><div><b>${h(q)}</b><p>${h(a)}</p><span class="where-chip">Where to see it: ${h(w)}</span></div></li>`).join("")}</ol></div>`;
+}
+// ------------------------------------------------------------------ network view
+const SRC_COLORS = ["#2f54eb", "#0e7c66", "#b54708", "#7a5af8", "#c11574", "#0086c9"];
+function srcColor(id) { if (ASSET_STYLE[id]) return ASSET_STYLE[id].color; const ids = Object.keys(S.network?.source_info || {}).sort(); return SRC_COLORS[Math.max(0, ids.indexOf(id)) % SRC_COLORS.length]; }
+function srcName(id) { return S.network?.source_info?.[id]?.name || id; }
+function srcChip(id) {
+  const info = S.network?.source_info?.[id] || {};
+  return `<button class="srcchip" data-act="source" data-src="${h(id)}" title="${h(info.desc || "")} · open profile">${assetBadge(id, 16)}${h(srcName(id))}<span class="mono">${h(id)}</span></button>`;
+}
+// Words (4+ letters) a report shares with any other report in the same story, for highlighting.
+const wordsOf = (t) => new Set((String(t).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").match(/[a-z0-9][a-z0-9'-]{3,}/g) || []));
+function markShared(text, others) {
+  const pool = new Set(); others.forEach((o) => wordsOf(o).forEach((w) => pool.add(w)));
+  return String(text).split(/([\p{L}\p{N}][\p{L}\p{N}'-]*)/u).map((part, i) => {
+    if (i % 2 === 0) return h(part);
+    const w = part.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+    return w.length >= 4 && !pool.has(w) ? `<mark class="diff">${h(part)}</mark>` : h(part);
+  }).join("");
+}
+// Sources as nodes; a line for every pair that reported the same story, thicker for more shared stories.
+function networkDiagram(n) {
+  const ids = Object.keys(n.source_info || {}).sort();
+  if (ids.length < 2) return "";
+  const W = 560, H = 250, cx = W / 2, cy = H / 2 + 18, R = Math.min(92, 40 + ids.length * 14);
+  const pos = Object.fromEntries(ids.map((id, i) => {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / ids.length;
+    return [id, [cx + R * 1.7 * Math.cos(a), cy + R * Math.sin(a)]];
+  }));
+  const edges = n.pairs.map((p) => {
+    const [a, b] = p.sources, [x1, y1] = pos[a], [x2, y2] = pos[b], hot = p.count >= 2;
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    return `<g class="nedge" data-act="pairfilter" data-a="${h(a)}" data-b="${h(b)}" tabindex="0"><title>Show the ${p.count === 1 ? "story" : "stories"} ${h(srcName(a))} and ${h(srcName(b))} share</title><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${hot ? "var(--match)" : "var(--faint)"}" stroke-width="${2 + (p.count - 1) * 4}" stroke-linecap="round" opacity="${hot ? 0.9 : 0.6}"/>
+      <rect x="${mx - 34}" y="${my - 10}" width="68" height="20" rx="10" fill="var(--panel)" stroke="${hot ? "var(--match)" : "var(--line)"}"/>
+      <text x="${mx}" y="${my + 4}" text-anchor="middle" font-size="11" font-weight="600" fill="${hot ? "var(--match)" : "var(--muted)"}">${p.count} ${p.count === 1 ? "story" : "stories"}</text></g>`;
+  }).join("");
+  const nodes = ids.map((id) => {
+    const [x, y] = pos[id];
+    const top = y < cy - 10, ly = top ? y - 46 : y + 38;
+    return `<g class="nnode" data-act="source" data-src="${h(id)}" tabindex="0"><title>${h(srcName(id))} (${h(id)}) · ${h(n.source_info[id].desc)} · click for profile</title>
+      <circle cx="${x}" cy="${y}" r="22" fill="${srcColor(id)}" stroke="var(--panel)" stroke-width="3"/>
+      <text x="${x}" y="${y + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">${h(srcName(id).replace(/^[A-Z]+\//, "").slice(0, 3))}</text>
+      <text x="${x}" y="${ly}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ink)">${h(srcName(id))}</text>
+      <text x="${x}" y="${ly + 14}" text-anchor="middle" font-size="10.5" fill="var(--muted)">${h(id)}</text></g>`;
+  }).join("");
+  return `<div class="card netmap"><div class="hd"><b>How these sources connect</b><span class="hint">A line joins two sources that reported the same story; thicker and orange means repeated alignment. Click a source for its profile, or a line for the stories they share.</span></div>
+    <div class="netsvg"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sources linked by shared stories">${edges}${nodes}</svg></div></div>`;
+}
 function networkPage() {
   const n = S.network;
   if (!n) return loading;
-  const rep = n.pairs.filter((p) => p.count >= 2).map((p) => `<div class="callout warn">${ic("alert")}<span><b>${h(p.sources.join(" ↔ "))}</b> aligned on ${p.count} separate stories (${h(p.clusters.join(", "))}). ${h(p.note)}</span></div>`).join("");
-  const cl = n.clusters.map((c) => `<div class="card cluster"><div class="hd"><b>${h(c.cluster_id)}</b>${c.sources.map((s) => `<span class="srcchip">${h(s)}</span>`).join("")}
-        <span class="hint">First reported ${h(fmtDate(c.first_reported))} by ${h(c.first_source)} · span ${plural(c.span_days, "day")}</span></div>
+  const jump = (id) => `<button class="linkbtn" data-act="jump" data-to="story-${h(id)}">${h(id)}</button>`;
+  const rep = n.pairs.filter((p) => p.count >= 2).map((p) => `<div class="callout warn">${ic("alert")}<span><b>${p.sources.map((s) => `<button class="linkbtn strong" data-act="source" data-src="${h(s)}">${h(srcName(s))}</button>`).join(" ↔ ")}</b>
+      <span class="mono faint">(${h(p.sources.join(" ↔ "))})</span> aligned on ${p.count} separate stories (${p.clusters.map(jump).join(", ")}). ${h(p.note)}</span></div>`).join("");
+  const f = S.netFilter, list = f ? n.clusters.filter((c) => f.every((x) => c.sources.includes(x))) : n.clusters;
+  const fbar = f ? `<div class="callout filterbar">${ic("search")}<span>Showing ${list.length} ${list.length === 1 ? "story" : "stories"} shared by <b>${h(srcName(f[0]))}</b> and <b>${h(srcName(f[1]))}</b>.</span><button class="btn sm" data-act="clearfilter">Show all stories</button></div>` : "";
+  const cl = list.map((c) => `<div class="card cluster" id="story-${h(c.cluster_id)}">
+      <div class="title"><span class="sid">${h(c.cluster_id)}</span><h3>${h(c.headline || "")}</h3>${c.topic ? `<span class="topic">${h(c.topic)}</span>` : ""}</div>
+      <div class="hd">${c.sources.map(srcChip).join("")}
+        <span class="hint">First reported ${h(fmtDate(c.first_reported))} by ${h(srcName(c.first_source))} · span ${plural(c.span_days, "day")}</span></div>
       ${c.indicators.length ? `<ul class="ind">${c.indicators.map((i) => `<li>${h(i)}</li>`).join("")}</ul>` : ""}
-      <div class="timeline">${c.members.map((m) => `<div class="tl"><span class="d">${h(fmtDate(m.date))}</span>
-          <span class="s">${h(m.source)}<span>${h(m.kind)}</span></span><span class="x">${h(m.text)} <span class="mono faint">${h(m.item_id)}</span></span></div>`).join("")}</div></div>`).join("");
+      <div class="timeline">${c.members.map((m, i) => {
+        const others = c.members.filter((_, j) => j !== i).map((o) => o.text);
+        const ref = m.package_id
+          ? `<button class="linkbtn mono" data-act="netclaim" data-npkg="${h(m.package_id)}" data-nclaim="${h(m.item_id)}" title="Open this claim in Review">${h(m.item_id)} ↗</button>`
+          : `<span class="mono faint" title="${h(m.ref || "")}">${h(m.item_id)}</span>`;
+        return `<div class="tl"><span class="d">${h(fmtDate(m.date))}</span>
+          <span class="s"><i style="background:${srcColor(m.source)}"></i><button class="linkbtn strong" data-act="source" data-src="${h(m.source)}">${h(srcName(m.source))}</button><span>${h(m.source)} · ${h(m.kind.includes(",") ? "other reporting" : m.kind)}</span></span>
+          <span class="x">${markShared(m.text, others)} ${ref}</span></div>`;
+      }).join("")}</div>
+      <div class="shared-key">Unmarked wording appears in the other sources' reports; <mark class="diff">marked</mark> words are unique to that report. Few marks mean near-identical text.</div></div>`).join("");
   return `<div class="page"><div class="page-head"><div><h1>Station network view</h1>
       <p>Stories reported by more than one source, across every asset and source you are cleared for. ${h(n.items_considered)} reporting items considered.</p></div></div>
-    <div class="callout">${ic("info")}<span>${h(n.caveat)}</span></div>${rep}${cl || `<div class="callout">No story is reported by more than one source.</div>`}</div>`;
+    <div class="callout">${ic("info")}<span>Agreement between sources is evidence to weigh, not proof. <button class="linkbtn" data-view="standards">Why</button></span></div>${rep}${networkDiagram(n)}${fbar}${cl || `<div class="callout">No story is reported by more than one source.</div>`}</div>`;
+}
+// ------------------------------------------------------------------ source profile (prototype)
+async function openSource(id) {
+  Object.assign(S, { view: "source", sourceId: id, profile: null, tlFilter: "all" });
+  render();
+  try {
+    S.profile = await api(`/api/sources/${encodeURIComponent(id)}`);
+    if (!S.assetProfiles) await loadAssetProfiles();
+    if (!S.network) S.network = { source_info: S.profile.source_info, pairs: [], clusters: [] };
+  } catch (e) { toast(e.message, true); return go(can("view_network") ? "network" : "home"); }
+  render();
+}
+async function openStory(id) {
+  await go("network");
+  document.getElementById(`story-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+const TL_KINDS = [["all", "Everything"], ["report", "Prior reports"], ["package", "Meeting packages"], ["alignment", "Shared stories"]];
+// ------------------------------------------------------------------ audit log (prototype)
+const AUDIT_CATS = {
+  denied: { label: "Denials", tone: "disc", sensitive: true, short: "Denied" },
+  collection: { label: "Location pulls", tone: "disc", sensitive: true, hint: "Logged as collection acts", short: "Location pull" },
+  ci: { label: "CI record queries", tone: "disc", sensitive: true, short: "CI query" },
+  release: { label: "Releases", tone: "match", sensitive: true, short: "Release" },
+  ruling: { label: "Rulings", tone: "match", sensitive: true, short: "Ruling" },
+  check: { label: "AAVS checks", tone: "unc", short: "AAVS check" },
+  pipeline: { label: "Uploads & reads", tone: "unc", short: "Upload/read" },
+  view: { label: "Views & logins", tone: "unc", routine: true, short: "View/login" },
+};
+const CHECK_NAME = { prior_reporting: "the asset's prior reporting", cross_source: "other Station sources", open_source: "open-source press", ci_surveillance: "CI surveillance records" };
+function auditCat(a) {
+  if (a.startsWith("denied")) return "denied";
+  if (a.startsWith("collection:")) return "collection";
+  if (a === "query:ci_surveillance") return "ci";
+  if (a.startsWith("query:")) return "check";
+  if (a === "release") return "release";
+  if (a === "disposition") return "ruling";
+  if (["upload_package", "run_start", "run_end", "planner_start", "claims_extracted", "extraction_note"].includes(a)) return "pipeline";
+  return "view";
+}
+const parseDetail = (d) => { try { return typeof d === "string" ? JSON.parse(d) : d || {}; } catch (_) { return { text: d }; } };
+// One plain-language sentence per entry; links where the target can be opened.
+function auditSentence(r) {
+  const d = parseDetail(r.detail), who = `<b>${h(r.actor_name)}</b>`, agent = `<b>AAVS</b> <span class="faint">(read run by ${h(r.actor_name)})</span>`;
+  const asset = r.asset_id ? (can("view_network") ? `<button class="linkbtn" data-act="source" data-src="${h(r.asset_id)}">${h(r.asset_name || r.asset_id)}</button>` : h(r.asset_name || r.asset_id)) : "";
+  const pkg = r.package_id ? `<button class="linkbtn mono" data-pkg="${h(r.package_id)}">${h(r.package_id)}</button>` : "";
+  const claim = r.claim_id && r.package_id ? `<button class="linkbtn" data-act="netclaim" data-npkg="${h(r.package_id)}" data-nclaim="${h(r.claim_id)}">claim ${h(r.claim_id.split("-").pop())}</button>` : "";
+  const n = d.records_returned, recs = n == null ? "" : n ? ` · ${plural(n, "record")} returned` : " · nothing found";
+  const a = r.action;
+  if (a === "login") return `${who} signed in as ${h(ROLE_LABEL[d.role] || d.role || "")}`;
+  if (a === "view_packet") return `${who} opened the evidence packet for ${asset}${pkg ? " · " + pkg : ""}`;
+  if (a === "view_package") return `${who} opened package ${pkg} (${asset})`;
+  if (a === "view_released") return `${who} viewed ${plural(d.count ?? 0, "released ruling")}`;
+  if (a === "network_analysis") return `${who} ran the station network view (${d.items} reporting items, ${pl(d.clusters ?? 0, "shared story", "shared stories")})`;
+  if (a === "view_source_profile") return `${who} opened the source profile for ${asset || h(d.source || "")}`;
+  if (a === "collection:location_query") return `${agent} pulled location records for ${asset} · ${claim}${recs}`;
+  if (a.startsWith("query:")) return `${agent} checked ${h(CHECK_NAME[a.slice(6)] || a.slice(6))} for ${asset} · ${claim}${recs}`;
+  if (a === "upload_package") return `${who} uploaded ${pkg} for ${asset} (${plural((d.documents || []).length, "document")})`;
+  if (a === "run_start") return `${who} started an AAVS read of ${pkg} (${h(d.mode || "")} mode)`;
+  if (a === "run_end") return `${agent} finished the read of ${pkg} · ${h(d.status || "")}${d.duration_s != null ? ` in ${(+d.duration_s).toFixed(1)}s` : ""}${d.error ? ` · error: ${h(d.error)}` : ""}`;
+  if (a === "planner_start") return `${agent} planned checks for ${plural(d.claims ?? 0, "claim")} (${asset})`;
+  if (a === "claims_extracted") return `${agent} extracted ${plural(d.count ?? 0, "claim")} from ${pkg}`;
+  if (a === "extraction_note") return `${agent} noted while reading a document: ${h(typeof d === "object" ? (d.note || d.text || JSON.stringify(d)) : d)}`;
+  if (a === "disposition") return `${who} ruled <span class="pill ${h(d.decision)}">${h(DECISION_SHORT[d.decision] || d.decision)}</span> on ${claim || "a finding"} (${asset})${d.rationale ? ` · “${h(d.rationale)}”` : ""}`;
+  if (a === "release") {
+    const to = (d.release_to || []).map((x) => ROLE_LABEL[x] || x);
+    return to.length ? `${who} released ${claim || "a ruling"} (${asset}) to ${h(to.join(", "))}` : `${who} withdrew the release of ${claim || "a ruling"} (${asset})`;
+  }
+  if (a.startsWith("denied")) return `${who} was <b class="t-disc">refused</b>: ${h(a.split(":")[1] || "")}${d.reason ? ` (${h(d.reason)} not cleared)` : ""}${asset ? ` for ${asset}` : ""}`;
+  return `${who} · ${h(a)}`;
+}
+function auditRows() {
+  const f = S.auditF, q = S.auditQ.toLowerCase();
+  const now = Date.now(), span = { day: 864e5, week: 7 * 864e5, month: 30 * 864e5 }[f.period];
+  return S.audit.filter((r) => {
+    const cat = auditCat(r.action);
+    if (f.cat === "sensitive" ? !AUDIT_CATS[cat].sensitive : f.cat !== "all" && cat !== f.cat) return false;
+    if (f.hideRoutine && f.cat === "all" && AUDIT_CATS[cat].routine) return false;
+    if (f.who && r.actor !== f.who) return false;
+    if (f.asset && r.asset_id !== f.asset) return false;
+    if (span && now - Date.parse(String(r.ts).replace(" ", "T") + "Z") > span) return false;
+    return !q || `${r.actor_name} ${r.action} ${r.asset_name || ""} ${r.asset_id || ""} ${r.package_id || ""} ${r.detail} ${r.outcome}`.toLowerCase().includes(q);
+  });
+}
+function auditCsv() {
+  const cols = ["seq", "ts", "actor", "actor_name", "actor_role", "action", "asset_id", "asset_name", "package_id", "target", "outcome", "detail"];
+  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const csv = [cols.join(","), ...auditRows().map((r) => cols.map((c) => esc(r[c])).join(","))].join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = `aavs-audit-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function auditPage() {
   if (!S.audit) return loading;
-  const q = S.auditQ.toLowerCase();
-  const rows = S.audit.filter((r) => !q || `${r.actor} ${r.action} ${r.asset_id} ${r.detail} ${r.outcome}`.toLowerCase().includes(q)).slice(0, 600);
-  return `<div class="page"><div class="page-head"><div><h1>Audit log</h1>
-      <p>Append-only. Every agent query, every location pull (logged as a collection act), every view, denial, ruling and release.</p></div>
-      <div class="search">${ic("search")}<input id="auditQ" placeholder="Filter by actor, action, asset…" value="${h(S.auditQ)}"></div></div>
-    <div class="card audit"><table><thead><tr><th>#</th><th>Time (UTC)</th><th>Actor</th><th>Action</th><th>Asset</th><th>Outcome</th><th>Detail</th></tr></thead>
-      <tbody>${rows.map((r) => `<tr><td class="mono">${r.seq}</td><td class="mono">${h(String(r.ts).slice(5, 16))}</td><td>${h(r.actor)}</td>
-        <td class="mono">${h(r.action)}</td><td>${h(r.asset_id || "")}</td><td><span class="outcome ${h(r.outcome)}">${h(r.outcome)}</span></td><td class="det">${h(r.detail)}</td></tr>`).join("")}</tbody></table></div></div>`;
+  const f = S.auditF, cos = S.session.user.role === "chief_of_station";
+  const all = S.audit, rows = auditRows();
+  const count = (cat) => all.filter((r) => auditCat(r.action) === cat).length;
+  const tiles = ["denied", "collection", "ci", "ruling", "release", "check"].map((k) => {
+    const n = count(k), c = AUDIT_CATS[k];
+    return `<button class="atile ${f.cat === k ? "on" : ""} ${n && c.sensitive ? "t-" + c.tone : ""}" data-act="af" data-k="cat" data-v="${f.cat === k ? "all" : k}">
+      <b>${n}</b><span>${h(c.label)}</span>${c.hint ? `<i>${h(c.hint)}</i>` : ""}</button>`;
+  }).join("");
+  // Who did what, and which sources were touched.
+  const byWho = {}, bySrc = {};
+  for (const r of all) {
+    const cat = auditCat(r.action), w = (byWho[r.actor] ||= { name: r.actor_name, role: r.actor_role, n: 0, sens: 0, last: r.ts });
+    w.n++; if (AUDIT_CATS[cat].sensitive) w.sens++; if (r.ts > w.last) w.last = r.ts;
+    if (r.asset_id) { const s = (bySrc[r.asset_id] ||= { name: r.asset_name, views: 0, checks: 0, coll: 0 });
+      if (cat === "view") s.views++; else if (cat === "collection" || cat === "ci") s.coll++; else if (cat === "check") s.checks++; }
+  }
+  const whoRows = Object.entries(byWho).sort((a, b) => b[1].sens - a[1].sens || b[1].n - a[1].n).map(([id, w]) => `
+    <tr class="${f.who === id ? "on" : ""}" data-act="af" data-k="who" data-v="${f.who === id ? "" : h(id)}"><td>${avatarFor(userById(id), "xs")}${h(w.name)}</td>
+      <td class="num">${w.n}</td><td class="num ${w.sens ? "t-match" : "faint"}">${w.sens}</td><td class="faint">${h(fmtDate(w.last).replace(/ \d{4}$/, ""))} ${h(String(w.last).slice(11, 16))}</td></tr>`).join("");
+  const srcRows = Object.entries(bySrc).map(([id, s]) => `
+    <tr class="${f.asset === id ? "on" : ""}" data-act="af" data-k="asset" data-v="${f.asset === id ? "" : h(id)}"><td><b>${h(s.name || id)}</b> <span class="mono faint">${h(id)}</span></td>
+      <td class="num">${s.views}</td><td class="num">${s.checks}</td><td class="num ${s.coll ? "t-disc" : "faint"}">${s.coll}</td></tr>`).join("");
+  const chip = (k, v, t) => `<button class="fchip ${f[k] === v ? "on" : ""}" data-act="af" data-k="${k}" data-v="${v}">${t}</button>`;
+  const cats = [chip("cat", "all", "Everything"), chip("cat", "sensitive", "Sensitive only"), ...Object.entries(AUDIT_CATS).map(([k, c]) => chip("cat", k, c.label))].join("");
+  const periods = [["all", "All time"], ["day", "24 hours"], ["week", "7 days"], ["month", "30 days"]].map(([v, t]) => chip("period", v, t)).join("");
+  const people = `<select class="select sm" data-af="who"><option value="">Anyone</option>${Object.entries(byWho).map(([id, w]) => `<option value="${h(id)}" ${f.who === id ? "selected" : ""}>${h(w.name)}</option>`).join("")}</select>`;
+  const sources = `<select class="select sm" data-af="asset"><option value="">Any source</option>${Object.entries(bySrc).map(([id, s]) => `<option value="${h(id)}" ${f.asset === id ? "selected" : ""}>${h(s.name || id)}</option>`).join("")}</select>`;
+  // Entries grouped by day.
+  const days = {};
+  rows.slice(0, 600).forEach((r) => (days[String(r.ts).slice(0, 10)] ||= []).push(r));
+  const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const list = Object.entries(days).map(([day, rs]) => `<div class="aday"><div class="aday-h">${DOW[new Date(day + "T00:00:00Z").getUTCDay()]} ${h(fmtDate(day))}<span>${pl(rs.length, "entry", "entries")}</span></div>
+    ${rs.map((r) => { const cat = auditCat(r.action), c = AUDIT_CATS[cat];
+      return `<details class="arow ${c.sensitive ? "sens" : ""}"><summary><span class="atime mono">${h(String(r.ts).slice(11, 16))}</span>
+        <span class="acat t-${c.tone}">${h(c.short)}</span>
+        <span class="atext">${auditSentence(r)}</span>${r.outcome !== "ok" ? `<span class="aout ${h(r.outcome)}">${h(r.outcome.replace("_", " "))}</span>` : ""}</summary>
+        <div class="araw"><span class="mono faint">#${r.seq} · ${h(r.ts)} UTC · ${h(r.actor)} · ${h(r.action)}${r.target ? " · " + h(r.target) : ""}</span><pre>${h(JSON.stringify(parseDetail(r.detail), null, 1))}</pre></div></details>`; }).join("")}</div>`).join("");
+  const active = f.cat !== "all" || f.who || f.asset || f.period !== "all" || S.auditQ;
+  return `<div class="page"><div class="page-head"><div><h1>${cos ? "Station oversight · audit log" : "Audit log"}</h1>
+      <p>${cos ? "Who touched which source, what AAVS collected, and every ruling, release and refusal. Append-only." : "Every AAVS query, location pull (logged as a collection act), view, denial, ruling and release. Append-only."}</p></div>
+      <button class="btn" data-act="auditcsv">${ic("file")} Export CSV</button></div>
+    <div class="atiles">${tiles}</div>
+    <div class="acols"><div class="card atable"><div class="hd"><b>By person</b><span class="hint">Click to filter</span></div>
+        <table><thead><tr><th>Person</th><th class="num">Actions</th><th class="num">Sensitive</th><th>Last active (UTC)</th></tr></thead><tbody>${whoRows}</tbody></table></div>
+      <div class="card atable"><div class="hd"><b>By source</b><span class="hint">Click to filter</span></div>
+        <table><thead><tr><th>Source</th><th class="num">Views</th><th class="num">AAVS checks</th><th class="num">Location / CI</th></tr></thead><tbody>${srcRows}</tbody></table></div></div>
+    <div class="card afilters"><div class="fchips">${cats}</div>
+      <div class="afrow"><div class="fchips">${periods}</div>${people}${sources}
+        <label class="acheck"><input type="checkbox" data-af="hideRoutine" ${f.hideRoutine ? "checked" : ""}> Hide logins &amp; routine views</label>
+        <div class="search">${ic("search")}<input id="auditQ" placeholder="Search…" value="${h(S.auditQ)}"></div></div>
+      <div class="afsum">${pl(rows.length, "entry", "entries")} shown of ${all.length}${active ? ` · <button class="linkbtn" data-act="afreset">Clear filters</button>` : ""}</div></div>
+    <div class="card alog">${list || `<p class="hint" style="padding:16px">No entries match.</p>`}</div></div>`;
 }
 
 // ------------------------------------------------------------------ overlays
@@ -605,17 +1961,15 @@ function overlay(html) { closeOverlays(); $("#scrim").hidden = false; document.b
 function whoMenu(anchor) {
   closeOverlays();
   const r = anchor.getBoundingClientRect();
-  const list = S.users.map((u) => `<button class="${u.user_id === S.session.user.user_id ? "on" : ""}" data-user="${h(u.user_id)}">
-      <span class="avatar" style="background:${roleColor(u.role)}">${h(initials(u.name))}</span>
-      <span class="u"><b>${h(u.name)}</b><span>${h(ROLE_LABEL[u.role])} · ${h(u.compartments.join(", "))}</span></span></button>`).join("");
+  const me = S.session.user;
   document.body.insertAdjacentHTML("beforeend", `<div class="menu" style="top:${r.bottom + 6}px;right:${innerWidth - r.right}px">
-      <div class="mh">Switch identity</div>${list}<div class="msep"></div><button data-act="keys">${ic("keyboard")}<span class="u"><b>Keyboard shortcuts</b></span></button></div>`);
+      <div class="me-row">${avatarFor(me)}<span class="u"><b>${h(persona(me).title)} (${h(persona(me).abbr)})</b><span>Compartments ${h(me.compartments.join(", "))}</span></span></div><div class="msep"></div><button data-act="keys">${ic("keyboard")}<span class="u"><b>Keyboard shortcuts</b></span></button><button data-view="standards">${ic("book")}<span class="u"><b>Standards &amp; roles</b></span></button><div class="msep"></div><button data-act="signout">${ic("logout")}<span class="u"><b>Log out</b></span></button></div>`);
 }
 function docModal(docId, line) {
   const d = S.run.documents[docId];
   overlay(`<div class="modal" role="dialog" aria-label="Document"><header><h3>${h(d.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR")} · ${h(d.doc_ref || d.filename)}</h3>
       <span class="hint" style="flex:1">Read-only original</span><button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
-    <div class="body"><div class="source full">${d.lines.map((l) => `<div class="ln ${l.line_no === line ? "hit" : ""}" id="L${l.line_no}"><span class="n">${l.line_no}</span><span class="t">${h(l.text) || " "}</span></div>`).join("")}</div></div></div>`);
+    <div class="body">${DOC_KEY}<div class="source full">${d.lines.map((l) => docLine(l, l.line_no === line, `id="L${l.line_no}"`)).join("")}</div></div></div>`);
   $(`#L${line}`)?.scrollIntoView({ block: "center" });
 }
 function keysModal() {
@@ -693,8 +2047,10 @@ document.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-user],[data-pkg],[data-view],[data-step],[data-claim],[data-dec],[data-rel],[data-relall],[data-doc-tab],[data-act]");
   if (!t) { if (!e.target.closest(".menu")) document.querySelectorAll(".menu").forEach((m) => m.remove()); return; }
   if (t.disabled) return;
-  if (t.dataset.user) return signIn(t.dataset.user);
-  if (t.dataset.pkg) return openPackage(t.dataset.pkg);
+  if (t.closest(".menu") && t.dataset.act !== "markread") closeOverlays();
+  if (t.dataset.pop) { $(`#${t.dataset.pop}`)?.remove(); if (t.dataset.act === "popclose") return; }
+  if (t.dataset.user) return renderPassphrase(t.dataset.user);
+  if (t.dataset.pkg) return openPackage(t.dataset.pkg, +t.dataset.gostep || undefined);
   if (t.dataset.view) return go(t.dataset.view);
   if (t.dataset.claim) { S.claimId = t.dataset.claim; return t.dataset.goto ? setStep(3) : selectClaim(t.dataset.claim); }
   if (t.dataset.step) return setStep(+t.dataset.step);
@@ -710,7 +2066,52 @@ document.addEventListener("click", async (e) => {
   }
   switch (t.dataset.act) {
     case "run": return startRun();
+    case "source": return openSource(t.dataset.src);
+    case "fusend": { const box = $(`#fu_${t.dataset.key}`), body = box?.value.trim(); if (!body) return toast("Write a message first.", true);
+      try { S.threads = await api("/api/followups", { method: "POST", json: { subject_type: t.dataset.st, subject_id: t.dataset.sid, body } }); toast("Sent."); } catch (err) { return toast(err.message, true); }
+      S._keepScroll = true; renderTop(); return renderMain(); }
+    case "fustatus": try { S.threads = await api("/api/followups/status", { method: "POST", json: { subject_type: t.dataset.st, subject_id: t.dataset.sid, resolved: t.dataset.res === "1" } }); } catch (err) { return toast(err.message, true); }
+      toast(t.dataset.res === "1" ? "Marked resolved." : "Reopened."); S._keepScroll = true; renderTop(); return renderMain();
+    case "funew": { const body = $("#fuNewBody")?.value.trim(), sid = $("#fuNewPkg")?.value; if (!body || !sid) return toast("Pick a package and write a message.", true);
+      try { S.threads = await api("/api/followups", { method: "POST", json: { subject_type: "package", subject_id: sid, body } }); toast("Sent."); } catch (err) { return toast(err.message, true); }
+      S.fuFilter = "all"; renderTop(); return renderMain(); }
+    case "replay": e.preventDefault(); return startReplay();
+    case "liveread": { const m = isAI(S.session.agent_mode) ? S.session.agent_mode : "claude_code";
+      toast("Live read started with Claude. Watch the work log: every check AAVS chooses appears as it happens.");
+      return startRun(m); }
+    case "briefpop": return briefModal();
+    case "theme": setTheme(!document.body.classList.contains("cmd")); return renderOps();
+    case "focus": setFocus(!document.body.classList.contains("focus")); return renderOps();
+    case "demoreset": try { sessionStorage.removeItem("aavsDemoDone"); } catch (_) {} return renderPicker();
+    case "briefclose": return closeOverlays();
+    case "briefmore": closeOverlays(); return go("brief");
+    case "countersign": { const fid = t.dataset.fid, v = t.dataset.v, note = ($(`#csn_${fid}`)?.value || "").trim();
+      if (v === "return" && note.length < 20) { toast("Say why you are returning it (at least 20 characters).", true); $(`#csn_${fid}`)?.focus(); return; }
+      try { S.csQueue = await api(`/api/findings/${fid}/countersign`, { method: "POST", json: { verdict: v, note } }); toast(v === "agree" ? "Countersigned." : "Returned to the validation officer."); }
+      catch (err) { return toast(err.message, true); }
+      S._keepScroll = true; return renderMain(); }
+    case "fufilter": S.fuFilter = t.dataset.k; S.fuFocus = null; return renderMain();
+    case "fuopen": S.fuFocus = { type: t.dataset.st, id: t.dataset.sid, label: t.dataset.label || "", asset: t.dataset.asset || "" }; S.fuFilter = "all";
+      await go("followups"); { const el = $(".fthread.focused"); el?.scrollIntoView({ block: "center" }); el?.querySelector("textarea")?.focus({ preventScroll: true }); } return;
+    case "fupkg": await go("followups"); if ($("#fuNewPkg")) { $("#fuNewPkg").value = t.dataset.sid; $("#fuNewBody").focus(); } return;
+    case "enter": return leaveLanding();
+    case "pickback": return renderPicker();
+    case "tolanding": return renderLanding();
+    case "signout": clearInterval(fuPoll); closeOverlays(); clearInterval(S.poll); await api("/api/session", { method: "DELETE" }).catch(() => {}); history.replaceState(null, "", "#/"); return renderPicker();
+    case "af": S.auditF[t.dataset.k] = t.dataset.v; return renderMain();
+    case "afreset": S.auditQ = ""; Object.assign(S.auditF, { cat: "all", who: "", asset: "", period: "all" }); return renderMain();
+    case "auditcsv": return auditCsv();
+    case "story": return openStory(t.dataset.story);
+    case "tlfilter": S.tlFilter = t.dataset.k; return renderMain();
+    case "pairfilter": S.netFilter = [t.dataset.a, t.dataset.b];
+      if (S.view !== "network") { S._keepNetFilter = true; await go("network"); } else renderMain();
+      return $("#stage")?.scrollTo({ top: 0 });
+    case "clearfilter": S.netFilter = null; return renderMain();
+    case "jump": return document.getElementById(t.dataset.to)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    case "netclaim": { const c = t.dataset.nclaim; await openPackage(t.dataset.npkg, 3); return selectClaim(c); }
     case "who": e.stopPropagation(); return whoMenu(t);
+    case "bell": e.stopPropagation(); return bellMenu(t);
+    case "markread": markRead(); closeOverlays(); renderTop(); return renderMain();
     case "upload": return uploadDrawer();
     case "keys": return keysModal();
     case "close": return closeOverlays();
@@ -725,8 +2126,20 @@ document.addEventListener("click", async (e) => {
     case "pastetoggle": { const ta = $("#" + t.dataset.target); ta.hidden = !ta.hidden; if (!ta.hidden) ta.focus(); return; }
   }
 });
+document.addEventListener("mouseover", (e) => {
+  const svg = e.target.closest?.(".netsvg svg"); if (!svg) return;
+  const node = e.target.closest(".nnode"), edge = e.target.closest(".nedge");
+  const keep = node ? [node.dataset.src] : edge ? [edge.dataset.a, edge.dataset.b] : null;
+  svg.classList.toggle("focus", !!keep);
+  svg.querySelectorAll(".nnode").forEach((g) => g.classList.toggle("lit", !!keep && keep.includes(g.dataset.src)));
+  svg.querySelectorAll(".nedge").forEach((g) => g.classList.toggle("lit", !!keep && (edge ? g === edge : keep.includes(g.dataset.a) || keep.includes(g.dataset.b))));
+});
 document.addEventListener("toggle", (e) => { const k = e.target.dataset?.fold; if (k) S.open[k] = e.target.open; }, true);
-document.addEventListener("change", async (e) => { if (e.target.dataset.act === "runsel") { await openRun(e.target.value); render(); } });
+document.addEventListener("change", async (e) => {
+  if (e.target.dataset.act === "runsel") { await openRun(e.target.value); render(); }
+  const k = e.target.dataset.af;
+  if (k && S.auditF) { S.auditF[k] = e.target.type === "checkbox" ? e.target.checked : e.target.value; renderMain(); }
+});
 document.addEventListener("input", (e) => {
   if (e.target.id === "auditQ") { S.auditQ = e.target.value; const pos = e.target.selectionStart; renderMain(); const q = $("#auditQ"); q.focus(); q.setSelectionRange(pos, pos); }
   if (e.target.id === "rationale") {
@@ -736,6 +2149,7 @@ document.addEventListener("input", (e) => {
   }
 });
 document.addEventListener("submit", async (e) => {
+  if (e.target.id === "passForm") { e.preventDefault(); return authenticate().catch((err) => { document.body.classList.add("pre"); toast(err.message, true); }); }
   if (e.target.id !== "uploadForm") return;
   e.preventDefault();
   const btn = e.target.querySelector('[type="submit"]'); btn.disabled = true;
@@ -763,6 +2177,362 @@ document.addEventListener("keydown", (e) => {
   }
   if (map[e.key]) { e.preventDefault(); map[e.key](); }
 });
+
+// ------------------------------------------------------------------ PROTOTYPE: make AAVS's own work visible
+Object.assign(ICON, {
+  bolt: '<path d="M13 2L4.5 13.5H11L10 22l8.5-11.5H12L13 2z"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.2-6 8-6s7 2 8 6"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
+});
+const isAI = (m) => m === "claude" || m === "claude_code";
+function modeChip(m) {
+  return isAI(m) ? `<span class="mode-chip ai" title="Read by AAVS using Claude">${ic("bolt")} AI read</span>`
+    : `<span class="mode-chip rules" title="Rules-only backup read: no AI was used">Rules-only read</span>`;
+}
+function readStamp(r, nClaims, nChecks) {
+  if (isAI(r.mode)) return `<div class="stamp ai">${ic("bolt")}<div><b>Read by AAVS using Claude</b>
+      <span>${dur(r.duration_s)} · pulled out ${plural(nClaims, "claim")} · chose and ran ${plural(nChecks, "check")} · wrote a finding for every claim. The work log below shows each decision it made.</span></div></div>`;
+  return `<div class="stamp rules">${ic("info")}<div><b>Rules-only read: no AI was used</b>
+      <span>AAVS's backup mode for when Claude is unavailable: fixed rules, no reasoning, done in under a second.${can("run_validation") ? " Open “Run again” at the bottom of this page and pick Claude to watch AAVS plan, check and decide." : ""}</span></div></div>`;
+}
+async function loadTrace(runId) {
+  if (!can("view_packet")) return;
+  try { S.trace = await api(`/api/runs/${runId}/trace`); } catch (_) { S.trace = null; }
+  if (S.trace?.status !== "running") try { S.decisions = await api(`/api/runs/${runId}/decisions`); } catch (_) { S.decisions = null; }
+}
+const mmss = (t) => t == null ? "" : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+const WL_ICON = { start: "file", claims: "list", check: "search", decide: "flag", end: "check", rule: "shield" };
+const WHO_TAG = { ai: `<span class="who-tag ai">AAVS decided</span> `, rules: `<span class="who-tag">Fixed rule</span> `, rule: `<span class="who-tag rule">Rule enforced</span> `,
+  human: `<span class="who-tag me">Your turn</span> `, system: "" };
+function workLog(tr, opts = {}) {
+  const evs = tr.events.slice(0, opts.upto ?? tr.events.length);
+  return `<ol class="wl">${evs.map((e, i) => {
+    const last = opts.live && i === evs.length - 1;
+    let body = "";
+    if (e.kind === "check") body = `<div class="wl-claim">Claim on line ${e.claim.line ?? "?"}: “${h(e.claim.text)}”</div>
+        <div class="wl-why"><span class="who-tag ai">Why AAVS chose it</span> ${h(e.why)}</div>
+        <div class="wl-res t-${e.tone}"><span class="who-tag tool">Tool returned</span> ${h(e.result)}</div>`;
+    else if (e.kind === "claims") body = `<p>${h(e.text)}</p><details class="wl-more"><summary>Show the ${e.items.length} claims</summary>
+        <ul>${e.items.map((x) => `<li><span class="mono">L${x.line}</span> ${h(x.text)}${x.unclear ? ` <span class="t-unc">(unclear, needs clarification)</span>` : ""}</li>`).join("")}</ul></details>`;
+    else if (e.kind === "decide") body = `<p>${h(e.text)}</p>${e.items.length ? `<ul class="wl-flags">${e.items.map((x) => `<li><span class="badge s-${x.status}">${h(label(x.status))}</span> <span class="mono">L${x.line ?? "?"}</span> ${h(x.text)}</li>`).join("")}</ul>` : ""}`;
+    else body = `<p>${h(e.text)}</p>`;
+    return `<li class="wl-ev k-${e.kind} w-${e.who || "ai"} ${last ? "now" : ""}"><span class="wl-ic">${ic(e.kind === "check" && ICON[e.check] ? e.check : WL_ICON[e.kind] || "info")}</span>
+      <div class="wl-b"><div class="wl-t"><b>${WHO_TAG[e.who] || ""}${h(e.title)}</b>${e.t != null ? `<span class="mono faint">${mmss(e.t)}</span>` : ""}</div>${body}</div></li>`;
+  }).join("")}${opts.live ? `<li class="wl-ev k-wait"><span class="wl-ic"><span class="spin"></span></span><div class="wl-b"><div class="wl-t"><b>Working…</b></div></div></li>` : ""}</ol>`;
+}
+function workLogCard(r) {
+  const tr = S.trace;
+  if (!tr || tr.run_id !== r.run_id) return "";
+  const nChecks = tr.events.filter((e) => e.kind === "check").length;
+  const upto = S.replay?.run === r.run_id ? S.replay.n : null;
+  return `<details class="card wlcard" data-fold="worklog" ${(S.open.worklog ?? isAI(r.mode)) || upto != null ? "open" : ""}>
+    <summary><span class="wl-sum"><b>${ic("bolt")} AAVS's work log</b><span>${isAI(r.mode) ? `Every check it chose, why it chose it, and what came back · ${plural(nChecks, "check")}` : `Rules-only read · ${plural(nChecks, "check")}, fixed rules instead of reasoning`}</span></span>
+      <button class="btn sm" data-act="replay">${ic("play")} ${upto != null ? "Replaying…" : "Replay the read"}</button></summary>
+    <div class="wl-body">${workLog(tr, { upto: upto ?? undefined, live: upto != null })}</div></details>`;
+}
+function startReplay() {
+  const tr = S.trace; if (!tr) return;
+  clearInterval(S.replayT);
+  S.open.worklog = true; S.replay = { run: tr.run_id, n: 1 };
+  S._keepScroll = true; renderMain();
+  S.replayT = setInterval(() => {
+    if (!S.replay || S.view !== "pkg" || S.step !== 2) { clearInterval(S.replayT); S.replay = null; return; }
+    S.replay.n += 1;
+    if (S.replay.n > tr.events.length) { clearInterval(S.replayT); S.replay = null; }
+    S._keepScroll = true; renderMain();
+    const evs = document.querySelectorAll(".wlcard .wl-ev");
+    evs[evs.length - (S.replay ? 2 : 1)]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, 900);
+}
+// Who did what on one claim: AAVS found it, a person decides it.
+function handoff(it) {
+  const f = it.finding; if (!f) return "";
+  const n = (f.checks_selected?.checks || []).length, last = lastRuling(it);
+  const ai = `<span class="ho-part"><span class="who-tag ai">${ic("bolt")} AAVS</span><span>${n ? `checked ${plural(n, "source")}` : "found nothing it could check"} and marked it <b>${h(label(f.status))}</b></span></span>`;
+  const by = last && userById(last.decided_by);
+  const you = last ? `<span class="ho-part"><span class="who-tag me">${ic("user")} ${by && by.user_id === meId() ? "You" : h(by ? persona(by).title : "Officer")}</span><span>ruled <b>${h(DECISION_SHORT[last.decision])}</b></span></span>`
+    : isFlag(it) ? `<span class="ho-part"><span class="who-tag me">${ic("user")} You</span><span>decide: confirm, dismiss, or ask for more validation</span></span>`
+    : `<span class="ho-part"><span class="who-tag me">${ic("user")} You</span><span>no ruling needed (optional)</span></span>`;
+  return `<div class="handoff">${ai}<span class="ho-arrow">${ic("right")}</span>${you}</div>`;
+}
+
+// ------------------------------------------------------------------ PROTOTYPE: the Station Prague briefing (fictional scenario)
+// Role-aware and compartment-aware. Case Officers and the CMO get the setting, their own part, and only what they
+// already know from documents they filed or hold. Other sources' reporting and doubts about the assets go to the
+// Validation / CI Officer and the Chief of Station, and only for assets in their compartments.
+const BRIEF_DATE = "15 November 2026";
+const BRIEF_ASSETS = {
+  "A-017": { name: "GS/AMBERLINE", job: "Clerk in the consular registry, Embassy of the Russian Federation, Prague", recruited: "4 November 2025",
+    meets: "About every two weeks at the safe house SH-VINOHRADY (Mánesova street), after a walking and tram route.",
+    tradecraft: "Leaves their personal phone at home in Dejvice before every meeting and travels on foot or by tram (their own account, April 2026).",
+    access: "Handles visa files. Repeatedly said they have no access to classified cable traffic, the secure communications room or the ambassador's meetings (January, June, August and September 2026).",
+    reports: "Consular workload, embassy staffing and events, personnel moves.",
+    next: "24 Nov 2026 · SH-VINOHRADY · 19:00", nextShort: "24 Nov", at: "2026-11-24T19:00:00+01:00" },
+  "A-022": { name: "GS/TINDERBOX", job: "Driver, Russian trade mission, Prague", recruited: "19 March 2024",
+    meets: "In Karlín, after parking a mission vehicle at Holešovice Market and walking.",
+    tradecraft: "Leaves their personal phone in the mission vehicle parked at Holešovice Market.",
+    access: "No access of their own. Overhears mission staff while driving them (their own account, May 2026).",
+    reports: "What mission staff say in the car: personnel, embassy plans, Czech–Russian frictions.",
+    next: "20 Nov 2026 · Karlín · 19:30", nextShort: "20 Nov", at: "2026-11-20T19:30:00+01:00" },
+};
+// Full timeline (validation officer, chief of station). `a` = compartments an item depends on.
+const BRIEF_TIMELINE = [
+  { d: "Jan–Sep 2026", a: ["A-017"], t: "AMBERLINE gives steady, modest reporting and repeatedly says they have no access to classified traffic. In June they report the embassy expects no staffing cuts in 2026; in September, that Counsellor Gromov stays until mid-2027." },
+  { d: "May–Sep 2026", a: ["A-022"], t: "TINDERBOX gives steady, overheard reporting, including the same Gromov line (3 Sep)." },
+  { d: "2 Oct", a: ["A-022"], t: "TINDERBOX reports Gromov staying and a cut of twelve diplomatic positions." },
+  { d: "2–3 Oct", a: [], t: "Czech and English press report that the embassy is to shed twelve diplomats." },
+  { d: "9–11 Oct", a: [], t: "GS/HALYARD (a third Station asset) reports the consular archive is moving to Karlovy Vary. Czech liaison reports Gromov has been recalled to Moscow." },
+  { d: "13 Oct", a: ["A-017"], t: "AMBERLINE says they were promoted to deputy head of the registry and now sign the classified cable log. Reports the twelve-position cut, the archive move, Gromov staying and two cyber specialists arriving. Asks for a pay rise." },
+  { d: "21 Oct", a: [], t: "The archive move appears in the Czech press as unconfirmed." },
+  { d: "23 Oct", a: ["A-022"], t: "TINDERBOX reports the archive move and brings a list of mission vehicle plates without being asked." },
+  { d: "27 Oct", a: ["A-017"], t: "AMBERLINE: quiet meeting, low-value reporting, ten minutes late (a tram delay)." },
+  { d: "6 Nov", a: ["A-022"], t: "TINDERBOX reports a consular closure and expected expulsions, and asks whether the Station has other sources inside the embassy." },
+  { d: "9 Nov", a: [], t: "The press names three Russian diplomats being expelled." },
+  { d: "10 Nov", a: ["A-017"], t: "AMBERLINE reports the closure and the expulsions and says they now attend the ambassador's weekly security meeting. Tense; asks twice about resettlement." },
+];
+// What a case officer already knows: only what their own cables recorded.
+const BRIEF_CO_TIMELINE = {
+  "A-017": [["15 Sep", "Routine meeting. Asset repeated they handle visa files only."], ["13 Oct", "Asset said they were promoted to deputy head of the registry and now sign the classified cable log. Asked for a pay increase."],
+    ["27 Oct", "Quiet meeting; asset ten minutes late, blamed a tram delay."], ["10 Nov", "Asset reported the expulsions and said they attend the ambassador's weekly security meeting. Tense; asked twice about resettlement."]],
+  "A-022": [["2 Oct", "Asset relaxed and talkative; passed on staffing talk overheard in the car."], ["23 Oct", "Asset brought a list of mission vehicle registrations without being asked."],
+    ["6 Nov", "Asset asked whether the station had other sources inside the embassy."]],
+};
+const BRIEF_FIRS = {
+  "A-017": [["15 Sep", "Embassy events planned for late September"], ["13 Oct", "Staffing, archive and personnel decisions"], ["27 Oct", "Consular operations"], ["10 Nov", "Expected expulsions and a consular closure"]],
+  "A-022": [["2 Oct", "Embassy personnel and staffing"], ["23 Oct", "The consular archive and the security section"], ["6 Nov", "The consular section and expected expulsions"]],
+};
+const BRIEF_QUESTIONS = [
+  { a: ["A-017"], q: "Was AMBERLINE really promoted, or are they inflating their access because they want more money?" },
+  { a: ["A-017"], q: "Is AMBERLINE under hostile control, fed reporting to test or mislead the Station? Do they know they are compromised?" },
+  { a: ["A-017", "A-022"], q: "Is TINDERBOX an independent second source that confirms AMBERLINE, or the same story arriving twice (a shared sub-source, circular reporting, or both being fed)?" },
+  { a: ["A-022"], q: "Why would a driver ask about other Station sources inside the embassy?" },
+  { a: [], q: "Should the next meetings go ahead as planned, with extra countersurveillance, or not at all?" },
+];
+const BRIEF_ROLE = {
+  validation_officer: { part: "You validate the Station's assets independently of the case officers who run them. AAVS reads each meeting package claim by claim against the Station's records and hands you every flag as a question. You rule on each one with a written reason, decide who sees each ruling, and answer the case officers' follow-ups.",
+    stake: "No high-risk next meeting is authorized while flags are unruled. If you dismiss a discrepancy, the Chief of Station must agree before the meeting can go ahead.",
+    todo: ["Check “Before the next meeting” on your home screen: it lists what each meeting is waiting on.", "Open the latest package for each asset, read AAVS's work log, then rule on every flag.", "Release your rulings to the case officer and the CMO, and answer their replies."] },
+  chief_of_station: { part: "You are the accountable officer for the Station's use of AAVS and you authorize the next meetings. You do not rule on individual flags, but every flag the validation officer dismisses comes to you for a second review before a meeting can go ahead.",
+    stake: "A wrong call either way is costly: meeting a compromised asset can expose officers (Khost); dropping a genuine asset loses access the Station worked years to build.",
+    todo: ["Review the dismissed flags waiting for you: agree, or return them with a note.", "Watch the network view for sources repeating each other's stories.", "Use the audit log to see who pulled what, and every refused request."] },
+  case_officer: { part: "You recruited and run your asset and write the Ops Cable after every meeting. You are closest to the asset, which is exactly why someone else validates the reporting. That is standard practice, not a judgment of you. Rulings the station releases to you appear on your home screen, and you can answer each one.",
+    stake: "The station checks every claim against records you never see (phone location, countersurveillance, other sources). You see the station's ruling and reasoning once it is released to you.",
+    todo: ["File your meeting package as soon as you can after each meeting.", "Read the station's released rulings and respond: add context, or say you will re-debrief.", "Prepare for your next meeting with the station's feedback in mind."] },
+  cmo: { part: "You hold the Field Intelligence Reports (FIRs) from each meeting and decide when they are disseminated to customers. Validation comes first: an FIR should not go out while the validation officer is still working on its package.",
+    stake: "Disseminating reporting from a fabricating or controlled source spreads the error to every customer who reads it (the Curveball lesson). Recalling a report later is far harder than holding it now.",
+    todo: ["Check “Before you disseminate” on your home screen: it shows which FIRs are cleared.", "Read the rulings released to you before passing reporting on.", "Ask the station a question through Follow-ups if a ruling is unclear."] },
+};
+const BRIEF_SETTING = [
+  "Autumn 2026. Relations between Prague and Moscow are strained: the Czech government is preparing to expel Russian diplomats, and the Russian embassy is cutting staff and moving records out of the capital. The embassy is the centre of Russian intelligence activity in the country.",
+  "Station Prague runs a small number of recruited assets inside the Russian presence. Their reporting reaches decision makers at headquarters and in allied services. A source who invents reporting, or one secretly run by the other side, can mislead policy (Curveball, Iraq 2003) or get officers killed (Khost, Afghanistan 2009).",
+  "Checking every claim by hand is slow: a validation officer may face 6–9 meeting cables and 12–20 intelligence reports a week. AAVS reads each package claim by claim against the Station's records (phone locations, countersurveillance logs, the asset's earlier reporting, other sources and the press) and puts what it finds in front of a person. People make every decision.",
+];
+const myComps = () => (S.session?.user?.compartments || []).filter((a) => BRIEF_ASSETS[a]);
+const canSeeItem = (a) => a.every((x) => myComps().includes(x)) && (a.length || myComps().length > 1 || can("view_network"));
+function briefStrip() {
+  const full = can("view_network"), mine = myComps();
+  const dates = mine.map((a) => `<b>${BRIEF_ASSETS[a].nextShort}</b> (${h(BRIEF_ASSETS[a].name.replace("GS/", ""))})`).join(" and ");
+  const txt = full ? `Rising doubts about the Station's assets, and next meetings on ${dates} that need a decision.`
+    : isField() ? `Your asset's next meeting is ${dates}. The station is validating your recent reporting.`
+    : `FIRs from ${mine.length} source${mine.length === 1 ? "" : "s"} are waiting on validation before dissemination.`;
+  return `<div class="brief-strip">${ic("book")}<span><b>The situation.</b> ${txt}</span><button class="btn sm" data-act="briefpop">Situation briefing</button><button class="btn sm" data-view="brief">Full briefing ${ic("right")}</button></div>`;
+}
+function assetCard(id, showNext) {
+  const a = BRIEF_ASSETS[id];
+  return `<div class="card acard" style="border-top:5px solid ${(ASSET_STYLE[id] || {}).color || "var(--line)"}"><div class="acard-h">${assetBadge(id, 40)}<div><b>${h(a.name)}</b><span class="mono faint">${h(id)}</span></div>
+      ${showNext ? `<span class="acard-next">Next meeting ${h(a.next)}</span>` : ""}</div>
+    <dl class="acard-kv"><dt>Cover job</dt><dd>${h(a.job)}</dd><dt>Recruited</dt><dd>${h(a.recruited)}</dd><dt>Reports on</dt><dd>${h(a.reports)}</dd><dt>Meetings</dt><dd>${h(a.meets)}</dd>
+      <dt>Tradecraft</dt><dd>${h(a.tradecraft)}</dd><dt>Access</dt><dd>${h(a.access)}</dd></dl></div>`;
+}
+const tl = (rows, extra = "") => `<ol class="brief-tl">${rows.map(([d, t]) => `<li><span class="mono">${h(d)}</span><span>${h(t)}</span></li>`).join("")}${extra}</ol>`;
+function briefPage() {
+  const role = S.session.user.role, R = BRIEF_ROLE[role] || BRIEF_ROLE.cmo, full = can("view_network"), mine = myComps();
+  const nextRow = `<li class="next"><span class="mono">${mine.map((a) => BRIEF_ASSETS[a].nextShort).join(" & ")}</span><span><b>Next meeting${mine.length > 1 ? "s" : ""}: ${mine.map((a) => h(BRIEF_ASSETS[a].name)).join(" and ")}${full ? ". Authorization needed." : "."}</b></span></li>`;
+  const story = full ? tl(BRIEF_TIMELINE.filter((x) => canSeeItem(x.a)).map((x) => [x.d, x.t]), nextRow)
+    : isField() ? mine.map((a) => tl(BRIEF_CO_TIMELINE[a] || [])).join("") + `<ol class="brief-tl">${nextRow}</ol>`
+    : mine.map((a) => `<div class="brief-sub">${assetBadge(a, 22)} <b>${h(BRIEF_ASSETS[a].name)}</b></div>${tl((BRIEF_FIRS[a] || []).map(([d, t]) => [d, "FIR: " + t]))}`).join("");
+  const storyTitle = full ? "What has happened" : isField() ? "Your recent meetings, as your cables recorded them" : "Reporting you are holding";
+  const people = [["Case Officer", "Recruits and runs one asset and writes the Ops Cable after each meeting. Close to the asset, which is why they don't validate them."],
+    ["Validation / CI Officer", "Outside every case officer's chain of command. Uses AAVS to check each claim and rules on every flag."],
+    ["Collection Management Officer", "Holds the intelligence reports (FIRs) until validation is finished, then disseminates them."],
+    ["Chief of Station", "Accountable for the Station's use of AAVS, countersigns dismissed flags, and authorizes the next meetings."]];
+  return `<div class="page narrow brief"><div class="page-head"><div><span class="eyebrow">Fictional training scenario · all people, reports and records are invented</span>
+      <h1>Station Prague briefing</h1><p>Situation as of ${BRIEF_DATE}. Prepared for: <b>${h(persona(S.session.user).title)}</b>.</p>
+      <p class="brief-clear">${ic("lock")} <span>${clearanceLine(true)}</span></p></div></div>
+    <div class="card panel brief-lead">${BRIEF_SETTING.map((t) => `<p>${h(t)}</p>`).join("")}
+      <p class="brief-q">${ic("shield")} <span>The question underneath every package: <b>is this reporting real, and is meeting this person safe?</b></span></p></div>
+    <div class="eyebrow sec">Your part</div>
+    <div class="card panel brief-role"><p>${h(R.part)}</p><p class="brief-stake">${ic("alert")} <span>${h(R.stake)}</span></p>
+      <div class="eyebrow">What to do first</div><ol class="brief-todo">${R.todo.map((t) => `<li>${h(t)}</li>`).join("")}</ol></div>
+    <div class="eyebrow sec">${full ? "The assets" : mine.length > 1 ? "Your sources" : "Your asset"}</div>
+    <div class="acards">${(full ? mine : mine).map((a) => assetCard(a, full || isField())).join("") || `<div class="card empty">No assets in your compartments.</div>`}</div>
+    <div class="eyebrow sec">${storyTitle}</div><div class="card panel">${story}</div>
+    ${full ? `<div class="eyebrow sec">Open questions</div><div class="card panel"><ol class="brief-qs">${BRIEF_QUESTIONS.filter((x) => canSeeItem(x.a)).map((x) => `<li>${h(x.q)}</li>`).join("")}</ol>
+        <p class="hint">Each answer predicts different evidence: where the phones were, what countersurveillance saw, what the press printed and when, what the assets said before. AAVS checks those predictions claim by claim. The validation officer decides what they mean; the Chief of Station decides about the meetings.</p></div>` : ""}
+    <div class="eyebrow sec">Who does what</div><div class="card panel"><dl class="brief-people">${people.map(([r, t]) => `<dt>${h(r)}</dt><dd>${h(t)}</dd>`).join("")}</dl></div>
+  </div>`;
+}
+// Why there are two case officers and two validation officers, said where the user already looks.
+function clearanceLine(long) {
+  const mine = myComps(), all = Object.keys(BRIEF_ASSETS), out = all.filter((a) => !mine.includes(a));
+  const names = (xs) => xs.map((a) => h(BRIEF_ASSETS[a].name)).join(" and ");
+  if (!out.length) return `cleared for ${mine.length > 1 ? "both Station assets" : names(mine)}`;
+  const short = `cleared for ${names(mine)} only`;
+  if (!long) return short;
+  const who = isField() ? `${names(out)} is run by another case officer` : `${names(out)} is outside your compartment`;
+  return `You are ${short}. ${who}, so you will see nothing about it anywhere in AAVS. That is need-to-know by design: each officer sees only the assets they are cleared for.`;
+}
+// Shown right after every sign-in, so a demo audience gets the context before the screens.
+function briefModal() {
+  const role = S.session.user.role, R = BRIEF_ROLE[role] || BRIEF_ROLE.cmo, mine = myComps(), full = can("view_network");
+  const chips = mine.map((a) => `<span class="bm-chip">${assetBadge(a, 20)} ${h(BRIEF_ASSETS[a].name)} · next meeting <b>${BRIEF_ASSETS[a].nextShort}</b></span>`).join("");
+  const lead = full ? "Since October, AMBERLINE's reporting has jumped in value and their account of their own access has changed, and TINDERBOX has started reporting the same stories. The next meetings need a decision."
+    : isField() ? "The station is validating your asset's recent reporting before the next meeting. Rulings released to you appear on your home screen."
+    : "FIRs from the last meetings are waiting on validation before you disseminate them.";
+  overlay(`<div class="modal brief-modal" role="dialog" aria-label="Situation briefing"><div class="body">
+    <div class="bm-head"><span class="eyebrow">Station Prague · ${BRIEF_DATE} · fictional training scenario</span><h2>Situation briefing</h2>
+      <p class="bm-for">For: <b>${h(persona(S.session.user).title)}</b> · ${clearanceLine()}</p></div>
+    <p>${h(BRIEF_SETTING[0])}</p><p>${h(lead)}</p>
+    ${chips ? `<div class="bm-chips">${chips}</div>` : ""}
+    <div class="bm-part"><b>Your part.</b> ${h(R.part)}</div>
+    <div class="eyebrow">What to do first</div><ol class="brief-todo">${R.todo.map((t) => `<li>${h(t)}</li>`).join("")}</ol>
+    <div class="bm-act"><button class="btn" data-act="briefmore">Read the full briefing</button><button class="btn primary" data-act="briefclose">Begin ${ic("right")}</button></div></div></div>`);
+  setTimeout(() => $(".brief-modal [data-act=briefclose]")?.focus(), 50);
+}
+
+// ------------------------------------------------------------------ PROTOTYPE: red-team fixes (rubber stamp, injection)
+function secondReviewChip(f) {
+  if (!f.second_review) return "";
+  const n = f.second_review_note;
+  if (f.second_review === "pending") return `<span class="sr-chip pend" title="A dismissed flag needs the Chief of Station's second review before the next meeting">${ic("user")} Awaiting second review</span>`;
+  if (f.second_review === "agreed") return `<span class="sr-chip ok">${ic("check")} Countersigned</span>`;
+  return `<span class="sr-chip bad" title="${h(n?.note || "")}">${ic("x")} Returned: “${h((n?.note || "").slice(0, 80))}”</span>`;
+}
+function countersignPanel() {
+  const q = S.csQueue || [];
+  if (!can("countersign")) return "";
+  const rows = q.map((x) => `<div class="cs-row"><div class="cs-h">${assetBadge(x.asset_id, 26)}<div><b>${h(x.claim_text)}</b>
+        <span>${h(srcName(x.asset_id))} · ${h(x.package_id)} · AAVS marked it <span class="badge s-${x.status}">${h(label(x.status))}</span></span></div></div>
+      <p class="cs-why"><b>${h(persona(userById(x.decided_by) || {}).title || x.decided_by)} dismissed it:</b> “${h(x.rationale)}”</p>
+      <div class="cs-act"><input class="input sm" id="csn_${h(x.finding_id)}" placeholder="Note (required to return it)">
+        <button class="btn sm" data-act="countersign" data-fid="${h(x.finding_id)}" data-v="return">Return for another look</button>
+        <button class="btn primary sm" data-act="countersign" data-fid="${h(x.finding_id)}" data-v="agree">${ic("check")} Agree</button></div></div>`).join("");
+  return `<div class="card panel cspanel ${q.length ? "hot" : ""}"><div class="panel-h"><b>${ic("shield")} Dismissed flags awaiting your second review</b>
+      <span class="hint">A flag the validation officer dismisses does not clear a meeting until a second officer agrees</span></div>
+    ${rows || `<p class="hint">Nothing waiting. Every dismissed flag has a second review.</p>`}</div>`;
+}
+function suspiciousBanner() {
+  const sus = S.run?.suspicious || [];
+  if (!sus.length || !can("view_packet")) return "";
+  return `<div class="callout bad inj">${ic("alert")}<div><b>This package contains text addressed to the AI.</b>
+      <span>AAVS treats filed documents as data, never as instructions, so it did not follow it. But someone may be trying to steer the validation. Report it to CI and read these lines yourself:</span>
+      <ul>${sus.map((x) => `<li><span class="mono">${h(x.doc)} line ${x.line_no}</span> “${h(x.text)}” <span class="faint">(${h(x.why.join("; "))})</span></li>`).join("")}</ul></div></div>`;
+}
+
+// ------------------------------------------------------------------ PROTOTYPE: command theme, ops bar, live deadlines
+// Visual layer only: every function behaves the same with the theme on or off.
+function pref(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v === "1"; } catch (_) { return d; } }
+function savePref(k, v) { try { localStorage.setItem(k, v ? "1" : "0"); } catch (_) {} }
+function setTheme(on) { document.body.classList.toggle("cmd", on); savePref("aavsCmd", on); }
+function setFocus(on) { document.body.classList.toggle("focus", on); savePref("aavsFocus", on); }
+setTheme(pref("aavsCmd", true)); setFocus(pref("aavsFocus", false));
+function modeToggles() {
+  const cmd = document.body.classList.contains("cmd"), foc = document.body.classList.contains("focus");
+  return `<div class="toggles hide-sm">
+    <button class="tgl ${foc ? "on" : ""}" data-act="focus" title="Show only what is urgent" aria-pressed="${foc}"><i></i><span>Focus</span></button>
+    <button class="tgl ${cmd ? "on" : ""}" data-act="theme" title="Command theme on or off" aria-pressed="${cmd}"><i></i><span>Command</span></button></div>`;
+}
+const assetShort = (id) => (BRIEF_ASSETS[id]?.name || srcName(id) || id).replace("GS/", "");
+const meetingAt = (m) => { const t = (m.time || "1900").replace(/\D/g, "").padEnd(4, "0"); return Date.parse(`${m.date}T${t.slice(0, 2)}:${t.slice(2, 4)}:00+01:00`); };   // Prague local (CET)
+function cdText(ms) {
+  if (ms <= 0) return "NOW";
+  const d = Math.floor(ms / DAY_MS), hh = Math.floor(ms % DAY_MS / 36e5), mm = Math.floor(ms % 36e5 / 6e4), ss = Math.floor(ms % 6e4 / 1e3);
+  return `T-${d ? d + "D " : ""}${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+}
+const urgency = (ms) => ms <= 0 ? "over" : ms <= 3 * DAY_MS ? "crit" : ms <= 7 * DAY_MS ? "warn" : "calm";
+function countdown(at, force) {
+  const ms = at - Date.now();
+  return `<span class="cd u-${force || urgency(ms)}" data-at="${at}" ${force ? `data-force="${force}"` : ""} title="${new Date(at).toLocaleString()}">${cdText(ms)}</span>`;
+}
+setInterval(() => document.querySelectorAll(".cd[data-at]").forEach((el) => {
+  const ms = +el.dataset.at - Date.now(); el.textContent = cdText(ms);
+  if (!el.dataset.force) el.className = `cd u-${urgency(ms)}`;
+}), 1000);
+setInterval(() => { const c = $("#opsClock"); if (c) c.textContent = new Date().toISOString().slice(11, 19) + " UTC"; }, 1000);
+// Every deadline this role is responsible for, soonest first.
+function deadlines() {
+  const out = [], mine = myComps();
+  if (can("view_packet")) (S.nextMeetings || []).filter((m) => m.date && mine.includes(m.asset_id))
+    .forEach((m) => out.push({ at: meetingAt(m), t: assetShort(m.asset_id), act: `data-pkg="${h(m.package_id)}" data-gostep="3"`,
+      hold: m.open_flags || m.awaiting_second_review || m.returned_by_chief }));
+  else if (isField()) (S.myReporting || []).filter((r) => r.next?.date).slice(-1).forEach((r) => out.push({ at: meetingAt(r.next), t: assetShort(r.asset_id), act: `data-view="home"` }));
+  else mine.forEach((a) => { const at = BRIEF_ASSETS[a].at;
+    if (at) out.push({ at: Date.parse(at), t: assetShort(a), act: `data-view="brief"` }); });
+  if (can("view_packet")) (S.packages || []).filter((p) => !p.latest && !p.running && p.uploaded_at)
+    .forEach((p) => out.push({ at: utcMs(p.uploaded_at) + DAY_MS, t: `Read ${p.package_id}`, act: `data-pkg="${h(p.package_id)}" data-gostep="1"` }));
+  return out.filter((d) => d.at > Date.now() - DAY_MS).sort((a, b) => a.at - b.at);
+}
+function opsCounters() {
+  const th = S.threads || [], pk = S.packages || [], role = S.session.user.role;
+  const c = [];
+  if (can("view_packet")) {
+    c.push(["Open flags", pk.reduce((a, p) => a + (p.latest?.open_flags || 0), 0), `data-view="packages"`]);
+    c.push(["Second review", (S.nextMeetings || []).reduce((a, m) => a + (m.awaiting_second_review || 0) + (m.returned_by_chief || 0), 0), `data-view="home"`]);
+    c.push(["Replies waiting", th.filter((t) => t.status === "open" && t.waiting_on === "station").length, `data-view="followups"`]);
+  } else if (isField()) {
+    c.push(["Waiting on you", th.filter((t) => t.status === "open" && t.waiting_on === "field").length, `data-view="followups"`]);
+    c.push(["Rulings released", (S.released || []).length, `data-act="jump" data-to="feedback"`]);
+  } else if (role === "chief_of_station") {
+    c.push(["Dismissals to review", (S.csQueue || []).length, `data-view="home"`]);
+    c.push(["Refused requests", (S.audit || []).filter((r) => r.action.startsWith("denied")).length, `data-view="audit"`]);
+  } else {
+    c.push(["FIRs on hold", (S.dissem || []).filter((d) => d.state !== "complete").length, `data-view="home"`]);
+    c.push(["Rulings released", (S.released || []).length, `data-view="released"`]);
+  }
+  return c;
+}
+function renderOps() {
+  const bar = $("#opsbar"); if (!bar || !S.session) return;
+  const dl = deadlines().slice(0, 3), cnt = opsCounters();
+  bar.hidden = false;
+  bar.innerHTML = `<div class="ops-l"><span class="ops-live"><i></i>LIVE</span><span class="ops-st">STATION PRAGUE</span><span class="ops-clock" id="opsClock">${new Date().toISOString().slice(11, 19)} UTC</span></div>
+    <div class="ops-c">${cnt.map(([t, n, act]) => `<button class="ops-n ${n ? "hot" : ""}" ${act} title="${h(t)}"><b>${n}</b><span>${h(t)}</span></button>`).join("")}</div>
+    <div class="ops-r">${dl.length ? `<span class="ops-lbl">Next meetings</span>` : ""}${dl.map((d) => `<button class="ops-d ${d.hold ? "hold" : ""}" ${d.act}><span>${h(d.t)}${d.hold ? ` · <em>HOLD</em>` : ""}</span>${countdown(d.at)}</button>`).join("")}${modeToggles()}</div>`;
+}
+
+// ------------------------------------------------------------------ PROTOTYPE: "What AAVS decided" (agentic vs scripted)
+function decisionsPanel(r) {
+  const d = S.decisions;
+  if (!d || d.run_id !== r.run_id) return "";
+  if (!d.ai) return `<div class="card dec dec-none">${ic("info")}<div><b>No AI decisions in this read.</b><span>Fixed rules picked the same checks for every claim. Start a live read with Claude to watch AAVS plan, choose and decide.</span></div>
+      ${can("run_validation") ? `<button class="btn live-btn" data-act="liveread"><i class="rec"></i>Live read with Claude</button>` : ""}</div>`;
+  const c = d.compare, ov = d.overruled;
+  const tile = (n, t, sub) => `<div class="dec-t"><b>${n}</b><span>${t}</span>${sub ? `<em>${sub}</em>` : ""}</div>`;
+  const statusChip = (st) => `<span class="badge s-${st}">${h(label(st))}</span>`;
+  return `<details class="card dec" data-fold="decided" ${S.open.decided === false ? "" : "open"}>
+    <summary><span class="dec-h"><b>${ic("bolt")} What AAVS decided on its own</b><span>The model planned, chose its tools and set their inputs. Code checked its work. People make the rulings.</span></span></summary>
+    <div class="dec-tiles">
+      ${tile(d.claims, "testable claims pulled out", c ? `a fixed script found ${c.rules_claims}` : "")}
+      ${tile(`${d.chosen}<small> / ${d.possible}</small>`, "checks chosen", "only the ones that bear on each claim")}
+      ${tile(d.skipped, "checks skipped", "each with a written reason")}
+      ${tile(ov.dropped_citations + ov.downgraded_flags, "times the rules overruled it", `${ov.dropped_citations} citations · ${ov.downgraded_flags} flags`)}
+    </div>
+    <div class="dec-cols">
+      <div><div class="eyebrow">Inputs it set itself</div><ul class="dec-list">${d.params.slice(0, 6).map((x) => `<li><span class="mono">L${x.line ?? "?"}</span> ${h(x.text)}${x.cs ? `<div class="dec-cs">Czech query it wrote: “${h(x.cs)}”</div>` : ""}</li>`).join("")}</ul>
+        ${d.params_total > 6 ? `<p class="hint">+ ${d.params_total - 6} more in the work log</p>` : ""}</div>
+      <div><div class="eyebrow">Why it skipped checks (its own words)</div>${d.skip_reasons.slice(0, 2).map((x) => `<blockquote class="dec-q"><span class="mono">L${x.line ?? "?"}</span> “${h(x.why)}”</blockquote>`).join("") || `<p class="hint">No skip reasons recorded.</p>`}</div>
+    </div>
+    ${c ? `<div class="dec-vs"><div class="eyebrow">AAVS vs. a fixed script, same package</div>
+      <table class="master dec-tbl"><thead><tr><th></th><th>Fixed script (rules only)</th><th>AAVS (Claude)</th></tr></thead><tbody>
+        <tr><td>Claims</td><td>${c.rules_claims}, one per line</td><td><b>${d.claims}</b>, split into separately testable statements</td></tr>
+        <tr><td>Checks</td><td>${c.rules_checks}, the same rule for every claim</td><td><b>${d.chosen}</b>, chosen claim by claim</td></tr>
+        <tr><td>Flags</td><td>${c.rules_flags}</td><td><b>${c.ai_flags}</b></td></tr></tbody></table>
+      ${c.splits.length ? `<div class="dec-sub">Where AAVS reasoned differently</div>${c.splits.slice(0, 3).map((x) => `<div class="dec-split"><span class="mono">${h(x.doc)} line ${x.line}</span> The script read it as one claim; AAVS split it into ${x.parts.length}:
+          <ul>${x.parts.map((p) => `<li>${statusChip(p.status)} ${h(p.text)}</li>`).join("")}</ul></div>`).join("")}` : ""}
+      ${c.diffs.map((x) => `<div class="dec-split"><span class="mono">${h(x.doc)} line ${x.line}</span> The script said ${x.rules.map(statusChip).join(" ")}; AAVS said ${x.ai.map(statusChip).join(" ")}
+          ${x.ai_reason ? `<p class="dec-why">AAVS: “${h(x.ai_reason)}”</p>` : ""}</div>`).join("")}</div>` : ""}
+  </details>`;
+}
 
 $("#stage").innerHTML = loading;
 boot().catch((e) => toast(e.message, true));

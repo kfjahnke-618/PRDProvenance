@@ -1,0 +1,11 @@
+CLASSIFICATION: SYNTHETIC // TRAINING USE ONLY
+REPORT: PRAGUE-FIR-2026-0302
+DATE: 2026-09-16
+ASSET: A-017
+SOURCE: GS/AMBERLINE, a consular registry official with claimed direct access.
+DATE OF INFORMATION: 2026-09-15
+SUBJECT: RUSSIAN EMBASSY PRAGUE EVENTS
+
+1. SUMMARY: Source reported on embassy events planned for late September.
+2. The ambassador will host a reception for Czech business leaders at the embassy on 25 September 2026.
+3. The embassy's defence attaché will travel to Moscow for consultations in the first week of October.

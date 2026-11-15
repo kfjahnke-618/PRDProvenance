@@ -1,0 +1,16 @@
+CLASSIFICATION: SYNTHETIC // TRAINING USE ONLY
+CABLE: PRAGUE-OPS-2026-0301
+DATE: 2026-09-16
+FROM: PRAGUE STATION
+SUBJECT: GS/AMBERLINE (A-017) MEETING OF 2026-09-15
+ASSET: A-017
+MEETING DATE: 2026-09-15
+MEETING SITE: SH-VINOHRADY
+
+1. SUMMARY: C/O met GS/AMBERLINE at SH-VINOHRADY from 1900 to 2030 local on 15 September 2026.
+2. ASSET STATED they left their personal phone at home in Dejvice at approximately 1730 before beginning their route.
+3. ASSET STATED they walked from Hradčanská through Letná Park to Riegrovy sady and arrived at the safe house at 1900.
+4. ASSET STATED they observed no surveillance during the route.
+5. ASSET STATED they still handle visa files in the consular registry and have no access to classified cable traffic.
+6. C/O OBSERVATION: Asset was punctual and calm.
+7. NEXT MEETING: 29 September 2026, SH-VINOHRADY, 1900.

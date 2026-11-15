@@ -1,0 +1,164 @@
+"""PROTOTYPE features must keep the same guardrails as the core: compartments, role limits,
+append-only records, and no raw location or CI records outside the validation officer role."""
+import json
+import runpy
+import os
+import sqlite3
+import tempfile
+
+import pytest
+
+os.environ.setdefault("AAVS_INSTANCE_DIR", tempfile.mkdtemp(prefix="aavs-proto-"))
+os.environ["AAVS_AGENT_MODE"] = "offline"
+
+from aavs import cli, config  # noqa: E402
+from aavs.web.app import app  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def client():
+    cli.main(["init", "--holdings-extra", str(config.ROOT / "data" / "demo" / "holdings_extra.json")])
+    runpy.run_module("scripts.load_demo")    # loads every sample and demo package, offline reads
+    return app.test_client()
+
+
+def as_user(c, uid):
+    c.delete("/api/session")
+    assert c.post("/api/session", json={"user_id": uid, "passphrase": config.DEMO_PASSPHRASE}).status_code == 200
+
+
+def first_discrepancy(c, pkg):
+    run = next(p for p in c.get("/api/packages").get_json() if p["package_id"] == pkg)["latest"]["run_id"]
+    items = c.get(f"/api/runs/{run}").get_json()["items"]
+    return next(i["finding"]["finding_id"] for i in items if i["finding"] and i["finding"]["status"] == "DISCREPANCY")
+
+
+def test_followups_follow_release_rules(client):
+    as_user(client, "u.vo")
+    released = first_discrepancy(client, "PKG-2026-1110")
+    unreleased = first_discrepancy(client, "PKG-2026-1013")
+    assert client.post(f"/api/findings/{released}/disposition", json={
+        "decision": "confirmed", "rationale": "Pings place the phone on the route, not at home.", "release_to": ["case_officer"]}).status_code == 200
+
+    as_user(client, "u.co")
+    ok = client.post("/api/followups", json={"subject_type": "finding", "subject_id": released, "body": "Will re-debrief."})
+    assert ok.status_code == 200 and ok.get_json()[0]["waiting_on"] == "station"
+    assert client.post("/api/followups", json={"subject_type": "finding", "subject_id": unreleased, "body": "x"}).status_code == 403
+    assert client.post("/api/followups", json={"subject_type": "package", "subject_id": "PKG-2026-1013", "body": "Field update."}).status_code == 200
+    assert client.post("/api/followups/status", json={"subject_type": "finding", "subject_id": released, "resolved": True}).status_code == 403
+
+    as_user(client, "u.co22")                 # other compartment sees none of it
+    assert client.get("/api/followups").get_json() == []
+    assert client.post("/api/followups", json={"subject_type": "package", "subject_id": "PKG-2026-1013", "body": "x"}).status_code == 403
+
+    as_user(client, "u.vo")
+    threads = client.post("/api/followups/status", json={"subject_type": "finding", "subject_id": released, "resolved": True}).get_json()
+    assert next(t for t in threads if t["subject_id"] == released)["status"] == "resolved"
+
+
+def test_followups_are_append_only(client):
+    con = sqlite3.connect(config.APP_DB, isolation_level=None)
+    try:
+        with pytest.raises(sqlite3.DatabaseError):
+            con.execute("UPDATE followups SET body='edited'")
+        with pytest.raises(sqlite3.DatabaseError):
+            con.execute("DELETE FROM followups")
+    finally:
+        con.close()
+
+
+def test_profiles_are_limited_and_carry_no_raw_records(client):
+    as_user(client, "u.co")
+    assert client.get("/api/sources/A-017").status_code == 403
+    as_user(client, "u.ci")                   # cleared for A-017 only
+    assert client.get("/api/sources/A-022").status_code == 403
+    as_user(client, "u.vo")
+    r = client.get("/api/sources/A-017")
+    assert r.status_code == 200
+    body = r.get_data(as_text=True)
+    assert "LP-" not in body and "CI-05" not in body, "profiles must not expose ping or CI record ids"
+    p = r.get_json()
+    assert p["claims_count"] > 0 and "score" not in json.dumps(p).lower()
+
+
+def test_case_officer_asset_view_is_bio_only(client):
+    as_user(client, "u.co")
+    rows = client.get("/api/my-assets").get_json()
+    assert [r["asset_id"] for r in rows] == ["A-017"]
+    assert set(rows[0]) == {"asset_id", "cryptonym", "cover_position", "station", "recruited"}
+    assert client.get("/api/sources-catalog").status_code == 403
+
+
+def test_oversight_views_respect_roles(client):
+    as_user(client, "u.cmo")
+    assert client.get("/api/next-meetings").status_code == 403
+    assert client.get("/api/metrics").status_code == 403
+    d = client.get("/api/dissemination").get_json()
+    assert d and all(set(x) == {"package_id", "asset_id", "meeting_date", "uploaded_at", "firs", "state", "released_to_you"} for x in d)
+    assert {x["state"] for x in d} <= {"not_read", "under_review", "complete"}
+
+    as_user(client, "u.vo")
+    nm = {m["asset_id"]: m for m in client.get("/api/next-meetings").get_json()}
+    assert nm["A-017"]["date"] == "2026-11-24" and nm["A-017"]["open_flags"] > 0
+    m = client.get("/api/metrics").get_json()
+    assert m["traced"] == m["flags"] and m["honest"] == m["claims"]
+
+
+def test_press_names_that_differ_are_flagged(client):
+    con = sqlite3.connect(config.APP_DB)
+    rows = [json.loads(s) for (s,) in con.execute("SELECT signals FROM check_results WHERE check_type='open_source'")]
+    con.close()
+    hits = [x for sig in rows for x in sig if x["type"] == "names_differ"]
+    assert hits and "Lebedev" in hits[0]["text"] and "Volkov" in hits[0]["text"]
+
+
+def test_packets_meet_icd_203_206_710(client):
+    as_user(client, "u.vo")
+    run = next(p for p in client.get("/api/packages").get_json() if p["package_id"] == "PKG-2026-1110")["latest"]["run_id"]
+    pk = client.get(f"/api/runs/{run}").get_json()
+    assert pk["classification"]["banner"].startswith("UNCLASSIFIED")                      # ICD 710
+    flags = [i["finding"] for i in pk["items"] if i["finding"] and i["finding"]["is_flag"]]
+    assert flags and all(f["alternatives"] for f in flags)                                 # ICD 203
+    for f in flags:                                                                        # ICD 206
+        assert len(f["sources_cited"]) == len({e["record_id"] for e in f["evidence"]})
+        assert all(c["reference"] and c["record_id"] in c["reference"] or c["check"] == "open_source" for c in f["sources_cited"])
+    unflagged = [i["finding"] for i in pk["items"] if i["finding"] and not i["finding"]["is_flag"]]
+    assert all(not f["alternatives"] for f in unflagged)
+
+
+def test_case_officer_reporting_picture_reveals_nothing_unreleased(client):
+    as_user(client, "u.co22")
+    assert {m["asset_id"] for m in client.get("/api/my-reporting").get_json()} == {"A-022"}
+    as_user(client, "u.co")
+    body = client.get("/api/my-reporting").get_data(as_text=True)
+    assert "LP-" not in body and "CI-05" not in body and "DISCREPANCY" not in body
+    rows = client.get("/api/my-reporting").get_json()
+    assert all(set(r) == {"package_id", "asset_id", "meeting_date", "site", "places", "released", "released_total", "released_ids", "next"} for r in rows)
+    assert all(set(r["released"]) <= {"confirmed", "dismissed"} for r in rows)       # open questions never reach the handler
+
+
+def test_work_log_is_for_validation_officers_only(client):
+    as_user(client, "u.vo")
+    run = next(p for p in client.get("/api/packages").get_json() if p["package_id"] == "PKG-2026-1110")["latest"]["run_id"]
+    r = client.get(f"/api/runs/{run}/trace")
+    assert r.status_code == 200
+    t = r.get_json()
+    kinds = [e["kind"] for e in t["events"]]
+    assert kinds[0] == "start" and "claims" in kinds and "check" in kinds and "decide" in kinds and kinds[-1] == "end"
+    assert all(e["why"] for e in t["events"] if e["kind"] == "check")            # every check carries AAVS's reason
+    as_user(client, "u.co")                    # Guardrail 5: the log describes unruled findings
+    assert client.get(f"/api/runs/{run}/trace").status_code == 403
+    as_user(client, "u.cmo")
+    assert client.get(f"/api/runs/{run}/trace").status_code == 403
+
+
+def test_what_aavs_decided_is_for_validation_officers_and_honest_about_mode(client):
+    as_user(client, "u.vo")
+    run = next(p for p in client.get("/api/packages").get_json() if p["package_id"] == "PKG-2026-1110")["latest"]["run_id"]
+    d = client.get(f"/api/runs/{run}/decisions").get_json()
+    assert d["ai"] is False and d["compare"] is None          # a rules-only read never claims AI decisions
+    assert d["chosen"] > 0 and d["possible"] == d["claims"] * 5
+    kinds = {e["kind"]: e.get("who") for e in client.get(f"/api/runs/{run}/trace").get_json()["events"]}
+    assert kinds["check"] == "rules" and kinds["end"] == "human"
+    as_user(client, "u.co")
+    assert client.get(f"/api/runs/{run}/decisions").status_code == 403
