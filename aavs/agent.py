@@ -39,6 +39,9 @@ How to work:
    mechanically: claimed_device_location for "I left my phone at X", claimed_route for an SDR, and
    asset_claimed_no_surveillance=true when the asset says they saw no surveillance.
 4. Finish every claim with exactly one submit_finding call.
+5. For every DISCREPANCY or SIGNIFICANT_MATCH, list in alternative_explanations the other explanations an officer
+   should weigh before concluding anything (an innocent reason, an error in the records, or deception by a third
+   party). Analytic standards (ICD 203) require considering alternatives; you are not judging which is true.
 
 Finding statuses:
 - DISCREPANCY: a retrieved record conflicts with the claim (location, press date, CI observation, other source,
@@ -114,7 +117,9 @@ TOOLS = [
              "required": ["result_id", "record_id", "excerpt"]}},
          "why_checks_selected": {"type": "string"},
          "checks_not_completed": {"type": "array", "items": {"type": "string"}},
-         "uncertainties": {"type": "array", "items": {"type": "string"}}},
+         "uncertainties": {"type": "array", "items": {"type": "string"}},
+         "alternative_explanations": {"type": "array", "items": {"type": "string"},
+                                      "description": "Other explanations for what the records show that the officer should weigh (ICD 203)."}},
          "required": ["claim_id", "status", "summary", "evidence", "why_checks_selected", "uncertainties"]}},
 ]
 

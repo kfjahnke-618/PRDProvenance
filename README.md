@@ -23,9 +23,47 @@ upload (CO/CMO) ─► ingest + number lines ─► claim extraction (Claude) �
                          controlled release to CO / CMO / COS (rulings only, no raw location or CI data)
 ```
 
+## Prototype interface (branch `ui-prototype`)
+
+This branch adds a role-based interface on top of the same agent, checks and guardrails. **Everything in it is
+synthetic.** To run it from a fresh clone:
+
+```bash
+cd ~/aavs
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+PYTHON=python ./scripts/reset_demo.sh      # synthetic holdings + 7 meeting packages, 6 already read (offline rules)
+python -m aavs.web.app                     # open http://127.0.0.1:5050
+```
+
+Sign in by picking a role on the welcome screen. **Any passphrase works in the class demo.** To require one, start
+the app with `AAVS_DEMO_PASSPHRASE=<phrase>`: it is then checked on the server, five wrong attempts lock that
+identity until the server restarts, and every failure is in the audit log. A deployment would bind identities to Station PKI / SSO instead. Red-team findings and
+fixes are tracked in `docs/RED_TEAM_LOG.md`.
+
+**Real Claude reads (the agent making live LLM calls and tool calls).** Open a package that has not been read
+(PKG-2026-1027 after a reset), choose the mode on the Intake step and start the read:
+
+| Mode | Credential needed | Notes |
+|---|---|---|
+| `claude_code` | A Claude account signed in on this computer: `claude auth login` | Uses that person's Claude plan. About 3–5 minutes per package. The session is locked to the five read-only checks (no shell, files, web or personal settings). |
+| `claude` | `ANTHROPIC_API_KEY` in `.env` or the environment | The deployment path: a service key, not a personal login. |
+| `offline` | none | Deterministic rules standing in for the agent. Instant; not the system under test. |
+
+Optional: `TAVILY_API_KEY` makes the press check search real Czech and English news instead of the synthetic corpus.
+That sends claim wording to an outside service, so the demo leaves it off.
+
+What the prototype adds: a home screen per role (Validation / CI Officer, Chief of Station, Collection Management,
+Case Officer), two-way follow-ups between the station and the field (append-only and audit-logged), source
+profiles with outcome breakdowns, a claim web and a places map, a coverage grid of what each claim was checked
+against, the PRD's workflow moments (read deadline, next-meeting hold, dissemination hold), a plain-language audit
+log, and a Standards & roles page that maps the build to the PRD's guardrails, success metrics and legal frameworks.
+Demo data lives in `data/demo/` (written by `scripts/build_demo_data.py`) and is kept apart from `data/packages/`,
+which the acceptance tests use.
+
 ## Quick start
 
-Requires Python 3.10+.
+Requires Python 3.10+. On a Mac, the built-in `python3` is 3.9 and will fail on install; get a newer one from python.org or `brew install python@3.12`, then use `python3.12 -m venv .venv` below.
 
 ```bash
 cd ~/aavs
@@ -133,8 +171,8 @@ evidence traceability (100%), unchecked claims reported as unchecked (100%), and
 
 | User | Role | Can |
 |---|---|---|
-| `u.vo` | Validation officer (A-017, A-022) | run reads, see full packets, rule, release |
-| `u.ci` | CI officer (A-017) | same, one compartment |
+| `u.vo` | Validation / CI officer (A-017, A-022) | run reads, see full packets, rule, release |
+| `u.ci` | Validation / CI officer (A-017) | same role, one compartment |
 | `u.co` | Case Officer (A-017) | upload; see released rulings only |
 | `u.cmo` | CMO | upload FIRs; see released rulings |
 | `u.cos` | Chief of Station | released rulings + audit log |

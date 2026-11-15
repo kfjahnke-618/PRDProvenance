@@ -8,7 +8,7 @@ import pytest
 os.environ["AAVS_INSTANCE_DIR"] = tempfile.mkdtemp(prefix="aavs-web-")
 os.environ["AAVS_AGENT_MODE"] = "offline"
 
-from aavs import cli  # noqa: E402
+from aavs import cli, config  # noqa: E402
 from aavs.web.app import app  # noqa: E402
 
 
@@ -21,7 +21,7 @@ def client():
 
 def as_user(c, uid):
     c.delete("/api/session")
-    assert c.post("/api/session", json={"user_id": uid}).status_code == 200
+    assert c.post("/api/session", json={"user_id": uid, "passphrase": config.DEMO_PASSPHRASE}).status_code == 200
 
 
 def run_offline(c, pkg):

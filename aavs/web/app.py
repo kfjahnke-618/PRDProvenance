@@ -22,6 +22,31 @@ from ..review import DECISIONS, RELEASABLE_ROLES, dispose, release, released_for
 
 app = Flask(__name__)
 app.secret_key = config.SECRET_KEY
+try:   # PROTOTYPE: add new append-only tables (follow-ups, countersigns) to an existing database
+    from ..db import init_app_db
+    init_app_db()
+except Exception:
+    pass
+app.config["SESSION_COOKIE_NAME"] = "aavs_proto_session"  # PROTOTYPE: keep sign-in separate from the main app on another port
+# PROTOTYPE (red team RT-12, RT-13): the session cookie is never sent with requests started by another website,
+# state-changing requests from another origin are refused, and uploads are capped.
+app.config["SESSION_COOKIE_SAMESITE"] = "Strict"
+app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024          # 2 MB per request; a real package is a few KB
+
+
+@app.before_request
+def _refuse_cross_site_writes():
+    from urllib.parse import urlparse
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        src = request.headers.get("Origin") or request.headers.get("Referer")
+        if src and urlparse(src).netloc != request.host:
+            audit.log(session.get("user_id") or "anonymous", "denied:cross_site", {"origin": src, "path": request.path}, outcome="denied")
+            return jsonify(error="Request refused: it came from another website."), 403
+
+
+@app.errorhandler(413)
+def _too_big(_e):
+    return jsonify(error="Upload too large. Meeting packages are plain text; the limit is 2 MB."), 413
 app.config["JSON_SORT_KEYS"] = False
 
 STATUS_LABEL = {
@@ -31,8 +56,12 @@ STATUS_LABEL = {
 MODE_LABEL = {"claude": "Claude · API key", "claude_code": "Claude · your login", "offline": "Offline rules"}
 
 
+# PROTOTYPE: sign-ins last only as long as this server run, so every demo starts on the welcome screen.
+BOOT_ID = uuid.uuid4().hex
+
+
 def _user():
-    uid = session.get("user_id")
+    uid = session.get("user_id") if session.get("boot") == BOOT_ID else None
     return access.get_user(uid) if uid else None
 
 
@@ -83,17 +112,31 @@ def api_session_get():
     if not user:
         return jsonify(user=None), 200
     return jsonify(user=user, permissions=_perms(user), roles=access.ROLES,
-                   agent_mode=config.resolve_agent_mode(), mode_labels=MODE_LABEL,
+                   agent_mode=config.resolve_agent_mode(), mode_labels=MODE_LABEL, ai_reads=config.ALLOW_AI_READS,
                    osint_backend=config.osint_backend(), status_labels=STATUS_LABEL, decisions=DECISIONS,
                    releasable_roles=list(RELEASABLE_ROLES))
 
 
+FAILED_SIGNINS = {}   # PROTOTYPE (red team): user_id -> failed attempts since this server started
+
+
 @app.post("/api/session")
 def api_session_set():
-    u = access.get_user((request.get_json(silent=True) or {}).get("user_id", ""))
+    import hmac
+    b = request.get_json(silent=True) or {}
+    u = access.get_user(b.get("user_id", ""))
     if not u:
         return jsonify(error="Unknown user"), 400
+    if FAILED_SIGNINS.get(u["user_id"], 0) >= config.MAX_FAILED_SIGNINS:
+        audit.log(u["user_id"], "denied:login", {"reason": "locked after repeated failures"}, outcome="denied")
+        return jsonify(error="Too many failed attempts. Sign-in for this identity is locked until the server restarts."), 429
+    if config.DEMO_PASSPHRASE and not hmac.compare_digest(str(b.get("passphrase", "")).encode(), config.DEMO_PASSPHRASE.encode()):
+        FAILED_SIGNINS[u["user_id"]] = FAILED_SIGNINS.get(u["user_id"], 0) + 1
+        audit.log(u["user_id"], "denied:login", {"reason": "wrong passphrase", "attempt": FAILED_SIGNINS[u["user_id"]]}, outcome="denied")
+        return jsonify(error="Passphrase not recognized."), 401
+    FAILED_SIGNINS.pop(u["user_id"], None)
     session["user_id"] = u["user_id"]
+    session["boot"] = BOOT_ID
     audit.log(u["user_id"], "login", {"role": u["role"]})
     return api_session_get()
 
@@ -143,6 +186,10 @@ def api_packages(user):
             if not can_packet:
                 p["runs"] = []
             p["running"] = next((r for r in runs if r["status"] == "running"), None)
+            syn = c.execute("SELECT dl.text, d.doc_type FROM document_lines dl JOIN documents d ON d.doc_id=dl.doc_id "
+                            "WHERE d.package_id=? AND dl.text LIKE '%SUMMARY:%' ORDER BY d.doc_type='FIR' DESC, dl.line_no LIMIT 1",
+                            (p["package_id"],)).fetchone()
+            p["synopsis"] = syn["text"].split("SUMMARY:", 1)[1].strip() if syn else None   # PROTOTYPE
             p["documents"] = c.execute("SELECT doc_id, doc_type, filename, doc_ref FROM documents WHERE package_id=? "
                                        "ORDER BY doc_type DESC, filename", (p["package_id"],)).fetchall()
     return jsonify(pkgs)
@@ -157,12 +204,17 @@ def api_upload(user):
     package_id = (f.get("package_id") or "").strip() or f"PKG-{uuid.uuid4().hex[:6].upper()}"
     docs = []
     ops = request.files.get("ops_file")
-    ops_text = (ops.read().decode("utf-8") if ops and ops.filename else f.get("ops_text", "")).strip()
+    def _text(fobj):
+        try:
+            return fobj.read().decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError(f"{fobj.filename}: files must be plain text (UTF-8). Binary files are refused.")
+    ops_text = (_text(ops) if ops and ops.filename else f.get("ops_text", "")).strip()
     if ops_text:
         docs.append((ops.filename if ops and ops.filename else "ops_cable.txt", "OPS_CABLE", ops_text))
     for fir in request.files.getlist("fir_files"):
         if fir and fir.filename:
-            docs.append((fir.filename, "FIR", fir.read().decode("utf-8")))
+            docs.append((fir.filename, "FIR", _text(fir)))
     if f.get("fir_text", "").strip():
         docs.append(("fir.txt", "FIR", f["fir_text"].strip()))
     ingest_package(user, package_id, asset_id, f.get("meeting_date") or None, docs)
@@ -175,7 +227,17 @@ def api_start_run(user, package_id):
     p = _package(package_id)
     access.require(user, "run_validation", p["asset_id"])
     mode = (request.get_json(silent=True) or {}).get("mode") or None
+    if not config.ALLOW_AI_READS and (mode or config.resolve_agent_mode()) in ("claude", "claude_code"):
+        raise access.AccessDenied("New AI reads are switched off on this shared review copy. Every finished AI read, its work log and "
+                                  "'What AAVS decided' are still here to explore.")
     run_id = new_run_id()
+    from ..injection import scan_package, agent_identity
+    sus = scan_package(package_id)
+    audit.log(user["user_id"], "read_started", {"run_id": run_id, "ai": agent_identity(mode or config.resolve_agent_mode()),
+              "suspicious_lines": len(sus)}, asset_id=p["asset_id"], target=run_id)
+    if sus:
+        audit.log(user["user_id"], "injection_suspected", {"package_id": package_id, "lines": sus}, outcome="warning",
+                  asset_id=p["asset_id"], target=package_id)
     threading.Thread(target=run_validation, args=(dict(user), package_id, mode, run_id), daemon=True).start()
     return jsonify(run_id=run_id), 202
 
@@ -197,11 +259,31 @@ def api_run_status(user, run_id):
     elif not claims:
         stage = "Reading the cables and extracting claims"
     elif not findings:
-        stage = f"Agent is checking {claims} claims · {checks} checks run"
+        stage = f"AAVS is checking {claims} claims · {checks} checks run"
     else:
         stage = "Assembling the evidence packet"
     return jsonify(status=run["status"], stage=stage, claims=claims, checks=checks, findings=findings,
                    elapsed_s=run["elapsed_s"] if run["status"] == "running" else run["duration_s"], error=run["error"])
+
+
+@app.get("/api/runs/<run_id>/decisions")
+@api
+def api_run_decisions(user, run_id):
+    """PROTOTYPE - what the agent decided on its own, where code overruled it, and AI vs rules-only. Packet roles only."""
+    from ..decisions import decisions
+    d = decisions(run_id)
+    access.require(user, "view_packet", d["asset_id"])
+    return jsonify(d)
+
+
+@app.get("/api/runs/<run_id>/trace")
+@api
+def api_run_trace(user, run_id):
+    """PROTOTYPE - AAVS's work log for a read (live while running, replayable after). Packet roles only."""
+    from ..trace import run_trace
+    t = run_trace(run_id)
+    access.require(user, "view_packet", t["asset_id"])
+    return jsonify(t)
 
 
 @app.get("/api/runs/<run_id>")
@@ -216,6 +298,14 @@ def api_run(user, run_id):
             for d in package_documents(pkg["package_id"])}
     from ..tools import places
     audit.log(user["user_id"], "view_packet", {"run_id": run_id}, asset_id=pkg["asset_id"], target=run_id)
+    from ..review import countersign_notes, second_review_state
+    from ..injection import scan_package
+    with app_tx() as c:
+        for it in p["items"]:
+            if it.get("finding"):
+                it["finding"]["second_review"] = second_review_state(c, it["finding"]["finding_id"])
+                it["finding"]["second_review_note"] = countersign_notes(c, it["finding"]["finding_id"])
+    p["suspicious"] = scan_package(pkg["package_id"])
     return app.response_class(json.dumps({**p, "package": pkg, "documents": docs,
                                           "places": [{k: pl[k] for k in ("place_id", "name", "lat", "lon")} for pl in places()]},
                                          default=str, ensure_ascii=False), mimetype="application/json")
@@ -231,6 +321,23 @@ def api_dispose(user, finding_id):
     for r in rows:
         r["release_to"] = json.loads(r["release_to"])
     return jsonify(dispositions=rows)
+
+
+# PROTOTYPE (red team, rubber stamp): the Chief of Station reviews every dismissed flag before the next meeting.
+@app.get("/api/countersign-queue")
+@api
+def api_countersign_queue(user):
+    from ..review import countersign_queue
+    return jsonify(countersign_queue(user))
+
+
+@app.post("/api/findings/<finding_id>/countersign")
+@api
+def api_countersign(user, finding_id):
+    from ..review import countersign, countersign_queue
+    b = request.get_json(silent=True) or {}
+    countersign(user, finding_id, b.get("verdict", ""), b.get("note", ""))
+    return jsonify(countersign_queue(user))
 
 
 @app.post("/api/findings/<finding_id>/release")
@@ -254,6 +361,108 @@ def api_documents(user, package_id):
                     for d in package_documents(package_id)])
 
 
+# ------------------------------------------------------------------ PROTOTYPE: follow-ups + standards
+@app.get("/api/followups")
+@api
+def api_followups(user):
+    from ..followups import threads_for
+    return jsonify(threads_for(user))
+
+
+@app.post("/api/followups")
+@api
+def api_followup_post(user):
+    from ..followups import post, threads_for
+    b = request.get_json(silent=True) or {}
+    post(user, b.get("subject_type", ""), b.get("subject_id", ""), b.get("body", ""))
+    return jsonify(threads_for(user))
+
+
+@app.post("/api/followups/status")
+@api
+def api_followup_status(user):
+    from ..followups import set_status, threads_for
+    b = request.get_json(silent=True) or {}
+    set_status(user, b.get("subject_type", ""), b.get("subject_id", ""), bool(b.get("resolved")), b.get("note", ""))
+    return jsonify(threads_for(user))
+
+
+@app.get("/api/my-assets")
+@api
+def api_my_assets(user):
+    """Roster details for the assets in this user's compartments. Bio only: never location or CI records (Guardrail 5)."""
+    access.require(user, "view_released")
+    from ..db import holdings_conn_readonly
+    comps = user["compartments"] or ["__none__"]
+    with holdings_conn_readonly() as h:
+        rows = h.execute(f"SELECT asset_id, cryptonym, cover_position, station, recruited FROM assets "
+                         f"WHERE asset_id IN ({','.join('?' * len(comps))}) ORDER BY asset_id", comps).fetchall()
+    return jsonify(rows)
+
+
+@app.get("/api/sources-catalog")
+@api
+def api_sources_catalog(user):
+    """What each validation source holds (counts only), for the Validation sources page."""
+    if not ({"view_packet", "view_network"} & set(_perms(user))):
+        raise access.AccessDenied(f"{user['name']} is not authorized to view the source catalog (role).")
+    from ..db import holdings_conn_readonly
+    with holdings_conn_readonly() as h:
+        n = lambda t: h.execute(f"SELECT COUNT(*) AS n FROM {t}").fetchone()["n"]
+        span = lambda t, col: h.execute(f"SELECT MIN({col}) AS a, MAX({col}) AS b FROM {t}").fetchone()
+        out = {
+            "location_records": {"records": n("location_pings"), "span": span("location_pings", "ts"), "devices": n("devices")},
+            "open_source": {"records": n("press_corpus"), "span": span("press_corpus", "published"), "backend": config.osint_backend()},
+            "prior_reporting": {"records": n("prior_reporting"), "span": span("prior_reporting", "date")},
+            "cross_source": {"records": n("cross_source_reporting"), "span": span("cross_source_reporting", "date")},
+            "ci_surveillance": {"records": n("ci_surveillance"), "span": span("ci_surveillance", "date")},
+        }
+    with app_tx() as c:
+        for k in out:
+            out[k]["checks_run"] = c.execute("SELECT COUNT(*) AS n FROM check_results WHERE check_type=?", (k,)).fetchone()["n"]
+    return jsonify(out)
+
+
+@app.get("/api/metrics")
+@api
+def api_metrics(user):
+    from ..oversight import metrics
+    return jsonify(metrics(user))
+
+
+@app.get("/api/next-meetings")
+@api
+def api_next_meetings(user):
+    from ..oversight import next_meetings
+    return jsonify(next_meetings(user))
+
+
+@app.get("/api/my-reporting")
+@api
+def api_my_reporting(user):
+    from ..oversight import my_reporting
+    return jsonify(my_reporting(user))
+
+
+@app.get("/api/dissemination")
+@api
+def api_dissemination(user):
+    from ..oversight import dissemination
+    return jsonify(dissemination(user))
+
+
+@app.get("/api/standards")
+@api
+def api_standards(user):
+    with app_tx() as c:
+        users = c.execute("SELECT user_id, name, role, compartments FROM users ORDER BY role, user_id").fetchall()
+    for u in users:
+        u["compartments"] = json.loads(u["compartments"])
+    return jsonify(permissions={k: sorted(v) for k, v in access.PERMISSIONS.items()},
+                   role_descriptions=access.ROLES,
+                   users=users)
+
+
 # ------------------------------------------------------------------ role views
 @app.get("/api/released")
 @api
@@ -268,11 +477,40 @@ def api_network(user):
     return app.response_class(json.dumps(analyze(user), default=str, ensure_ascii=False), mimetype="application/json")
 
 
+@app.get("/api/sources/<source_id>")
+@api
+def api_source(user, source_id):
+    from ..profiles import as_json, profile
+    return app.response_class(as_json(profile(user, source_id)), mimetype="application/json")
+
+
 @app.get("/api/audit")
 @api
 def api_audit(user):
     access.require(user, "view_audit")
     rows = [r for r in audit.entries(1500) if r["asset_id"] is None or r["asset_id"] in user["compartments"]]
+    # PROTOTYPE: add readable names and package links so the log can be shown in plain language.
+    with app_tx() as c:
+        users = {u["user_id"]: u for u in c.execute("SELECT user_id, name, role FROM users").fetchall()}
+        assets = {a["asset_id"]: a["cryptonym"] for a in c.execute("SELECT asset_id, cryptonym FROM assets").fetchall()}
+        run_pkg = {r["run_id"]: r["package_id"] for r in c.execute("SELECT run_id, package_id FROM runs").fetchall()}
+        find_run = {f["finding_id"]: (f["run_id"], f["claim_id"]) for f in c.execute("SELECT finding_id, run_id, claim_id FROM findings").fetchall()}
+    for r in rows:
+        u = users.get(r["actor"], {})
+        r["actor_name"], r["actor_role"] = u.get("name", r["actor"]), u.get("role")
+        r["asset_name"] = assets.get(r["asset_id"])
+        t, pkg, claim = r.get("target") or "", None, None
+        if t.startswith("PKG-"):
+            pkg = t
+        elif t.startswith("RUN-"):
+            run = "-".join(t.split("-")[:2])
+            pkg, claim = run_pkg.get(run), (t if t.count("-") >= 2 else None)
+        elif t.startswith("F-") and t in find_run:
+            run, claim = find_run[t]
+            pkg = run_pkg.get(run)
+        r["package_id"], r["claim_id"] = pkg, claim
+        r["is_agent"] = r["action"].startswith(("query:", "collection:")) or r["action"] in (
+            "planner_start", "claims_extracted", "run_end", "extraction_note")
     return jsonify(rows)
 
 

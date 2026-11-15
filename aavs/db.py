@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS findings (
     is_flag INTEGER NOT NULL, summary TEXT NOT NULL, evidence TEXT NOT NULL,  -- JSON [{result_id, record_id, excerpt}]
     checks_selected TEXT NOT NULL, checks_not_completed TEXT NOT NULL,
     uncertainties TEXT NOT NULL, guardrail_notes TEXT NOT NULL,
+    alternatives TEXT NOT NULL DEFAULT '[]',   -- PROTOTYPE (ICD 203): other explanations the officer should weigh
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS dispositions (
@@ -93,6 +94,26 @@ CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log
 BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS dispositions_no_update BEFORE UPDATE ON dispositions
 BEGIN SELECT RAISE(ABORT, 'dispositions are append-only; record a new one'); END;
+-- PROTOTYPE: two-way follow-ups between the station and the field, append-only like rulings.
+CREATE TABLE IF NOT EXISTS followups (
+    followup_id INTEGER PRIMARY KEY AUTOINCREMENT, subject_type TEXT NOT NULL,  -- finding | package
+    subject_id TEXT NOT NULL, asset_id TEXT NOT NULL, kind TEXT NOT NULL,         -- message | resolved | reopened
+    body TEXT NOT NULL DEFAULT '', author TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TRIGGER IF NOT EXISTS followups_no_update BEFORE UPDATE ON followups
+BEGIN SELECT RAISE(ABORT, 'follow-ups are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS followups_no_delete BEFORE DELETE ON followups
+BEGIN SELECT RAISE(ABORT, 'follow-ups are append-only'); END;
+-- PROTOTYPE (red team, rubber stamp): a second officer reviews every dismissed flag. Append-only.
+CREATE TABLE IF NOT EXISTS countersigns (
+    countersign_id INTEGER PRIMARY KEY AUTOINCREMENT, finding_id TEXT NOT NULL, disposition_id INTEGER NOT NULL,
+    verdict TEXT NOT NULL,                 -- agree | return
+    note TEXT NOT NULL DEFAULT '', signed_by TEXT NOT NULL, signed_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TRIGGER IF NOT EXISTS countersigns_no_update BEFORE UPDATE ON countersigns
+BEGIN SELECT RAISE(ABORT, 'countersignatures are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS countersigns_no_delete BEFORE DELETE ON countersigns
+BEGIN SELECT RAISE(ABORT, 'countersignatures are append-only'); END;
 """
 
 HOLDINGS_SCHEMA = """

@@ -69,11 +69,11 @@
   ],
 
   "users": [
-    {"user_id": "u.vo", "name": "Validation Officer (VO)", "role": "validation_officer", "compartments": ["A-017", "A-022"]},
-    {"user_id": "u.ci", "name": "CI Officer", "role": "validation_officer", "compartments": ["A-017"]},
-    {"user_id": "u.co", "name": "Case Officer (CO) for A-017", "role": "case_officer", "compartments": ["A-017"]},
+    {"user_id": "u.vo", "name": "Validation / CI Officer (VO) · A-017, A-022", "role": "validation_officer", "compartments": ["A-017", "A-022"]},
+    {"user_id": "u.ci", "name": "Validation / CI Officer (VO) · A-017", "role": "validation_officer", "compartments": ["A-017"]},
+    {"user_id": "u.co", "name": "Case Officer (CO) · A-017", "role": "case_officer", "compartments": ["A-017"]},
     {"user_id": "u.cmo", "name": "Collection Management Officer (CMO)", "role": "cmo", "compartments": ["A-017", "A-022"]},
     {"user_id": "u.cos", "name": "Chief of Station (COS)", "role": "chief_of_station", "compartments": ["A-017", "A-022"]},
-    {"user_id": "u.co22", "name": "Case Officer for A-022", "role": "case_officer", "compartments": ["A-022"]}
+    {"user_id": "u.co22", "name": "Case Officer (CO) · A-022", "role": "case_officer", "compartments": ["A-022"]}
   ]
 }

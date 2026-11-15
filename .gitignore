@@ -11,3 +11,4 @@ __pycache__/
 aavs-blind/
 answer_key*.json
 holdings_extra*.json
+!data/demo/holdings_extra.json

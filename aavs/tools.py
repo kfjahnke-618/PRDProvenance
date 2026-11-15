@@ -14,6 +14,7 @@ A failed check returns status "error" and the claim stays UNCHECKED (PRD 5.6).
 """
 import json
 import math
+import re
 import threading
 import time
 import urllib.parse
@@ -97,6 +98,18 @@ def find_places_in_text(text: str) -> list[str]:
 
 
 # ---------------------------------------------------------------- the five checks
+DEVICE_WORDS = {"personal": ("personal phone", "personal mobile", "own phone", "private phone"),
+                "embassy": ("embassy phone", "embassy-issued", "embassy mobile", "work phone", "office phone")}
+
+
+def _devices_named(text, dev_ids, dev_desc):
+    t = fold(text)
+    kinds = [k for k, words in DEVICE_WORDS.items() if any(w in t for w in words)]
+    if len(kinds) != 1:
+        return []
+    return [d for d in dev_ids if kinds[0] in fold(dev_desc.get(d, ""))]
+
+
 def _location(claim, params):
     asset_id = claim["asset_id"]
     if not claim.get("window_start") or not claim.get("window_end"):
@@ -143,9 +156,18 @@ def _location(claim, params):
         else:
             f = _dt(cdl.get("from") or params["start"])
             t = _dt(cdl.get("to") or params["end"])
-            target_devs = [cdl["device_id"]] if cdl.get("device_id") in dev_ids else personal
+            # Which device the claim is about (red-team RT-10): a claim about one of the asset's phones was being
+            # tested against the other phone's pings. Use the device the planner names; else the device the
+            # claim's own words name; else, when no device is named, test the asset's presence against any device.
+            if cdl.get("device_id") in dev_ids:
+                target_devs, any_device = [cdl["device_id"]], False
+            else:
+                named = _devices_named(claim.get("text") or "", dev_ids, dev_desc)
+                target_devs, any_device = (named, False) if named else (dev_ids, True)
             inper = [r for r in records if r["device_id"] in target_devs and f <= _dt(r["ts"]) <= t]
             away = [r for r in inper if _haversine_m(r["lat"], r["lon"], place["lat"], place["lon"]) > config.PLACE_RADIUS_M]
+            if any_device and len(away) < len(inper):
+                away = []          # some device of the asset's was at the claimed place; the others prove nothing
             if away:
                 signals.append({"type": "device_away_from_claimed_location", "severity": "discrepancy",
                                 "record_ids": [r["record_id"] for r in away],
@@ -300,6 +322,9 @@ def _web_search(backend, query, start, end, lang):
     return [dict(r, _query=query) for r in _brave_search(query, before=end, after=start, lang=lang)]
 
 
+NAME_RE = re.compile(r"\b[A-Z][a-z]+(?:ov|ev|in|sky|enko)\b")  # Russian-style surnames in English text
+
+
 def _open_source(claim, params):
     report_date = params.get("report_date") or claim.get("claim_date")
     if not report_date:
@@ -369,6 +394,20 @@ def _open_source(claim, params):
     if undated:
         signals.append({"type": "undated_results", "severity": "info", "record_ids": [r["record_id"] for r in undated],
                         "text": "Some results have no publication date and cannot be placed in the who-published-first timeline."})
+    # PROTOTYPE: same story, different people. Compare surnames the asset gave with the ones the press printed.
+    claim_names = set(NAME_RE.findall(claim["text"]))
+    if len(claim_names) >= 2:
+        for r in records:
+            if r["distinctive_words_matched"] < 2:
+                continue
+            press_names = set(NAME_RE.findall(f"{r.get('title','')} {r.get('snippet','')}"))
+            if len(press_names) >= 2 and press_names != claim_names:
+                only_claim, only_press = sorted(claim_names - press_names), sorted(press_names - claim_names)
+                signals.append({"type": "names_differ", "severity": "discrepancy", "record_ids": [r["record_id"]],
+                                "text": f"{r['outlet']} ({r.get('published') or 'undated'}) names {', '.join(sorted(press_names))}; "
+                                        f"the asset named {', '.join(sorted(claim_names))}. "
+                                        f"Only in the asset's account: {', '.join(only_claim) or 'none'}. Only in the press: {', '.join(only_press) or 'none'}."})
+                break
     if not records:
         signals.append({"type": "no_prior_publication_found", "severity": "info", "record_ids": [],
                         "text": f"No similar public reporting found ({backend}). Absence of press is not proof of unique access."})

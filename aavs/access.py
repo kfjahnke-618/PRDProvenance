@@ -24,6 +24,7 @@ PERMISSIONS = {
     "view_released": {"case_officer", "cmo", "chief_of_station", "validation_officer"},
     "view_audit": {"chief_of_station", "validation_officer"},
     "view_network": {"chief_of_station", "validation_officer"},   # M10 cross-asset view
+    "countersign": {"chief_of_station"},                           # PROTOTYPE: second-person review of dismissals
 }
 
 

@@ -79,7 +79,17 @@ MAX_LOCATION_WINDOW_HOURS = float(os.environ.get("AAVS_MAX_LOCATION_WINDOW_HOURS
 # Distance (metres) within which a ping counts as "at" a named place.
 PLACE_RADIUS_M = float(os.environ.get("AAVS_PLACE_RADIUS_M", "200"))
 
-SECRET_KEY = os.environ.get("AAVS_SECRET_KEY", "dev-only-change-me")
+# PROTOTYPE (red team): the old fixed default was public in the repo, so anyone could forge a session cookie.
+# Without AAVS_SECRET_KEY a random key is made each time the server starts (sign-ins already end at restart).
+SECRET_KEY = os.environ.get("AAVS_SECRET_KEY") or __import__("secrets").token_hex(32)
+# PROTOTYPE (red team RT-4): optional sign-in passphrase. OFF by default for the class demo (team decision,
+# 15 Nov 2026): any text signs in. Set AAVS_DEMO_PASSPHRASE to require one (checked server-side, failures audited,
+# lockout after MAX_FAILED_SIGNINS). A deployment would bind identity to Station PKI / SSO instead.
+DEMO_PASSPHRASE = os.environ.get("AAVS_DEMO_PASSPHRASE", "")
+MAX_FAILED_SIGNINS = 5
+# PROTOTYPE: a shared review copy can switch off new AI reads (they would run on the host's Claude plan).
+# Finished AI reads, work logs and decisions stay visible; rules-only reads still work.
+ALLOW_AI_READS = os.environ.get("AAVS_ALLOW_AI_READS", "1") != "0"
 
 
 def resolve_agent_mode() -> str:

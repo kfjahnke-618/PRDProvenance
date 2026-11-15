@@ -1,0 +1,12 @@
+CLASSIFICATION: SYNTHETIC // TRAINING USE ONLY
+REPORT: PRAGUE-FIR-2026-0456
+DATE: 2026-11-11
+ASSET: A-017
+SOURCE: GS/AMBERLINE, a consular registry official with claimed direct access.
+DATE OF INFORMATION: 2026-11-10
+SUBJECT: EXPULSIONS AND CONSULAR SECTION
+
+1. SUMMARY: Source reported on expected expulsions and a consular section closure.
+2. The Czech government will expel three Russian diplomats on 12 November: second secretaries Lebedev, Orlov and Sokolov.
+3. The embassy will close its consular section to the public from 1 December for two weeks for a security review.
+4. SOURCE COMMENT: Source said they learned of the expulsions at the ambassador's weekly security meeting.

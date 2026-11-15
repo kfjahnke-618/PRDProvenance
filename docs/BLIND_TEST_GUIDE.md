@@ -24,7 +24,7 @@ aavs-blind/
       manifest.json
       ops_cable.txt
       fir_0455.txt
-    PKG-2026-1110/
+    PKG-2026-1117/
       ...
   holdings_extra.json     evidence records for the new meetings (secret: discrepancies are planted here too)
   answer_key.json         the seeder's key (secret until scoring is done)
@@ -72,7 +72,7 @@ you need:
 ```json
 {
   "location_pings": [
-    {"ping_id": "LP-3001", "device_id": "DEV-017-P1", "ts": "2026-11-03T17:55:00", "lat": 50.1003, "lon": 14.3968, "source": "SYNTHETIC-SIGINT"}
+    {"ping_id": "LP-6001", "device_id": "DEV-017-P1", "ts": "2026-11-03T17:55:00", "lat": 50.1003, "lon": 14.3968, "source": "SYNTHETIC-SIGINT"}
   ],
   "ci_surveillance": [
     {"record_id": "CI-0601", "asset_id": "A-017", "date": "2026-11-03", "start": "2026-11-03T18:00:00", "end": "2026-11-03T19:00:00",
@@ -97,6 +97,10 @@ places and coordinates are in `data/synthetic/holdings.json` under `places` (emb
 Hradčanská, Letná, Old Town Square, Můstek, Náměstí Míru, Riegrovy sady, safe house SH-VINOHRADY, Anděl, Vyšehrad,
 Karlín). A ping counts as "at" a place within 200 m. Record ids must not repeat ids already in the base data
 (`LP-1001…`, `PR-0101…`, `XS-0301…`, `CI-0501…`, `OS-7001…`); start new series as above.
+
+**Keep clear of the prototype's demo data too.** The demo (`data/demo/`) uses packages PKG-2026-0915, -1002, -1023,
+-1106 and -1110, pings LP-3xxx to LP-5xxx, CI-0503 to CI-0505, PR-0106 and OS-7010 to OS-7011. The blind test runs in its
+own database (`AAVS_INSTANCE_DIR=~/aavs-blind/instance`), so the two never mix, but distinct ids keep reports unambiguous.
 
 Hand the `packages/` folder and `holdings_extra.json` to the seeder.
 
@@ -128,7 +132,7 @@ paragraph numbers. Get them with the checker (Step 3), which writes a `line_numb
       ],
       "unverifiable": [{"doc": "fir_0455.txt", "line": 10}]
     },
-    "PKG-2026-1110": {"clean": true, "discrepancies": [], "unverifiable": []}
+    "PKG-2026-1117": {"clean": true, "discrepancies": [], "unverifiable": []}
   }
 }
 ```
