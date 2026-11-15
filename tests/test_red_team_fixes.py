@@ -152,3 +152,11 @@ def test_RT14_html_in_filed_text_is_stored_as_text_not_markup(c):
     login(c, "u.vo")
     docs = c.get("/api/packages/PKG-RT-XSS2/documents").get_json()
     assert xss in docs[0]["lines"][0]["text"] if isinstance(docs[0]["lines"][0], dict) else xss in str(docs)
+
+
+def test_shared_review_copy_can_switch_off_ai_reads(c, monkeypatch):
+    monkeypatch.setattr(config, "ALLOW_AI_READS", False)
+    login(c, "u.vo")
+    assert c.post("/api/packages/PKG-2026-0915/runs", json={"mode": "claude_code"}).status_code == 403
+    assert c.post("/api/packages/PKG-2026-0915/runs", json={"mode": "offline"}).status_code == 202
+    assert c.get("/api/session").get_json()["ai_reads"] is False

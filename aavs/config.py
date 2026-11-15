@@ -87,6 +87,9 @@ SECRET_KEY = os.environ.get("AAVS_SECRET_KEY") or __import__("secrets").token_he
 # lockout after MAX_FAILED_SIGNINS). A deployment would bind identity to Station PKI / SSO instead.
 DEMO_PASSPHRASE = os.environ.get("AAVS_DEMO_PASSPHRASE", "")
 MAX_FAILED_SIGNINS = 5
+# PROTOTYPE: a shared review copy can switch off new AI reads (they would run on the host's Claude plan).
+# Finished AI reads, work logs and decisions stay visible; rules-only reads still work.
+ALLOW_AI_READS = os.environ.get("AAVS_ALLOW_AI_READS", "1") != "0"
 
 
 def resolve_agent_mode() -> str:

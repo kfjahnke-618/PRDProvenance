@@ -112,7 +112,7 @@ def api_session_get():
     if not user:
         return jsonify(user=None), 200
     return jsonify(user=user, permissions=_perms(user), roles=access.ROLES,
-                   agent_mode=config.resolve_agent_mode(), mode_labels=MODE_LABEL,
+                   agent_mode=config.resolve_agent_mode(), mode_labels=MODE_LABEL, ai_reads=config.ALLOW_AI_READS,
                    osint_backend=config.osint_backend(), status_labels=STATUS_LABEL, decisions=DECISIONS,
                    releasable_roles=list(RELEASABLE_ROLES))
 
@@ -227,6 +227,9 @@ def api_start_run(user, package_id):
     p = _package(package_id)
     access.require(user, "run_validation", p["asset_id"])
     mode = (request.get_json(silent=True) or {}).get("mode") or None
+    if not config.ALLOW_AI_READS and (mode or config.resolve_agent_mode()) in ("claude", "claude_code"):
+        raise access.AccessDenied("New AI reads are switched off on this shared review copy. Every finished AI read, its work log and "
+                                  "'What AAVS decided' are still here to explore.")
     run_id = new_run_id()
     from ..injection import scan_package, agent_identity
     sus = scan_package(package_id)

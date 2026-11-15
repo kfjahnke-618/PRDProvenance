@@ -578,13 +578,13 @@ function packageView() {
   return `<div class="pkgview">
     <div class="pkg-head"><div class="ph-row"><button class="crumb" data-view="packages">${ic("back")} Packages</button>
         <h1>${h(p.cryptonym || p.asset_id)} · ${h(fmtDate(p.meeting_date))}</h1><span class="mono ph-id hide-sm">${h(p.package_id)}</span>
-        ${can("run_validation") && !p.running ? `<button class="btn live-btn" data-act="liveread" title="Start a new read with Claude and watch AAVS work live (about 3 minutes)"><i class="rec"></i>Live read with Claude</button>` : ""}</div>
+        ${can("run_validation") && !p.running && S.session.ai_reads !== false ? `<button class="btn live-btn" data-act="liveread" title="Start a new read with Claude and watch AAVS work live (about 3 minutes)"><i class="rec"></i>Live read with Claude</button>` : ""}</div>
       <div class="stepper">${stepper}</div></div>
     ${suspiciousBanner()}
     <div class="pkg-body ${S.step === 3 && run ? "review" : ""}">${body}</div></div>`;
 }
 function modeSelect() {
-  return `<select class="select" id="modeSel" title="Which AI engine runs the read">${Object.entries(S.session.mode_labels)
+  return `<select class="select" id="modeSel" title="Which AI engine runs the read">${Object.entries(S.session.mode_labels).filter(([k]) => S.session.ai_reads !== false || !isAI(k))
     .map(([k, v]) => `<option value="${k}" ${k === S.session.agent_mode ? "selected" : ""}>${h(v)}</option>`).join("")}</select>`;
 }
 
@@ -2505,7 +2505,7 @@ function decisionsPanel(r) {
   const d = S.decisions;
   if (!d || d.run_id !== r.run_id) return "";
   if (!d.ai) return `<div class="card dec dec-none">${ic("info")}<div><b>No AI decisions in this read.</b><span>Fixed rules picked the same checks for every claim. Start a live read with Claude to watch AAVS plan, choose and decide.</span></div>
-      ${can("run_validation") ? `<button class="btn live-btn" data-act="liveread"><i class="rec"></i>Live read with Claude</button>` : ""}</div>`;
+      ${can("run_validation") && S.session.ai_reads !== false ? `<button class="btn live-btn" data-act="liveread"><i class="rec"></i>Live read with Claude</button>` : ""}</div>`;
   const c = d.compare, ov = d.overruled;
   const tile = (n, t, sub) => `<div class="dec-t"><b>${n}</b><span>${t}</span>${sub ? `<em>${sub}</em>` : ""}</div>`;
   const statusChip = (st) => `<span class="badge s-${st}">${h(label(st))}</span>`;
