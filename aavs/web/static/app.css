@@ -1691,3 +1691,36 @@ body:has(.dp-modal) #guide { display: none; }
 .prestory { position: fixed; inset: 0; z-index: 60; overflow: auto; background: #050c16; padding: 28px 16px 60px; }
 .prestory .story { margin: 0 auto; }
 .ops-backup.live { background: rgba(62,227,154,.14) !important; border-color: rgba(62,227,154,.55) !important; color: #3ee39a !important; }
+
+/* v2 briefing view */
+.glance-c { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; margin-bottom: 14px; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+@media (max-width: 1000px) { .glance-c { grid-template-columns: 1fr; } }
+.gc-bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; margin: 10px 0 6px; gap: 2px; }
+.gc-bar .s-DISCREPANCY, .gc-key i.s-DISCREPANCY { background: var(--disc); } .gc-bar .s-SIGNIFICANT_MATCH, .gc-key i.s-SIGNIFICANT_MATCH { background: var(--match); }
+.gc-bar .s-CORROBORATED, .gc-key i.s-CORROBORATED { background: var(--ok); } .gc-bar .s-UNCHECKED, .gc-key i.s-UNCHECKED { background: #64748b; }
+.gc-key { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); } .gc-key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; } .gc-key b { color: var(--ink); }
+.gc-top { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; }
+.gc-top li { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 9px 11px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.gc-top b { display: block; font-size: 14px; } .gc-top span:not(.badge) { font-size: 12.5px; color: var(--ink-2); line-height: 1.45; }
+.gc-act { display: flex; gap: 10px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
+.gc-vis .map-leaflet { height: 330px; } .gc-vis .map-list, .gc-vis .legend .legend-note { display: none; }
+.more-fold { margin: 6px 0 14px; } .more-fold > summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: center; padding: 12px 14px; border: 1px dashed rgba(56,189,248,.5); border-radius: 10px; color: var(--accent); font-weight: 650; }
+.more-fold > summary::-webkit-details-marker { display: none; } .more-fold > summary svg { width: 16px; height: 16px; transition: transform .15s; } .more-fold[open] > summary svg { transform: rotate(180deg); } .more-fold[open] > summary { margin-bottom: 14px; }
+/* debate card */
+.debate { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } @media (max-width: 760px) { .debate { grid-template-columns: 1fr; } }
+.db-side { border-radius: 12px; padding: 12px 14px; border: 1px solid var(--line); }
+.db-against { background: linear-gradient(180deg, rgba(255,90,95,.10), transparent 70%); border-color: color-mix(in srgb, var(--disc) 55%, var(--line)); }
+.db-for { background: linear-gradient(180deg, rgba(62,227,154,.08), transparent 70%); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.db-h { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; margin-bottom: 6px; } .db-against .db-h b { color: var(--disc); } .db-for .db-h b { color: var(--ok); } .db-h span { font-size: 11.5px; color: var(--muted); }
+.db-side ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; } .db-side li { display: grid; gap: 3px; font-size: 13.5px; line-height: 1.5; color: var(--ink); }
+.db-side li.db-alt { color: var(--ink-2); } .db-side li em { font-style: normal; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--ok); margin-right: 4px; }
+.db-open { grid-column: 1 / -1; font-size: 12.5px; color: var(--ink-2); padding: 8px 12px; border-radius: 10px; background: var(--panel-2); } .db-open b { color: var(--match); margin-right: 4px; }
+.sv-sub { padding-top: 10px; } .sv-vis .map-leaflet { height: 320px; }
+.gc-top li { cursor: pointer; } .gc-top li:hover { border-color: var(--accent); }
+
+/* Briefing view on home pages: each role's decision card and next step; the rest is one click away */
+body.focus .page > .card.panel:not(.premeet):not(.mdec):not(.cspanel):not(.dissem):not(.co-rep),
+body.focus .page > .atiles, body.focus .page > .callout.warn, body.focus .page > .card.afile, body.focus .page > .acards,
+body.focus .dash-side, body.focus .co-rep .co-tiles { display: none !important; }
+.brief-more { display: flex; justify-content: center; padding: 8px 0 40px; }
+body:not(.focus) .brief-more { display: none; }

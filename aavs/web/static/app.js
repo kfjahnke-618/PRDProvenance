@@ -516,7 +516,7 @@ function renderMain() {
   const st = $("#stage");
   const fixed = S.view === "pkg" && S.step === 3 && S.run;
   st.className = "stage" + (fixed ? " fixed" : "");
-  if (S.view === "home") st.innerHTML = homeDash();
+  if (S.view === "home") st.innerHTML = homeDash() + (briefing() ? `<div class="brief-more"><button class="btn" data-act="focus">${ic("down")} Show everything on this page (analyst view)</button></div>` : "");
   else if (S.view === "pkg") {
     const keep = $(".focus")?.scrollTop || 0, keepNav = $(".navlist")?.scrollTop || 0;
     st.innerHTML = packageView();
@@ -650,6 +650,8 @@ function stepRead(p) {
     <div class="lead"><h2>${flags ? `AAVS raised ${plural(flags, "flag")} for your review` : "AAVS raised no flags"}</h2>
       <p>It extracted ${plural(its.length, "claim")} and ran ${plural(checks, "check")} in ${dur(r.duration_s)} (${h(modeLabel(r.mode))}). It compiles evidence and does not rate the asset. Every ruling is yours.</p></div>
     ${scanReplayBar(r)}
+    ${briefing() && !S.replay ? glanceCard(r) : ""}
+    ${briefing() ? `<details class="more-fold" ${S.openDetails ? "open" : ""}><summary>${ic("down")} Show details: the big picture, every finding, and exactly how AAVS worked</summary>` : ""}
     ${picturePanel()}
     ${findingsBoard()}
     ${assessmentPanel(r)}
@@ -657,6 +659,7 @@ function stepRead(p) {
     ${decisionsPanel(r)}
     <div class="tiles">${tiles}</div>
     ${workLogCard(r)}
+    ${briefing() ? `</details>` : ""}
     <div class="actions"><span class="hint">${open ? "Flags come first in review. Unchecked and corroborated claims follow for awareness; ruling on those is optional." : "Every flag has a ruling."}</span>
       <button class="btn primary" data-step="${open || !flags ? 3 : 4}">${open ? "Begin review" : flags ? "Go to release" : "Look through the claims"} ${ic("right")}</button></div>
     ${coverageGrid()}
@@ -2218,7 +2221,7 @@ document.addEventListener("click", async (e) => {
       return startRun(m); }
     case "briefpop": return briefModal();
     case "theme": setTheme(!document.body.classList.contains("cmd")); return renderOps();
-    case "focus": setFocus(!document.body.classList.contains("focus")); return renderOps();
+    case "focus": setFocus(!document.body.classList.contains("focus")); S._keepScroll = true; return renderMain();
     case "demoreset": try { sessionStorage.removeItem("aavsDemoDone"); } catch (_) {} return renderPicker();
     case "briefclose": return closeOverlays();
     case "briefmore": closeOverlays(); return go("brief");
@@ -2619,12 +2622,14 @@ function suspiciousBanner() {
 function pref(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v === "1"; } catch (_) { return d; } }
 function savePref(k, v) { try { localStorage.setItem(k, v ? "1" : "0"); } catch (_) {} }
 function setTheme(on) { document.body.classList.toggle("cmd", on); savePref("aavsCmd", on); }
-function setFocus(on) { document.body.classList.toggle("focus", on); savePref("aavsFocus", on); }
-setTheme(true);      // v2: the command style is the only style setFocus(pref("aavsFocus", false));
+function setFocus(on) { document.body.classList.toggle("focus", on); savePref("aavsBriefing", on); }
+const briefing = () => document.body.classList.contains("focus");
+setTheme(true);      // v2: the command style is the only style
+setFocus(pref("aavsBriefing", true));
 function modeToggles() {
   const cmd = document.body.classList.contains("cmd"), foc = document.body.classList.contains("focus");
   return `<div class="toggles hide-sm">
-    <button class="tgl ${foc ? "on" : ""}" data-act="focus" title="Show only what is urgent" aria-pressed="${foc}"><i></i><span>Focus</span></button></div>`;
+    <button class="tgl ${foc ? "on" : ""}" data-act="focus" title="Briefing view: only what matters now, details folded away. Off: analyst view, everything open." aria-pressed="${foc}"><i></i><span>${foc ? "Briefing" : "Analyst"}</span></button></div>`;
 }
 const assetShort = (id) => (BRIEF_ASSETS[id]?.name || srcName(id) || id).replace("GS/", "");
 const meetingAt = (m) => { const t = (m.time || "1900").replace(/\D/g, "").padEnd(4, "0"); return Date.parse(`${m.date}T${t.slice(0, 2)}:${t.slice(2, 4)}:00+01:00`); };   // Prague local (CET)
@@ -2922,12 +2927,14 @@ function simpleFocus(it, o) {
     <div class="sv">
       <div class="sv-c pvs-filed"><div class="sv-k">${pv("filed")} The asset said</div><h2>${h(c.text)}</h2>
         <span class="faint small">${h(o.doc?.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR")} ${h(o.doc?.doc_ref || "")} · line ${c.line_no} · <button class="linkbtn" data-act="doc" data-doc="${h(c.doc_id)}" data-line="${c.line_no}">see it in the document</button></span></div>
-      <div class="sv-c pvs-aavs"><div class="sv-k">${pv("aavs")} What the records show <span class="badge s-${o.s}">${h(label(o.s))}</span></div>${found}
+      ${!unc && isFlag(it) ? debateCard(it) : ""}
+      <div class="sv-c pvs-aavs ${!unc && isFlag(it) ? "sv-sub" : ""}"><div class="sv-k">${pv("aavs")} ${!unc && isFlag(it) ? "Strength and sources" : "What the records show"} <span class="badge s-${o.s}">${h(label(o.s))}</span></div>${!unc && isFlag(it) ? (f.summary ? `<details class="full-r"><summary>Read AAVS's full reasoning</summary><p>${h(f.summary)}</p></details>` : "") : found}
         ${recs ? `<p class="sv-recs">${pv("record")} <span>${h(recs)}</span></p>` : ""}
         <div class="sv-str">${meter(strength(it), true)}${hlp("strength")}<span class="imp imp-${importance(it).lvl}">${h(importance(it).why)}</span></div>
         ${relyNote(it)}
         ${unc ? `<div class="unc-act"><button class="btn sm" data-act="askco" data-cid="${h(c.claim_id)}">${ic("chat")} Ask the case officer</button>${can("dispose") ? `<button class="btn sm" data-act="morevalid">Rule: more validation</button>` : ""}</div>` : ""}</div>
-      ${isFlag(it) && (alts.length || opens.length) ? `<div class="sv-c pvs-aavs"><div class="sv-k">${pv("aavs")} Why might this be? <span class="hint">weigh these before you rule</span></div>
+      ${!unc && keyVisual(it)}
+      ${false ? `<div class="sv-c pvs-aavs"><div class="sv-k">${pv("aavs")} Why might this be? <span class="hint">weigh these before you rule</span></div>
         <div class="why2col">${alts.length ? `<div><b class="t-ok">Innocent explanations to rule out</b><ul class="sv-alts">${alts.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}
           ${opens.length ? `<div><b class="t-match">What would settle it</b><ul class="sv-alts">${opens.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}</div></div>` : ""}
     </div>
@@ -3191,6 +3198,46 @@ function factList(it, max = 4) {
   const li = (x) => `<li class="fact t-${FACT_TAG[x.tone][1]}"><span class="fact-tag">${FACT_TAG[x.tone][0]}</span><span class="fact-t">${h(_short(x.text, 220))}</span>
       ${x.ids.length ? `<span class="fact-ids">${ic(x.check)}${x.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</li>`;
   return `<ul class="facts">${facts.slice(0, max).map(li).join("")}</ul>${facts.length > max ? `<details class="facts-more"><summary>${plural(facts.length - max, "more fact")}</summary><ul class="facts">${facts.slice(max).map(li).join("")}</ul></details>` : ""}`;
+}
+
+// ------------------------------------------------------------------ v2: briefing view (one answer, one visual, details folded)
+document.addEventListener("toggle", (e) => { if (e.target.classList?.contains("more-fold")) { S.openDetails = e.target.open; if (e.target.open) setTimeout(() => { initLeafletMap(); }, 30); } }, true);
+function topMapItem() {
+  const its = items().filter((i) => (i.finding?.evidence || []).some((e) => e.check === "location_records"));
+  return its.sort((a, b) => (isFlag(b) - isFlag(a)) || importance(b).lvl - importance(a).lvl)[0];
+}
+function pingsOf(it) { const seen = new Set(); return (it?.finding?.evidence || []).filter((e) => e.check === "location_records" && e.record?.lat != null && !seen.has(e.record_id) && seen.add(e.record_id)); }
+function glanceCard(r) {
+  const its = items(), n = its.length || 1, c = (k) => its.filter((i) => (k === "UNCHECKED" ? ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(i.finding?.status) : i.finding?.status === k)).length;
+  const segs = [["DISCREPANCY", "conflict with records"], ["SIGNIFICANT_MATCH", "match, but a concern"], ["CORROBORATED", "supported"], ["UNCHECKED", "can't be verified"]].map(([k, t]) => [k, t, c(k)]).filter((x) => x[2]);
+  const top = its.filter(isFlag).sort((a, b) => importance(b).lvl - importance(a).lvl).slice(0, 3);
+  const open = openFlags().length, mi = topMapItem(), pings = pingsOf(mi);
+  const point = (it) => { const fx = factsOf(it).find((x) => x.tone === "against" || x.tone === "concern"); return `<li data-claim="${h(it.claim.claim_id)}" data-goto="1" title="Open in Review"><span class="badge s-${it.finding.status}">${h(label(it.finding.status))}</span><div><b>${h(_short(shortClaim(it.claim.text), 80))}</b><span>${h(_short(fx ? fx.text : firstSentence(it.finding.summary), 110))}</span></div></li>`; };
+  return `<div class="card glance-c"><div class="gc-main">
+      <div class="eyebrow">${pv("aavs")} At a glance</div>
+      <div class="gc-bar">${segs.map(([k, , v]) => `<span class="s-${k}" style="flex:${v}" title="${v}"></span>`).join("")}</div>
+      <div class="gc-key">${segs.map(([k, t, v]) => `<span><i class="s-${k}"></i><b>${v}</b> ${h(t)}</span>`).join("")}</div>
+      ${top.length ? `<div class="eyebrow" style="margin-top:12px">The ${top.length === 1 ? "thing" : plural(top.length, "thing").replace(/^\d+ /, top.length + " ")} to know</div><ol class="gc-top">${top.map(point).join("")}</ol>` : `<p>No claim conflicts with the Station's records.</p>`}
+      <div class="gc-act">${open ? `<button class="btn primary" data-step="3">Review the ${plural(open, "flag")} ${ic("right")}</button>` : `<button class="btn primary" data-step="4">Go to release ${ic("right")}</button>`}<span class="hint">Every ruling is a person's call.</span></div></div>
+    ${pings.length ? `<div class="gc-vis"><div class="eyebrow">${pv("record")} Where the phone actually was</div><div class="map">${pingMap(pings, mi)}</div></div>` : ""}</div>`;
+}
+// The two sides of a flag, kept visibly apart: what argues the claim fails vs what argues it holds.
+function debateCard(it) {
+  const f = it.finding || {}, facts = factsOf(it), match = f.status === "SIGNIFICANT_MATCH";
+  const against = facts.filter((x) => x.tone === "against" || x.tone === "concern"), pro = facts.filter((x) => x.tone === "for"), ctx = facts.filter((x) => x.tone === "context");
+  const alts = f.alternatives || [], opens = f.uncertainties || [];
+  const li = (x) => `<li><span>${h(_short(x.text, 200))}</span>${x.ids.length ? `<span class="fact-ids">${ic(x.check)}${x.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</li>`;
+  return `<div class="debate"><div class="db-side db-against"><div class="db-h"><b>${match ? "Why it's a concern" : "The case against the claim"}</b><span>${plural(new Set(against.flatMap((x) => x.ids)).size || against.length, "record")}</span></div>
+      <ul>${against.map(li).join("") || "<li><span>No record contradicts it.</span></li>"}</ul></div>
+    <div class="db-side db-for"><div class="db-h"><b>${match ? "Why it may be fine" : "The case for the claim"}</b><span>${pro.length ? plural(new Set(pro.flatMap((x) => x.ids)).size, "record") + " · " : ""}${plural(alts.length, "explanation")}</span></div>
+      <ul>${pro.map(li).join("")}${alts.slice(0, 3).map((a) => `<li class="db-alt"><span><em>Possible innocent explanation:</em> ${h(a)}</span></li>`).join("") || (pro.length ? "" : "<li><span>Nothing in the records supports it.</span></li>")}</ul></div>
+    ${opens.length || ctx.length ? `<div class="db-open"><b>Still open</b> ${[...opens.slice(0, 2), ...ctx.slice(0, 1).map((x) => x.text)].map((x) => `<span>· ${h(_short(x, 160))}</span>`).join(" ")}</div>` : ""}</div>`;
+}
+function keyVisual(it) {
+  const pings = pingsOf(it);
+  if (pings.length) return `<div class="sv-c sv-vis"><div class="sv-k">${pv("record")} Where the phone actually was</div><div class="map">${pingMap(pings, it)}</div></div>`;
+  const v = evidenceViz(it);
+  return v ? `<div class="sv-c sv-vis"><div class="sv-k">${pv("record")} The evidence, at a glance</div>${v}</div>` : "";
 }
 
 // ------------------------------------------------------------------ v2: the AAVS scan console (live, or replayed from the saved work log)
