@@ -1857,3 +1857,8 @@ body:not(.focus) .brief-more { display: none; }
 .fb-line > summary::-webkit-details-marker { display: none; } .fb-line > summary > svg { width: 15px; height: 15px; color: var(--muted); } .fb-line[open] > summary > svg { transform: rotate(180deg); }
 .fb-line .fb-claim { margin: 0; font-size: 13.5px; color: var(--ink); } .fb-line .fb-b { padding: 0 14px 12px; } .fb-t svg { width: 14px; height: 14px; color: var(--accent); }
 .fb-line + .fb-line { margin-top: 6px; }
+/* v2 release: one row per ruling */
+.r-line { display: flex; gap: 10px; align-items: baseline; } .r-line .pill { flex: none; } .r-line .r-claim { font-size: 14px; color: var(--ink); }
+.r-why { margin-top: 4px; } .r-why > summary { cursor: pointer; font-size: 12px; color: var(--muted); } .r-why .r-rat { margin-top: 4px; }
+.rel-one { display: block; font-size: 13px; color: var(--ink-2); margin: 0 0 12px; line-height: 1.5; } .rel-one svg { width: 14px; height: 14px; vertical-align: -2px; color: var(--accent); }
+.rel-more { display: inline; } .rel-more > summary { display: inline; cursor: pointer; color: var(--accent); } .rel-more .rg-grid { margin-top: 8px; }

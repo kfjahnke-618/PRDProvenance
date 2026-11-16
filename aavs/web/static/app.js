@@ -1084,24 +1084,20 @@ function stepRelease() {
   const draft = (it) => (S.relDraft[it.finding.finding_id] ||= lastRuling(it).release_to.length ? [...lastRuling(it).release_to] : recommend(lastRuling(it)));
   const dirty = ruled.filter((it) => draft(it).slice().sort().join() !== lastRuling(it).release_to.slice().sort().join());
   const rows = ruled.map((it) => { const d = lastRuling(it), dr = draft(it), s = it.finding.status;
-    return `<div class="rrow"><div class="r-main"><div class="r-claim">${h(it.claim.text)}</div>
-        <div class="r-meta"><span class="lbl">Finding</span><span class="badge s-${s}">${h(label(s))}</span><span class="lbl">Your ruling</span><span class="pill ${d.decision}">${h(rulingLabel(d.decision, s))}</span>
-          <button class="linkbtn" data-claim="${h(it.claim.claim_id)}" data-goto="3">Open in review</button></div>
-        <div class="r-rat">${PM}“${h(d.rationale)}”</div></div>
+    return `<div class="rrow"><div class="r-main"><div class="r-line"><span class="pill ${d.decision}">${h(rulingLabel(d.decision, s, flagKind(it)))}</span><span class="r-claim">${h(it.claim.text)}</span></div>
+        <details class="r-why"><summary>Your reasoning</summary><div class="r-rat">${PM}“${h(d.rationale)}”</div></details></div>
       <div class="r-to">${roles.map((r) => { const blocked = r === "case_officer" && d.decision === "further_validation";
         return `<button class="toggle chk ${dr.includes(r) ? "on" : ""}" aria-pressed="${dr.includes(r)}" data-rel="${r}" data-fid="${h(it.finding.finding_id)}" ${blocked ? 'disabled title="Open questions are not passed to the handler until they are resolved"' : `title="${h(REL_WHY[r])}"`}>${h(ROLE_LABEL[r])}</button>`; }).join("")}
         ${d.decision === "further_validation" ? `<span class="held">${ic("lock")} Held from the case officer until validation is complete</span>` : ""}</div></div>`; }).join("");
   return `<div class="col-wrap">
     <div class="lead"><h2>Decide who sees your rulings</h2><p>Nothing leaves this screen until you release it. Recipients see the claim, your ruling and your reasoning. They never see location or CI records.</p></div>
-    <div class="card rel-guide"><b>${ic("info")} Who gets this and why</b>
-      <div class="rg-grid">${["case_officer", "cmo", "chief_of_station"].map((r) => `<div><b>${h(ROLE_LABEL[r])}</b><span>${h(REL_WHY[r])}</span></div>`).join("")}</div>
-      <p class="hint"><b>Usually:</b> “Doesn't hold up” and “Holds up” rulings go to the case officer and Collection Management (pre-ticked below). “Can't tell yet” goes to Collection Management and the Chief only; it is never sent to the case officer until it is resolved. Dismissed discrepancies reach the Chief for a second review automatically, whatever you tick. Every release is logged.</p></div>
-    ${open.length ? `<div class="callout warn">${ic("alert")}<span>${plural(open.length, "flag")} still ${open.length === 1 ? "has" : "have"} no ruling.</span><button class="btn sm" data-step="3">Back to review</button></div>` : ""}
+    <div class="rel-one">${ic("info")} Recipients are pre-ticked: settled rulings go to the case officer and Collection Management; “can't tell yet” goes to Collection Management and the Chief, never to the case officer until it is settled. <details class="rel-more"><summary>Who gets what, and why</summary><div class="rg-grid">${["case_officer", "cmo", "chief_of_station"].map((r) => `<div><b>${h(ROLE_LABEL[r])}</b><span>${h(REL_WHY[r])}</span></div>`).join("")}</div></details></div>
+    ${open.length ? `<div class="callout warn">${ic("alert")}<span>${plural(open.length, "flag")} still ${open.length === 1 ? "has" : "have"} no ruling.</span><button class="btn sm" data-step="2">Back to the findings</button></div>` : ""}
     ${ruled.length ? `<div class="card"><div class="rhead"><span>${plural(ruled.length, "ruling")}</span>
         <span class="r-all"><span class="hint">Shortcut · release every ruling to:</span>${roles.map((r) => `<button class="toggle" data-relall="${r}">${h(ROLE_LABEL[r])}</button>`).join("")}</span></div>${rows}</div>
       <div class="rel-bar"><span>${dirty.length ? `<b>${plural(dirty.length, "ruling")} ready to release.</b> Recommended recipients are ticked; change any before you send.` : `${ic("check")} Every ruling's release is saved.`}</span>
         <button class="btn primary lg" data-act="saverelease" ${dirty.length ? "" : "disabled"}>${ic("check")} ${dirty.length ? `Release ${plural(dirty.length, "ruling")}` : "Released"}</button></div>`
-      : `<div class="card emptycard"><h3>No rulings yet</h3><p>Rule on the flags in Review, then come back to release them.</p><button class="btn primary" data-step="3">Go to review</button></div>`}
+      : `<div class="card emptycard"><h3>No rulings yet</h3><p>Rule on the flags on the AAVS findings page, then come back to release them.</p><button class="btn primary" data-step="2">Go to the findings</button></div>`}
     ${unchecked.length ? `<details class="more"><summary>${plural(unchecked.length, "claim")} could not be verified</summary><div class="more-b col">
         <span class="hint">These stay marked unchecked in the record. They are never presented as clean.</span>
         <ul class="qs">${unchecked.map((i) => `<li>${h(i.claim.text)} <button class="linkbtn" data-claim="${h(i.claim.claim_id)}" data-goto="3">open</button></li>`).join("")}</ul></div></details>` : ""}
