@@ -114,6 +114,14 @@ CREATE TRIGGER IF NOT EXISTS countersigns_no_update BEFORE UPDATE ON countersign
 BEGIN SELECT RAISE(ABORT, 'countersignatures are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS countersigns_no_delete BEFORE DELETE ON countersigns
 BEGIN SELECT RAISE(ABORT, 'countersignatures are append-only'); END;
+-- PROTOTYPE: "Ask AAVS" questions and answers, append-only.
+CREATE TABLE IF NOT EXISTS asks (
+    ask_id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, claim_id TEXT NOT NULL, asset_id TEXT NOT NULL,
+    question TEXT NOT NULL, answer TEXT NOT NULL, checks TEXT NOT NULL DEFAULT '[]', asked_by TEXT NOT NULL,
+    asked_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TRIGGER IF NOT EXISTS asks_no_update BEFORE UPDATE ON asks BEGIN SELECT RAISE(ABORT, 'asks are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS asks_no_delete BEFORE DELETE ON asks BEGIN SELECT RAISE(ABORT, 'asks are append-only'); END;
 """
 
 HOLDINGS_SCHEMA = """

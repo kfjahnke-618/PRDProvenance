@@ -23,18 +23,26 @@ upload (CO/CMO) ─► ingest + number lines ─► claim extraction (Claude) �
                          controlled release to CO / CMO / COS (rulings only, no raw location or CI data)
 ```
 
-## Prototype interface (branch `ui-prototype`)
+## Run the AAVS demo (start here)
 
-This branch adds a role-based interface on top of the same agent, checks and guardrails. **Everything in it is
-synthetic.** To run it from a fresh clone:
+**First time** (needs Python 3.10 or newer; on a Mac the built-in `python3` is 3.9 and will fail, so install 3.12 from
+python.org first):
 
 ```bash
-cd ~/aavs
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-PYTHON=python ./scripts/reset_demo.sh      # synthetic holdings + 7 meeting packages, 6 already read (offline rules)
-python -m aavs.web.app                     # open http://127.0.0.1:5050
+git clone https://github.com/kfjahnke-618/PRDProvenance.git && cd PRDProvenance    # or: cd PRDProvenance && git pull
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+./scripts/reset_demo.sh                    # demo data: 7 meeting packages, each already read by Claude
+.venv/bin/python -m aavs.web.app --port 5051
 ```
+
+Then open **http://127.0.0.1:5051**. **Every time after that:** `cd PRDProvenance && .venv/bin/python -m aavs.web.app --port 5051`.
+Run `./scripts/reset_demo.sh` again whenever you want the demo back to its clean starting state
+(`./scripts/reset_demo.sh --rules` rebuilds it with fast rules-only reads instead).
+
+**To try the full flow live:** sign in as the Case Officer and upload the two files in `data/demo/sample_upload/`
+(asset A-017, meeting date 17 Nov 2026), then as the Validation / CI Officer click **Run AAVS** (needs a Claude
+login, below).
 
 Sign in by picking a role on the welcome screen. **Any passphrase works in the class demo.** To require one, start
 the app with `AAVS_DEMO_PASSPHRASE=<phrase>`: it is then checked on the server, five wrong attempts lock that

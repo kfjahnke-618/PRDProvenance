@@ -67,6 +67,19 @@ def decisions(run_id):
         if re.search(r"\b(reus|already|instead of|unnecessary|same holdings|C\d\d)\b", why, re.I):
             reused += 1
 
+    # 1b. Retrieval ledger: every query it chose and what came back (record counts by source).
+    LABEL = {"location_records": "phone records", "ci_surveillance": "countersurveillance logs", "prior_reporting": "earlier reports by the asset",
+             "cross_source": "other sources' reports", "open_source": "press articles"}
+    ledger_src = {k: {"queries": 0, "records": 0, "label": LABEL[k]} for k in CHECKS}
+    ledger_rows = []
+    for r in checks:
+        recs = json.loads(r["records"] or "[]")
+        src = ledger_src.setdefault(r["check_type"], {"queries": 0, "records": 0, "label": r["check_type"]})
+        src["queries"] += 1
+        src["records"] += len(recs)
+        ledger_rows.append({"line": line_of.get(r["claim_id"]), "check": r["check_type"], "status": r["status"], "n": len(recs),
+                            "ids": [x.get("record_id") for x in recs][:6], "why": _short(r["reason"], 140)})
+
     # 2. Parameters it set itself.
     params = []
     for r in checks:
@@ -129,5 +142,8 @@ def decisions(run_id):
     return {"run_id": run_id, "mode": run["mode"], "ai": ai, "asset_id": run["asset_id"], "claims": len(claims),
             "possible": len(claims) * len(CHECKS), "chosen": sum(chosen.values()), "chosen_by_type": chosen,
             "skipped": skipped, "skip_reasons": skip_reasons[:4], "reused": reused, "params": params[:10],
-            "params_total": len(params), "overruled": {"dropped_citations": dropped, "downgraded_flags": downgraded, "examples": examples[:3]},
+            "params_total": len(params),
+            "ledger": {"by_source": ledger_src, "total_records": sum(v["records"] for v in ledger_src.values()),
+                       "total_queries": len(checks), "rows": ledger_rows},
+            "overruled": {"dropped_citations": dropped, "downgraded_flags": downgraded, "examples": examples[:3]},
             "compare": compare}

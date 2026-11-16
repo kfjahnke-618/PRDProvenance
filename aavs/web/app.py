@@ -106,6 +106,14 @@ def api_users():
     return jsonify([{k: u[k] for k in ("user_id", "name", "role", "compartments")} for u in access.all_users()])
 
 
+def _demo_state():
+    """PROTOTYPE: when a saved backup state is loaded (reset_demo.sh --with-sample), say so on every screen."""
+    try:
+        return json.loads((config.INSTANCE_DIR / "demo_state.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
 @app.get("/api/session")
 def api_session_get():
     user = _user()
@@ -113,6 +121,7 @@ def api_session_get():
         return jsonify(user=None), 200
     return jsonify(user=user, permissions=_perms(user), roles=access.ROLES,
                    agent_mode=config.resolve_agent_mode(), mode_labels=MODE_LABEL, ai_reads=config.ALLOW_AI_READS,
+                   demo_state=_demo_state(),
                    osint_backend=config.osint_backend(), status_labels=STATUS_LABEL, decisions=DECISIONS,
                    releasable_roles=list(RELEASABLE_ROLES))
 
@@ -264,6 +273,45 @@ def api_run_status(user, run_id):
         stage = "Assembling the evidence packet"
     return jsonify(status=run["status"], stage=stage, claims=claims, checks=checks, findings=findings,
                    elapsed_s=run["elapsed_s"] if run["status"] == "running" else run["duration_s"], error=run["error"])
+
+
+@app.get("/api/runs/<run_id>/asks")
+@api
+def api_asks(user, run_id):
+    from ..ask import history
+    return jsonify(history(user, run_id, request.args.get("claim_id")))
+
+
+@app.post("/api/runs/<run_id>/ask")
+@api
+def api_ask(user, run_id):
+    """PROTOTYPE - a validation officer's follow-up question about one claim (Claude + read-only checks)."""
+    from ..ask import ask
+    b = request.get_json(silent=True) or {}
+    try:
+        return jsonify(ask(user, run_id, b.get("claim_id", ""), b.get("question", "")))
+    except llm_errors() as e:
+        return jsonify(error=f"AAVS could not answer: {e}"), 502
+
+
+def llm_errors():
+    from ..llm import LLMError
+    return LLMError
+
+
+@app.get("/api/assets/<asset_id>/observations")
+@api
+def api_observations(user, asset_id):
+    from ..flow import observations
+    return jsonify(observations(user, asset_id))
+
+
+@app.get("/api/station-flow")
+@api
+def api_station_flow(user):
+    """PROTOTYPE - how the roles hand work to each other and what it produced, filtered to what this role may see."""
+    from ..flow import station_flow
+    return jsonify(station_flow(user))
 
 
 @app.get("/api/runs/<run_id>/decisions")

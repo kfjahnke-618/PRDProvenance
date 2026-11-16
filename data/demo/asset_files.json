@@ -1,0 +1,97 @@
+{
+  "_note": "SYNTHETIC. Demo asset files for INTA 689. Every person, date and detail is invented. Shown to the validation officer and the Chief of Station; read by Ask AAVS.",
+  "A-017": {
+    "summary": "Mid-career consular clerk with steady, modest reporting until October 2026, when the reporting and the claimed access both grew sharply.",
+    "born": "1984, Nizhny Novgorod (Russia)",
+    "family": "Married. Wife works as a bookkeeper in the embassy's commercial section. One son, 12, at the embassy school.",
+    "temperament": "Careful and status-conscious; proud of their consular expertise. Talks quickly and steers toward money or family when anxious, and has become noticeably more nervous since October 2026.",
+    "career": [
+      [
+        "2010",
+        "Joined the Foreign Ministry's consular department, Moscow"
+      ],
+      [
+        "2016-2019",
+        "Consular clerk, Russian consulate general, Karlovy Vary"
+      ],
+      [
+        "2019-2022",
+        "Passport section, Moscow headquarters"
+      ],
+      [
+        "Sep 2022",
+        "Posted to the consular registry, Embassy Prague"
+      ]
+    ],
+    "recruitment": "Met a Station access agent at a September 2025 reception for the Prague Spring festival. Four meetings followed; recruited 4 November 2025.",
+    "motivation": "Money first: a mortgage on a Moscow flat, raised at recruitment. Also resentment at being passed over for promotion in 2024.",
+    "compensation": "EUR 1,200 a month in cash at meetings. One bonus of EUR 2,000 (March 2026) for visa-applicant lists. Asked for an increase on 13 October 2026.",
+    "access": "Visa and passport files; logs incoming consular mail. Told in the January 2026 security briefing that registry clerks are not cleared for the secure communications room.",
+    "routine": "Works 09:00-17:00, Monday to Friday. Lives at Na Hutich, Dejvice, and walks to the embassy. Swims at Podoli on Saturday mornings.",
+    "devices": "Personal Android phone (DEV-017-P1). Embassy-issued phone (DEV-017-W1), which by the asset's account stays in a desk drawer overnight.",
+    "tradecraft": "Trained in November 2025 to leave the personal phone at home and walk a set route. Emergency meeting signal agreed in December 2025.",
+    "meetings": "11 meetings since recruitment, usually at safe house SH-VINOHRADY, about every two weeks.",
+    "contacts": [
+      "Registry head (counsellor rank), the asset's line manager",
+      "Second secretary Lebedev, arrived October 2026; the asset says he is GRU"
+    ],
+    "testing": [
+      [
+        "Feb 2026",
+        "Reported a consular staffing change that Czech liaison later confirmed"
+      ],
+      [
+        "Jun 2026",
+        "Visa statistics matched the figures the Czech foreign ministry later published"
+      ]
+    ],
+    "watch_points": [
+      "Since 13 Oct 2026: claims a promotion and access the asset previously said registry staff do not have",
+      "Requests for more money (13 Oct) and for resettlement (10 and 17 Nov)",
+      "A possible tail logged by countersurveillance on 13 Oct, 10 Nov and 17 Nov"
+    ]
+  },
+  "A-022": {
+    "summary": "Long-serving driver for the Russian trade mission; overheard reporting only. Since October 2026 the reporting repeats AMBERLINE's stories.",
+    "born": "1972, Volgograd (Russia)",
+    "family": "Divorced. An adult daughter lives in Brno.",
+    "temperament": "Talkative and eager to please; enjoys feeling important to the Station. Tends to volunteer more than he is asked for and to repeat what he has heard as if it were his own.",
+    "career": [
+      [
+        "1990-2002",
+        "Army driver"
+      ],
+      [
+        "2003-2018",
+        "Driver, Russian trade organisations in Moscow"
+      ],
+      [
+        "2019",
+        "Driver, Russian trade mission, Prague"
+      ]
+    ],
+    "recruitment": "Introduced in 2023 by the owner of the Holesovice garage that services the mission's cars, a Station access agent. Recruited 19 March 2024.",
+    "motivation": "Money: debts from a failed car-repair business. Says he dislikes the mission's deputy head.",
+    "compensation": "EUR 600 a month in cash.",
+    "access": "Drives the mission's deputy head and visiting delegations. Overhears conversations in the car. By his own account never enters the embassy building.",
+    "routine": "Parks mission vehicles at the Holesovice Market garage. Meetings in Karlin after walking from the garage.",
+    "devices": "Personal phone (DEV-022-P1), which by his account he leaves in the parked mission vehicle before meetings.",
+    "tradecraft": "Basic: leaves the phone in the car and walks to the meeting.",
+    "meetings": "14 meetings since recruitment, in Karlin.",
+    "contacts": [
+      "Trade mission deputy head (his main passenger)",
+      "Mission accountant, who often rides along"
+    ],
+    "testing": [
+      [
+        "Jul 2024",
+        "Mission vehicle registrations he supplied matched the Czech vehicle register"
+      ]
+    ],
+    "watch_points": [
+      "Since October 2026 his reporting repeats AMBERLINE's stories, sometimes in very similar words",
+      "Asked on 6 Nov 2026 whether the Station has other sources inside the embassy",
+      "Phone pinged in Karlin on 6 Nov, not at the garage where he said he left it"
+    ]
+  }
+}
