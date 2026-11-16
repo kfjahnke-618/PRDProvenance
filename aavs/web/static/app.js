@@ -2254,8 +2254,8 @@ function handoff(it) {
   const notes = f.guardrail_notes || [], corrected = notes.filter((n) => /dropped citation|without tool evidence/.test(n)).length;
   const by = last && userById(last.decided_by);
   const node = (k, head, body, to, title) => `<button class="ch-n pvn-${k}" type="button" ${to ? `data-act="jump" data-to="${to}"` : ""} ${title ? `title="${h(title)}"` : ""}>
-      <span class="pv pv-${k}">${h(head)}</span><span class="ch-b">${body}</span></button>`;
-  const recs = checks.map((x) => `${CHECK_SHORT[x.check] || x.check} ${x.status === "ok" ? x.records_returned : x.status === "no_records" ? 0 : "–"}`).join(" · ");
+      <span class="ch-k k-${k}">${h(head)}</span><span class="ch-b">${body}</span></button>`;
+  const recs = checks.map((x) => `${x.status === "ok" ? x.records_returned : x.status === "no_records" ? 0 : "–"} ${REC_SHORT[x.check] || x.check}`).join(" · ");
   const you = last ? node("you", by && by.user_id === meId() ? "You ruled" : "Officer ruled", h(DECISION_SHORT[last.decision]), null, last.rationale)
     : isFlag(it) ? node("you", "Your call", "confirm · dismiss · more", null) : node("you", "Your call", "optional", null);
   const nodes = [
@@ -2266,7 +2266,7 @@ function handoff(it) {
     node("rule", "Rule check", corrected ? `corrected ${corrected}×` : "passed", "sec-checks", notes.join(" ") || "Every citation matched a record AAVS actually retrieved for this claim."),
     you,
   ];
-  return `<div class="chain" role="group" aria-label="How this claim moved from filing to ruling">${nodes.join(`<span class="ch-ar" aria-hidden="true">${ic("right")}</span>`)}</div>`;
+  return `<div class="chain" role="group" aria-label="How this claim moved from filing to ruling">${nodes.join("")}</div>`;
 }
 
 // ------------------------------------------------------------------ PROTOTYPE: the Station Prague briefing (fictional scenario)
@@ -2552,9 +2552,10 @@ function decisionsPanel(r) {
 const PROV = { filed: ["Filed", "written by the case officer or the asset"], record: ["Record", "data AAVS pulled from a source"],
   aavs: ["AAVS", "written by the AI"], rule: ["Rule", "checked by code"], you: ["You", "a person's ruling"] };
 const pv = (k, txt) => `<span class="pv pv-${k}" title="${h(PROV[k][0] + ": " + PROV[k][1])}">${h(txt || PROV[k][0])}</span>`;
+const REC_SHORT = { location_records: "phone", ci_surveillance: "CI log", prior_reporting: "earlier report", cross_source: "other source", open_source: "press" };
 const CHECK_SHORT = { location_records: "Phone records", ci_surveillance: "CI logs", prior_reporting: "Earlier reports", cross_source: "Other sources", open_source: "Press" };
 function provLegend() {
-  return `<div class="pv-legend" aria-label="Colour key"><span class="pv-l">Who wrote what</span>${["filed", "record", "aavs", "rule", "you"].map((k) => `<span class="pv-li">${pv(k)}<em>${PROV[k][1]}</em></span>`).join("")}</div>`;
+  return `<div class="pv-legend" aria-label="Colour key: hover a tag for what it means"><span class="pv-l">Who wrote what</span>${["filed", "record", "aavs", "rule", "you"].map((k) => pv(k)).join("")}<span class="pv-hint">hover a tag</span></div>`;
 }
 
 // ------------------------------------------------------------------ PROTOTYPE: make the AI run a visible moment
