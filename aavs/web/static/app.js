@@ -411,7 +411,7 @@ async function go(view) {
 async function openPackage(id, step) {
   if (!can("view_packet")) { S.relPkg = id; return go("released"); }
   clearInterval(S.poll);
-  Object.assign(S, { view: "pkg", pkgId: id, run: null, runId: null, docs: null, docTab: 0, claimId: null, relDraft: {}, progress: null });
+  Object.assign(S, { view: "pkg", pkgId: id, run: null, runId: null, docs: null, docTab: 0, claimId: null, relDraft: {}, progress: null, triage: undefined, fOpen: null, fFilter: "all", mcSel: null, trOpen: null });      // a package always opens on its findings list
   const p = pkg();
   S.step = step || stageOf(p).step;
   $("#stage").innerHTML = loading; renderTop();
@@ -555,7 +555,7 @@ function packagesPage() {
     ${can("upload") ? `<button class="btn primary" data-act="upload">${ic("upload")} Upload package</button>` : ""}</div>`;
   return `<div class="page narrow">
     <div class="page-head"><div><h1>Meeting packages</h1>
-      <p>${packetRole ? "Each package moves through four steps: intake, the AAVS read, your review, and release. Pick one to continue where it stands."
+      <p>${packetRole ? "Each package moves through three steps: intake, the AAVS findings (where you rule on each flag), and release. Pick one to continue where it stands."
         : "Packages for your assets. You see findings only after a validation officer has ruled on them and released them to you."}</p></div></div>
     ${body || empty}
   </div>`;
@@ -566,11 +566,11 @@ function statusBar(l) {
 }
 function pkgCard(p) {
   const st = stageOf(p);
-  const cta = { 1: "Start", 2: "View progress", 3: "Review", 4: st.tone === "done" || !p.latest?.flags ? "Open" : "Release" }[st.step];
+  const cta = { 1: "Start", 2: "View progress", 3: "Rule on flags", 4: st.tone === "done" || !p.latest?.flags ? "Open" : "Release" }[st.step];
   return `<div class="pcard" data-pkg="${h(p.package_id)}" role="button" tabindex="0">
     <div class="pc-a"><div class="pc-date">${h(fmtDate(p.meeting_date))}</div>
       <div class="pc-sub"><span class="mono">${h(p.package_id)}</span> · ${plural(p.documents.length, "document")}</div></div>
-    <div class="pc-b"><div class="pc-stage ${st.tone}">${st.tone === "busy" ? '<span class="spin"></span> ' : ""}${h(STEPS[st.step - 1])} (step ${st.step} of 4) · ${h(st.text)}</div>
+    <div class="pc-b"><div class="pc-stage ${st.tone}">${st.tone === "busy" ? '<span class="spin"></span> ' : ""}${h(["Intake", "AAVS findings", "AAVS findings", "Release"][st.step - 1])} (step ${[1, 2, 2, 3][st.step - 1]} of 3) · ${h(st.text)}</div>
       ${p.synopsis ? `<div class="pc-syn">${h(p.synopsis)}</div>` : ""}
       ${p.latest ? `${statusBar(p.latest)}<div class="pc-counts">${modeChip(p.latest.mode)} ${countsText(p.latest.counts)}</div>` : ""}</div>
     <span class="btn ${st.tone === "done" ? "" : "primary"} sm">${cta} ${ic("right")}</span></div>`;
@@ -1261,7 +1261,7 @@ function officerHome(ci) {
     const due = dueChip(p);
     if (p.running) q.push(queueRow("play", `AAVS is reading ${nm}`, "Results appear in Review when it finishes.", `<button class="btn sm" data-pkg="${h(p.package_id)}" data-gostep="2">Watch</button>`));
     else if (!p.latest) q.push(queueRow("inbox", `New package: ${nm} ${due}`, `${plural(p.documents.length, "document")} · not read yet`, `<button class="btn primary sm" data-pkg="${h(p.package_id)}" data-gostep="2">Start read</button>`));
-    else if (p.latest.open_flags) q.push(queueRow("flag", `${plural(p.latest.open_flags, "flag")} to rule on · ${nm} ${due}`, `${p.latest.flags} flagged of ${p.latest.findings} claims`, `<button class="btn primary sm" data-pkg="${h(p.package_id)}" data-gostep="3">Review</button>`, p.latest.counts?.DISCREPANCY ? "urgent" : ""));
+    else if (p.latest.open_flags) q.push(queueRow("flag", `${plural(p.latest.open_flags, "flag")} to rule on · ${nm} ${due}`, `${p.latest.flags} flagged of ${p.latest.findings} claims`, `<button class="btn primary sm" data-pkg="${h(p.package_id)}" data-gostep="3">Rule on flags</button>`, p.latest.counts?.DISCREPANCY ? "urgent" : ""));
     else if ((p.latest.ruled || 0) > (p.latest.released || 0)) q.push(queueRow("upload", `Rulings ready to release · ${nm}`, `${p.latest.ruled - p.latest.released} not yet sent to anyone`, `<button class="btn sm" data-pkg="${h(p.package_id)}" data-gostep="4">Release</button>`));
   }
   fieldWaiting.forEach((t) => q.push(queueRow("chat", `Case officer replied · ${h(srcName(t.asset_id))}`, h((t.messages.filter((m) => m.kind === "message").pop() || {}).body?.slice(0, 90) || ""), `<button class="btn primary sm" data-act="fuopen" data-st="${t.subject_type}" data-sid="${h(t.subject_id)}">Answer</button>`, "urgent")));
