@@ -1939,3 +1939,14 @@ body:not(.focus) .brief-more { display: none; }
 @media (max-width: 1180px) { .ops-ag span { display: none; } }
 .scan-bar .linkbtn svg { width: 13px; height: 13px; }
 .ag-layers.nom .ag-layer { grid-template-columns: minmax(0, 280px) minmax(0, 1fr); }
+
+/* ================================================================== v3: working screens read like a station system
+   The display face stays on the landing page and the AAVS wordmark; headings inside the application use the text face. */
+body.cmd #stage h1, body.cmd .pkg-head h1, body.cmd .bm-head h2, .term h2, .prestory h1 { font-family: var(--sans); letter-spacing: -.018em; font-weight: 700; }
+body.cmd .pkg-head h1 { font-size: 21px; }
+body.cmd .hello-t h1, body.cmd .page-head h1 { font-size: 25px; }
+.term h2 { font-size: 21px; }
+/* sign-in: the six identities fit one screen at 1280x800 */
+.pre-wrap.auth .term { width: min(820px, calc(100% - 32px)); max-height: calc(100vh - 44px); overflow-y: auto; padding: 22px 24px 16px; }
+.pre-wrap.auth .t-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 760px) { .pre-wrap.auth .t-list { grid-template-columns: minmax(0, 1fr); } }
