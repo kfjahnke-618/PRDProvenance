@@ -233,3 +233,21 @@ def test_v2_ci_indicators_are_for_network_roles_and_never_label_a_source(client)
     for u in ("u.co", "u.cmo"):
         as_user(client, u)
         assert client.get("/api/network/indicators").status_code == 403
+
+
+def test_v2_since_read_feeds_the_ruling_not_the_read(client):
+    from aavs import tools
+    from aavs.db import app_tx
+    as_user(client, "u.vo")
+    run = next(p for p in client.get("/api/packages").get_json() if p["package_id"] == "PKG-2026-1110")["latest"]["run_id"]
+    with app_tx() as c:
+        cl = c.execute("SELECT * FROM claims WHERE run_id=? AND text LIKE '%surveillance%' LIMIT 1", (run,)).fetchone()
+        before = c.execute("SELECT status, summary FROM findings WHERE claim_id=?", (cl["claim_id"],)).fetchone()
+    tools.run_check(f"ASK-{run}", "u.vo", cl, "ci_surveillance", {"asset_claimed_no_surveillance": True}, "officer question")
+    d = client.get(f"/api/runs/{run}/since-read").get_json()
+    assert cl["claim_id"] in d and d[cl["claim_id"]]["facts"]          # new evidence is reported for the ruling box
+    with app_tx() as c:
+        after = c.execute("SELECT status, summary FROM findings WHERE claim_id=?", (cl["claim_id"],)).fetchone()
+    assert after == before                                              # the read's finding is unchanged
+    as_user(client, "u.co")
+    assert client.get(f"/api/runs/{run}/since-read").status_code == 403

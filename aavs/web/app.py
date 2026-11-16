@@ -362,6 +362,14 @@ def api_run_picture(user, run_id):
     return jsonify(latest(run_id))
 
 
+@app.get("/api/runs/<run_id>/since-read")
+@api
+def api_since_read(user, run_id):
+    """PROTOTYPE (v2) - evidence found after the read (Ask AAVS checks), per claim, for the ruling box."""
+    from ..ask import since_read
+    return jsonify(since_read(user, run_id))
+
+
 @app.get("/api/runs/<run_id>/trace")
 @api
 def api_run_trace(user, run_id):

@@ -1042,8 +1042,8 @@ function composer(it) {
       ["dismissed", "No, not a concern", w.alts ? `${plural(w.alts, "innocent explanation")} to weigh` : "If the match has an ordinary reason"],
       ["further_validation", "Can't tell yet", w.open ? `${plural(w.open, "open question")}` : "Needs more validation"]]
     : [
-      ["confirmed", "No, the records contradict it", w.against ? `${plural(w.against, "record")} point${w.against === 1 ? "s" : ""} here` : "No record contradicts it"],
-      ["dismissed", "Yes, it holds up", [w.for && `${plural(w.for, "record")} support${w.for === 1 ? "s" : ""} it`, w.alts && `${plural(w.alts, "innocent explanation")} to weigh`].filter(Boolean).join(" · ") || "Nothing points here yet"],
+      ["confirmed", "No, the records contradict it", w.against ? `${plural(w.against, "record")} point${w.against === 1 ? "s" : ""} here${w.againstNew ? ` (+${w.againstNew} from your questions)` : ""}` : "No record contradicts it"],
+      ["dismissed", "Yes, it holds up", [w.for && `${plural(w.for, "record")} support${w.for === 1 ? "s" : ""} it${w.forNew ? ` (+${w.forNew} from your questions)` : ""}`, w.alts && `${plural(w.alts, "innocent explanation")} to weigh`].filter(Boolean).join(" · ") || "Nothing points here yet"],
       ["further_validation", "Can't tell yet", w.open ? `${plural(w.open, "open question")}` : "Needs more validation"]];
   // Records only: innocent explanations are possibilities to weigh, not evidence.
   const lean = w.against && !w.for ? "confirmed" : w.for && !w.against ? "dismissed" : null;
@@ -1052,6 +1052,7 @@ function composer(it) {
   return `<div class="dock" id="ruling"><div class="dock-q">${pv("you")} Your ruling ${hlp("ruling")}</div>
     <p class="rule-q">${q}</p>
     <p class="rule-note">You judge the claim against the records, not whether the asset is lying: the records cannot show intent. Why the asset said it is a question for the case officer's next debrief.</p>
+    ${sinceReadNote(it, w)}
     <div class="rule-opts" role="group" aria-label="Ruling">${segs}</div>
     <div class="dock-main"><textarea id="rationale" rows="2" placeholder="Why? In your own words (20+ characters). It goes with the ruling to the case officer and CMO.">${h(d.rationale)}</textarea>
       <button class="btn ghost sm draftbtn" data-act="draftreason" title="Write a starting reason from the records behind this flag. Read it and edit it before you record it.">${ic("bolt")} Draft from the evidence</button>
@@ -2292,7 +2293,8 @@ document.addEventListener("click", async (e) => {
     case "ask": { const cid = t.dataset.cid, inp = $("#askq"), q = (t.dataset.q || inp?.value || "").trim();
       if (!q) { toast("Type a question first.", true); return inp?.focus(); }
       S.asking = cid; S._keepScroll = true; renderMain();
-      try { const r = await api(`/api/runs/${S.run.run.run_id}/ask`, { method: "POST", json: { claim_id: cid, question: q } }); (S.asks ||= {})[cid] = r; }
+      try { const r = await api(`/api/runs/${S.run.run.run_id}/ask`, { method: "POST", json: { claim_id: cid, question: q } }); (S.asks ||= {})[cid] = r;
+        S.sinceRead = await api(`/api/runs/${S.run.run.run_id}/since-read`).catch(() => S.sinceRead); }
       catch (err) { toast(err.message, true); }
       S.asking = null; S._keepScroll = true; renderMain(); return; }
     case "askco-bulk": { const ids = (t.dataset.cids || "").split(","), list = items().filter((i) => ids.includes(i.claim.claim_id)); await go("followups");
@@ -2383,6 +2385,7 @@ async function loadTrace(runId) {
   try { S.trace = await api(`/api/runs/${runId}/trace`); } catch (_) { S.trace = null; }
   if (S.trace?.status !== "running") try { S.decisions = await api(`/api/runs/${runId}/decisions`); } catch (_) { S.decisions = null; }
   if (S.trace?.status !== "running") try { S.picture = await api(`/api/runs/${runId}/picture`); } catch (_) { S.picture = null; }
+  try { S.sinceRead = await api(`/api/runs/${runId}/since-read`); } catch (_) { S.sinceRead = {}; }
 }
 const mmss = (t) => t == null ? "" : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
 const WL_ICON = { start: "file", claims: "list", check: "search", decide: "flag", end: "check", rule: "shield" };
@@ -3198,10 +3201,12 @@ function factsOf(it) {
   return out.sort((a, b) => rank[a.tone] - rank[b.tone]);
 }
 function weigh(it) {
-  const f = it.finding || {}, facts = factsOf(it);
-  const ids = (t) => new Set(facts.filter((x) => t.includes(x.tone)).flatMap((x) => x.ids.length ? x.ids : [x.text])).size;
-  return { against: ids(f.status === "SIGNIFICANT_MATCH" ? ["concern", "against"] : ["against"]), for: ids(["for"]),
-    alts: (f.alternatives || []).length, open: (f.uncertainties || []).length, facts };
+  const f = it.finding || {}, facts = factsOf(it), nw = (S.sinceRead || {})[it.claim.claim_id] || { facts: [] };
+  const set = (list, t) => new Set(list.filter((x) => t.includes(x.tone)).flatMap((x) => x.ids.length ? x.ids : [x.text]));
+  const tones = (k) => k === "against" ? (f.status === "SIGNIFICANT_MATCH" ? ["concern", "against"] : ["against"]) : ["for"];
+  const both = (k) => { const a = set(facts, tones(k)), b = set(nw.facts, tones(k)); const added = [...b].filter((x) => !a.has(x)).length; return [a.size + added, added]; };
+  const [against, againstNew] = both("against"), [pro, forNew] = both("for");
+  return { against, for: pro, againstNew, forNew, alts: (f.alternatives || []).length, open: (f.uncertainties || []).length, facts, newFacts: nw.facts };
 }
 function factList(it, max = 4) {
   const facts = factsOf(it); if (!facts.length) return "";
@@ -3210,6 +3215,16 @@ function factList(it, max = 4) {
   return `<ul class="facts">${facts.slice(0, max).map(li).join("")}</ul>${facts.length > max ? `<details class="facts-more"><summary>${plural(facts.length - max, "more fact")}</summary><ul class="facts">${facts.slice(max).map(li).join("")}</ul></details>` : ""}`;
 }
 
+// New information since AAVS's read: it changes what the ruling weighs, never the read itself.
+function sinceReadNote(it, w) {
+  const t = threadFor("finding", it.finding?.finding_id), co = (t?.messages || []).filter((m) => m.kind === "message" && m.author_role === "case_officer");
+  const lastCo = co[co.length - 1];
+  if (!w.newFacts?.length && !lastCo) return "";
+  const tag = { against: ["Contradicts the claim", "disc"], for: ["Supports the claim", "ok"], concern: ["A concern", "match"] };
+  return `<div class="since"><div class="since-h">${ic("bolt")} New since AAVS's read <span>weighed in the counts below; the read itself is unchanged</span></div>
+    ${(w.newFacts || []).slice(-3).map((x) => `<div class="since-f t-${tag[x.tone][1]}"><b>${tag[x.tone][0]}</b> · from your question to AAVS · ${h(_short(x.text, 160))} <span class="fact-ids">${x.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span></div>`).join("")}
+    ${lastCo ? `<div class="since-f t-unc"><b>From the case officer</b> · ${h(_short(lastCo.body, 220))} <span class="hint">(a person's account: weigh it yourself; not counted as a record)</span></div>` : ""}</div>`;
+}
 // ------------------------------------------------------------------ v2: briefing view (one answer, one visual, details folded)
 document.addEventListener("toggle", (e) => { if (e.target.classList?.contains("more-fold")) { S.openDetails = e.target.open; if (e.target.open) setTimeout(() => { initLeafletMap(); }, 30); } }, true);
 function topMapItem() {

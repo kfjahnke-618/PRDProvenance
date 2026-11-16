@@ -1735,3 +1735,6 @@ body:not(.focus) .brief-more { display: none; }
 .verdict-c { display: grid; gap: 12px; } .v-reason { border-left: 3px solid var(--aavs, #a78bfa); padding: 4px 0 4px 12px; }
 .v-k { font: 700 10.5px/1.4 var(--tech, var(--mono)); letter-spacing: .12em; text-transform: uppercase; color: var(--aavs, #a78bfa); } .v-reason p { margin: 4px 0 0; color: var(--ink); line-height: 1.6; font-size: 14px; }
 .alts.why2col ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 5px; }
+.since { border: 1px solid rgba(56,189,248,.45); border-radius: 10px; padding: 8px 12px; margin: 0 0 10px; background: rgba(56,189,248,.05); display: grid; gap: 6px; font-size: 13px; }
+.since-h { font-weight: 650; color: var(--accent); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .since-h svg { width: 14px; height: 14px; } .since-h span { font-weight: 400; color: var(--muted); font-size: 12px; }
+.since-f { color: var(--ink-2); line-height: 1.5; } .since-f b { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; } .since-f.t-disc b { color: var(--disc); } .since-f.t-ok b { color: var(--ok); } .since-f.t-match b { color: var(--match); } .since-f.t-unc b { color: var(--accent); }

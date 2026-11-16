@@ -128,3 +128,28 @@ def _ask_api(prompt, handle):
             return llm.text_of(resp).strip()
         msgs.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": u.id, "content": handle(u.name, u.input)[0]} for u in uses]})
     return "AAVS reached its step limit before answering."
+
+
+def since_read(user, run_id):
+    """Evidence found AFTER the read, per claim: records the tool returned when the officer asked AAVS a question.
+    Sorted by the tool's own mechanical signals (code, not the model's wording). The read's findings never change;
+    this only feeds what the ruling box weighs."""
+    access.require(user, "view_packet")
+    sev = {"discrepancy": "against", "match": "concern", "support": "for"}
+    out = {}
+    with app_tx() as c:
+        rows = c.execute("SELECT claim_id, check_type, signals, created_at FROM check_results WHERE run_id=? ORDER BY created_at",
+                         (f"ASK-{run_id}",)).fetchall()
+        asset_of = {r["claim_id"]: r["asset_id"] for r in c.execute("SELECT claim_id, asset_id FROM claims WHERE run_id=?", (run_id,)).fetchall()}
+    for r in rows:
+        if asset_of.get(r["claim_id"]) not in user["compartments"]:
+            continue
+        d = out.setdefault(r["claim_id"], {"against": [], "for": [], "concern": [], "facts": []})
+        for s in json.loads(r["signals"] or "[]"):
+            tone = sev.get(s.get("severity"))
+            if not tone or not s.get("record_ids"):
+                continue
+            new = [x for x in s["record_ids"] if x not in d[tone]]
+            d[tone] += new
+            d["facts"].append({"tone": tone, "text": s.get("text", ""), "ids": s["record_ids"][:4], "check": r["check_type"], "at": r["created_at"]})
+    return out
