@@ -3284,9 +3284,9 @@ function triageView() {
     const other = ["confirmed", "dismissed", "further_validation"].filter((k) => k !== rec.dec);
     return `<div class="tr-row ${d ? "done" : ""} t-${f.status === "DISCREPANCY" ? "disc" : "match"}">
       <div class="tr-main"><span class="badge s-${f.status}">${h(label(f.status))}</span>
-        <div class="tr-claim"><b>${h(_short(shortClaim(it.claim.text), 90))}</b><span>${h(_short(why ? why.text : firstSentence(f.summary), 120))}</span></div>
+        <div class="tr-claim"><b>${h(it.claim.text)}</b><span>${h(why ? why.text : firstSentence(f.summary))}</span></div>
         <div class="tr-conf">${meter(st, false)}</div></div>
-      <div class="tr-rec">${d ? `<span class="pill ${d.decision}">${ic("check")} ${h(rulingLabel(d.decision, f.status))}</span><span class="tr-why">“${h(_short(d.rationale, 120))}”</span>${secondReviewChip(f)}`
+      <div class="tr-rec">${d ? `<span class="pill ${d.decision}">${ic("check")} ${h(rulingLabel(d.decision, f.status))}</span><span class="tr-why">“${h(d.rationale)}”</span>${secondReviewChip(f)}`
         : `<span class="tr-k">AAVS recommends</span><b class="tr-dec r-${rec.dec}">${h(rulingLabel(rec.dec, f.status))}</b><span class="tr-why">${h(rec.why)}</span>`}
         <span class="tr-btns">${d ? `<button class="btn sm" data-act="trdetail" data-cid="${h(cid)}">Change</button>` : `<button class="btn primary sm" data-act="tropen" data-cid="${h(cid)}" data-tdec="${rec.dec}">${ic("check")} Accept</button>
           ${other.map((k) => `<button class="btn sm ghost" data-act="tropen" data-cid="${h(cid)}" data-tdec="${k}">${h(rulingLabel(k, f.status))}</button>`).join("")}`}
@@ -3301,8 +3301,30 @@ function triageView() {
       <h2>${open ? `${plural(open, "flag")} to rule on` : "Every flag has a ruling"}</h2>
       <p>${open ? `AAVS recommends: ${sum}. Recommendations follow fixed rules on how strong the evidence is. You confirm each one, or choose otherwise.` : "Release the rulings to the case officer and the CMO."}</p></div>
       <div class="tr-hact">${open ? "" : `<button class="btn primary" data-step="4">Go to release ${ic("right")}</button>`}<button class="btn sm ghost" data-step="2">${ic("back")} AAVS assessment</button></div></div>
+    ${findingsWindow()}
+    <div class="eyebrow tr-sec">${pv("you")} Rule on each flag</div>
     <div class="tr-list">${sorted.map(row).join("")}</div>
     ${rest.length ? `<p class="tr-rest">${plural(rest.length, "other claim")} need no ruling (supported, or no record can check them). <button class="linkbtn" data-act="trdetail" data-cid="${h(rest[0].claim.claim_id)}">Look through them ${ic("right")}</button></p>` : ""}</section>`;
+}
+// Every finding in one compact window: verdict, evidence strength and the key evidence, in full. Nothing is cut short.
+function findingsWindow() {
+  const its = items(), rank = { DISCREPANCY: 0, SIGNIFICANT_MATCH: 1, CORROBORATED: 2, NEEDS_CLARIFICATION: 3, UNCHECKED: 4 };
+  const sorted = its.slice().sort((a, b) => (rank[a.finding?.status] ?? 9) - (rank[b.finding?.status] ?? 9) || strength(b).lvl - strength(a).lvl);
+  const key = (it) => { const f = it.finding || {}, fx = factsOf(it);
+    const x = f.status === "CORROBORATED" ? fx.find((y) => y.tone === "for") : fx.find((y) => y.tone === "against" || y.tone === "concern");
+    return x ? { text: x.text, ids: x.ids } : { text: firstSentence(f.summary) || "No Station record bears on this claim.", ids: [] }; };
+  const rows = sorted.map((it) => { const f = it.finding || {}, st = strength(it), k = key(it), d = lastRuling(it);
+    return `<tr data-claim="${h(it.claim.claim_id)}" data-goto="1" title="Open the full evidence">
+      <td class="fw-s"><span class="badge s-${f.status}">${h(label(f.status))}</span></td>
+      <td class="fw-c">${h(it.claim.text)}<span class="fw-line">${S.run.documents[it.claim.doc_id]?.doc_type === "OPS_CABLE" ? "Cable" : "FIR"} line ${it.claim.line_no}</span></td>
+      <td class="fw-m">${meter(st, false)}</td>
+      <td class="fw-e">${h(k.text)}${k.ids.length ? ` <span class="fact-ids">${k.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</td>
+      <td class="fw-r">${d ? `<span class="pill ${d.decision}">${h(rulingLabel(d.decision, f.status))}</span>` : isFlag(it) ? `<span class="fw-open">to rule</span>` : `<span class="faint">no ruling needed</span>`}</td></tr>`; }).join("");
+  const n = (k) => its.filter((i) => (k === "U" ? ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(i.finding?.status) : i.finding?.status === k)).length;
+  return `<div class="card fwin"><div class="fw-h"><b>${pv("aavs")} All ${its.length} findings</b>
+      <span><i class="s-DISCREPANCY"></i>${n("DISCREPANCY")} conflict <i class="s-SIGNIFICANT_MATCH"></i>${n("SIGNIFICANT_MATCH")} concern <i class="s-CORROBORATED"></i>${n("CORROBORATED")} supported <i class="s-UNCHECKED"></i>${n("U")} can't verify</span>
+      <span class="hint">Strength = how much evidence backs the verdict · click a row for the full evidence</span></div>
+    <div class="fw-scroll"><table class="fw-t"><thead><tr><th>Verdict</th><th>The asset said</th><th>Strength</th><th>Key evidence</th><th>Ruling</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 async function triageRecord(cid) {
   const it = items().find((i) => i.claim.claim_id === cid); if (!it || !S.trOpen) return;
