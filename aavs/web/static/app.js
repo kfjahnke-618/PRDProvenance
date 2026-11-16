@@ -514,7 +514,7 @@ function renderTop() {
 function renderMain() {
   renderOps();
   const st = $("#stage");
-  const fixed = S.view === "pkg" && S.step === 3 && S.run;
+  const fixed = S.view === "pkg" && S.step === 3 && S.run && S.triage === false;
   st.className = "stage" + (fixed ? " fixed" : "");
   if (S.view === "home") st.innerHTML = homeDash() + (briefing() ? `<div class="brief-more"><button class="btn" data-act="focus">${ic("down")} Show everything on this page (analyst view)</button></div>` : "");
   else if (S.view === "pkg") {
@@ -597,7 +597,7 @@ function packageView() {
         ${can("run_validation") && !p.running && S.session.ai_reads !== false ? `<button class="btn live-btn" data-act="liveread" title="Start a new read with Claude and watch AAVS work live (about 3 minutes)"><i class="rec"></i>Live read with Claude</button>` : ""}</div>
       <div class="stepper">${stepper}</div></div>
     ${suspiciousBanner()}
-    <div class="pkg-body ${S.step === 3 && run ? "review" : ""}">${body}</div></div>`;
+    <div class="pkg-body ${S.step === 3 && run && S.triage === false ? "review" : ""}">${body}</div></div>`;
 }
 function modeSelect() {
   return `<select class="select" id="modeSel" title="Which AI engine runs the read">${Object.entries(S.session.mode_labels).filter(([k]) => S.session.ai_reads !== false || !isAI(k))
@@ -672,6 +672,7 @@ function stepRead(p) {
 
 // ------------------------------------------------------------------ step 3: review
 function stepReview() {
+  if (S.triage !== false) return triageView();
   const its = items();
   const flags = its.filter(isFlag), rest = its.filter((i) => !isFlag(i));
   const row = (it) => { const d = lastRuling(it), s = it.finding?.status || "UNCHECKED";
@@ -2203,7 +2204,7 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.user) return renderPassphrase(t.dataset.user);
   if (t.dataset.pkg) return openPackage(t.dataset.pkg, +t.dataset.gostep || undefined);
   if (t.dataset.view) return go(t.dataset.view);
-  if (t.dataset.claim) { S.claimId = t.dataset.claim; return t.dataset.goto ? setStep(3) : selectClaim(t.dataset.claim); }
+  if (t.dataset.claim) { S.claimId = t.dataset.claim; S.triage = false; return t.dataset.goto ? setStep(3) : selectClaim(t.dataset.claim); }
   if (t.dataset.step) return setStep(+t.dataset.step);
   if (t.dataset.docTab) { S.docTab = +t.dataset.docTab; return renderMain(); }
   if (t.dataset.dec) { S.drafts[current().finding.finding_id].decision = t.dataset.dec; S._keepScroll = true; return renderMain(); }
@@ -2271,6 +2272,10 @@ document.addEventListener("click", async (e) => {
     case "next": return move(1);
     case "nextopen": return nextOpen();
     case "rule": return submitRuling();
+    case "totriage": S.triage = true; S.trOpen = null; return renderMain();
+    case "trdetail": S.triage = false; S.fullView = false; return selectClaim(t.dataset.cid);
+    case "tropen": S.trOpen = S.trOpen?.cid === t.dataset.cid && S.trOpen?.dec === t.dataset.tdec ? null : { cid: t.dataset.cid, dec: t.dataset.tdec }; S._keepScroll = true; renderMain(); return setTimeout(() => $(`#trr-${t.dataset.cid}`)?.focus(), 30);
+    case "trrecord": return triageRecord(t.dataset.cid);
     case "prestory": return preStory();
     case "docpreview": return docPreview(t.dataset.pid);
     case "dpclose": return closeOverlays();
@@ -2922,7 +2927,7 @@ function lineClaims(doc, line) {
 try { history.scrollRestoration = "manual"; } catch (_) {}
 document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target?.id === "askq") { e.preventDefault(); document.querySelector('#sec-ask [data-act="ask"].btn')?.click(); } });
 function viewToggle() {
-  return `<div class="vt"><span class="hint">View</span><button class="vt-b ${S.fullView ? "" : "on"}" data-act="fullview" data-v="0">Simple</button><button class="vt-b ${S.fullView ? "on" : ""}" data-act="fullview" data-v="1">All evidence</button></div>`;
+  return `<div class="vt"><button class="btn sm vt-back" data-act="totriage">${ic("back")} All flags</button><span class="hint">View</span><button class="vt-b ${S.fullView ? "" : "on"}" data-act="fullview" data-v="0">Simple</button><button class="vt-b ${S.fullView ? "on" : ""}" data-act="fullview" data-v="1">All evidence</button></div>`;
 }
 function simpleFocus(it, o) {
   const c = it.claim, f = it.finding || {}, cs = f.checks_selected || {}, checks = cs.checks || [];
@@ -3258,6 +3263,58 @@ function sinceReadNote(it, w) {
     ${(w.newFacts || []).slice(-3).map((x) => `<div class="since-f t-${tag[x.tone][1]}"><b>${tag[x.tone][0]}</b> · from your question to AAVS · ${h(_short(x.text, 160))} <span class="fact-ids">${x.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span></div>`).join("")}
     ${lastCo ? `<div class="since-f t-unc"><b>From the case officer</b> · ${h(_short(lastCo.body, 220))} <span class="hint">(a person's account: weigh it yourself; not counted as a record)</span></div>` : ""}</div>`;
 }
+// ------------------------------------------------------------------ v2: Review as one triage list (AAVS recommends; a person confirms)
+// The recommendation is a fixed rule over the evidence strength and direction, never the model's opinion of the asset:
+// strong or moderate evidence against the claim -> it doesn't hold up; a single or weak record -> can't tell yet, corroborate first.
+function recOf(it) {
+  const f = it.finding || {}, st = strength(it);
+  if (f.status === "DISCREPANCY") return st.lvl >= 2 ? { dec: "confirmed", why: `${st.t} evidence: ${st.why}` } : { dec: "further_validation", why: "Only one record, or only the asset's own earlier words: corroborate before relying on it." };
+  if (f.status === "SIGNIFICANT_MATCH") return st.lvl >= 2 ? { dec: "confirmed", why: `${st.t} evidence of a pattern worth acting on.` } : { dec: "further_validation", why: "A single match: worth watching, not yet a conclusion." };
+  return { dec: "further_validation", why: "No record settles it." };
+}
+function triageView() {
+  const its = items(), flags = its.filter(isFlag), rest = its.filter((i) => !isFlag(i));
+  const sorted = flags.slice().sort((a, b) => (!!lastRuling(a) - !!lastRuling(b)) || strength(b).lvl - strength(a).lvl || importance(b).lvl - importance(a).lvl);
+  const recCount = {}; flags.filter((i) => !lastRuling(i)).forEach((i) => { const k = recOf(i).dec; recCount[k] = (recCount[k] || 0) + 1; });
+  const open = openFlags().length;
+  const row = (it) => {
+    const f = it.finding, st = strength(it), rec = recOf(it), d = lastRuling(it), cid = it.claim.claim_id;
+    const why = factsOf(it).find((x) => x.tone === "against" || x.tone === "concern");
+    const o = S.trOpen?.cid === cid ? S.trOpen : null;
+    const other = ["confirmed", "dismissed", "further_validation"].filter((k) => k !== rec.dec);
+    return `<div class="tr-row ${d ? "done" : ""} t-${f.status === "DISCREPANCY" ? "disc" : "match"}">
+      <div class="tr-main"><span class="badge s-${f.status}">${h(label(f.status))}</span>
+        <div class="tr-claim"><b>${h(_short(shortClaim(it.claim.text), 90))}</b><span>${h(_short(why ? why.text : firstSentence(f.summary), 120))}</span></div>
+        <div class="tr-conf">${meter(st, false)}</div></div>
+      <div class="tr-rec">${d ? `<span class="pill ${d.decision}">${ic("check")} ${h(rulingLabel(d.decision, f.status))}</span><span class="tr-why">“${h(_short(d.rationale, 120))}”</span>${secondReviewChip(f)}`
+        : `<span class="tr-k">AAVS recommends</span><b class="tr-dec r-${rec.dec}">${h(rulingLabel(rec.dec, f.status))}</b><span class="tr-why">${h(rec.why)}</span>`}
+        <span class="tr-btns">${d ? `<button class="btn sm" data-act="trdetail" data-cid="${h(cid)}">Change</button>` : `<button class="btn primary sm" data-act="tropen" data-cid="${h(cid)}" data-tdec="${rec.dec}">${ic("check")} Accept</button>
+          ${other.map((k) => `<button class="btn sm ghost" data-act="tropen" data-cid="${h(cid)}" data-tdec="${k}">${h(rulingLabel(k, f.status))}</button>`).join("")}`}
+          <button class="btn sm ghost" data-act="trdetail" data-cid="${h(cid)}">Details ${ic("right")}</button></span></div>
+      ${o && !d ? `<div class="tr-confirm"><label>Your ruling: <b>${h(rulingLabel(o.dec, f.status))}</b>${o.dec === "dismissed" && f.status === "DISCREPANCY" ? ` <span class="hint">(a dismissal goes to the Chief of Station for a second review)</span>` : ""}</label>
+          <textarea id="trr-${h(cid)}" rows="2">${h(draftReason(it, o.dec).trim())}</textarea>
+          <div class="tr-cact"><span class="hint">Drafted from the records. Edit it: the reason is yours.</span><button class="btn sm" data-act="tropen" data-cid="${h(cid)}" data-tdec="${o.dec}">Cancel</button><button class="btn primary sm" data-act="trrecord" data-cid="${h(cid)}">Record ruling</button></div></div>` : ""}</div>`;
+  };
+  const short = { confirmed: "doesn't hold up", dismissed: "holds up", further_validation: "can't tell yet" };
+  const sum = Object.entries(recCount).map(([k, n]) => `<span class="r-${k}">${n} ${short[k]}</span>`).join(" · ");
+  return `<section class="triage"><div class="tr-head"><div><span class="eyebrow">${pv("aavs")} Review · ${plural(flags.length, "flag")}</span>
+      <h2>${open ? `${plural(open, "flag")} to rule on` : "Every flag has a ruling"}</h2>
+      <p>${open ? `AAVS recommends: ${sum}. Recommendations follow fixed rules on how strong the evidence is. You confirm each one, or choose otherwise.` : "Release the rulings to the case officer and the CMO."}</p></div>
+      <div class="tr-hact">${open ? "" : `<button class="btn primary" data-step="4">Go to release ${ic("right")}</button>`}<button class="btn sm ghost" data-step="2">${ic("back")} AAVS assessment</button></div></div>
+    <div class="tr-list">${sorted.map(row).join("")}</div>
+    ${rest.length ? `<p class="tr-rest">${plural(rest.length, "other claim")} need no ruling (supported, or no record can check them). <button class="linkbtn" data-act="trdetail" data-cid="${h(rest[0].claim.claim_id)}">Look through them ${ic("right")}</button></p>` : ""}</section>`;
+}
+async function triageRecord(cid) {
+  const it = items().find((i) => i.claim.claim_id === cid); if (!it || !S.trOpen) return;
+  const rationale = ($(`#trr-${cid}`)?.value || "").trim();
+  if (rationale.length < 20) return toast("Write at least 20 characters of reasoning.", true);
+  try {
+    const r = await api(`/api/findings/${it.finding.finding_id}/disposition`, { method: "POST", json: { decision: S.trOpen.dec, rationale, release_to: lastRuling(it)?.release_to || [] } });
+    it.finding.dispositions = r.dispositions; S.trOpen = null; loadPackages();
+    toast(openFlags().length ? "Ruling recorded." : "Ruling recorded. Every flag now has a ruling."); S._keepScroll = true; renderMain();
+  } catch (e) { toast(e.message, true); }
+}
+
 // ------------------------------------------------------------------ v2: briefing view (one answer, one visual, details folded)
 document.addEventListener("toggle", (e) => {
   const t = e.target;
@@ -3556,9 +3613,9 @@ const GUIDE = [
       [".card.fboard", "Findings, grouped. Open one row to show the evidence and how AAVS reached it."]],
     say: "After checking claim by claim, AAVS reads its findings together. The phone, route and surveillance claims are one story; the promotion and access claims another. It never rates the asset; it shows what the records say, and you can open any finding to see exactly how it got there." },
   { who: "u.vo", go: "pkg-latest:3", title: "Rule on a flag", steps: [
-      [".stage-c", "The verdict at the top: how strong the flag is, and the reasons as bullets. Click a reason to see its record."],
-      ["#ruling", "Does the claim hold up against the records? Draft from the evidence, edit it, record."]],
-    say: "A person makes every call. The validation officer answers one question: does the claim hold up against the records? Each answer shows how much evidence points to it. Dismissing a flag needs a second officer's agreement." },
+      [".tr-list", "Every flag in one list: AAVS's verdict, how strong the evidence is, and what it recommends."],
+      ['.tr-row:not(.done) [data-act="tropen"]', "Accept a recommendation: the reason is drafted from the records. Read it, edit a word, record. Details › opens the full evidence."]],
+    say: "AAVS lists every flag with how strong the evidence is and what it recommends, by fixed rules: strong evidence against a claim means it doesn't hold up; a single record means can't tell yet, corroborate first. A person confirms each one with a written reason, or chooses otherwise, and can open the full evidence behind any flag. Dismissing a flag needs a second officer's agreement." },
   { who: "u.vo", go: "pkg-latest:4", title: "Release", steps: [
       ['[data-act="saverelease"]', "Release the rulings. The recommended recipients are already ticked."]],
     say: "The rulings go to the case officer, who acts on them, and to the collection management officer, who decides whether the intelligence goes to customers." },
