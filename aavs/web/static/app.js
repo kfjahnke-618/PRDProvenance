@@ -13,7 +13,7 @@ const S = {
 };
 const ORDER = ["DISCREPANCY", "SIGNIFICANT_MATCH", "NEEDS_CLARIFICATION", "UNCHECKED", "CORROBORATED"];
 const FLAGS = new Set(["DISCREPANCY", "SIGNIFICANT_MATCH"]);
-const STEPS = ["Intake", "AAVS read", "Review", "Release"];
+const STEPS = ["Intake", "AAVS assessment", "Review", "Release"];
 const DECISION_SHORT = { confirmed: "Confirmed", dismissed: "Dismissed", further_validation: "More validation" };
 const CHECK_LABEL = { location_records: "Location records", open_source: "Open-source press", prior_reporting: "Asset's prior reporting",
   cross_source: "Other sources", ci_surveillance: "CI surveillance" };
@@ -633,6 +633,7 @@ function stepRead(p) {
   return `<div class="col-wrap">
     <div class="lead"><h2>${flags ? `AAVS raised ${plural(flags, "flag")} for your review` : "AAVS raised no flags"}</h2>
       <p>It extracted ${plural(its.length, "claim")} and ran ${plural(checks, "check")} in ${dur(r.duration_s)} (${h(modeLabel(r.mode))}). It compiles evidence and does not rate the asset. Every ruling is yours.</p></div>
+    ${assessmentPanel(r)}
     ${readStamp(r, its.length, checks)}
     ${decisionsPanel(r)}
     <div class="tiles">${tiles}</div>
@@ -655,6 +656,7 @@ function stepReview() {
     return `<button class="nrow s-${s} ${it.claim.claim_id === S.claimId ? "on" : ""}" data-claim="${h(it.claim.claim_id)}">
       <span class="sico" title="${h(label(s))}">${ic(STATUS_ICON[s] || "info")}</span><span class="nt">${h(shortClaim(it.claim.text))}</span>${d ? `<span class="ok" title="Ruled">${ic("check")}</span>` : ""}</button>`; };
   const nav = `<aside class="navlist">
+    <button class="btn sm back-assess" data-step="2">${ic("back")} AAVS assessment</button>
     <div class="ng">Flags <span>${flags.length - openFlags().length}/${flags.length} ruled</span></div>${flags.map(row).join("") || '<div class="nnone">None</div>'}
     <div class="ng">For awareness <span>${rest.length}</span></div>${rest.map(row).join("")}</aside>`;
   return nav + `<section class="focus" id="focus">${focusPanel()}</section>`;
@@ -2652,6 +2654,46 @@ function flowPage() {
     <div class="eyebrow sec">What this has produced</div><div class="ocs">${outcomes}</div>
     ${table}
     <p class="hint">Counts come from the live records. ${F.view === "field" ? "You see your own meetings and the rulings released to you, never the station's records." : F.view === "cmo" ? "You see whether validation is finished, never what was flagged." : ""}</p></div>`;
+}
+
+// ------------------------------------------------------------------ PROTOTYPE: AAVS assessment (determinations + next steps)
+// The sentence that says what the records show, skipping a restatement of the asset's own words.
+const firstSentence = (t) => {
+  const ss = String(t || "").replace(/\s+/g, " ").match(/[^.!?]+(?:[.!?](?=\s|$)|$)/g) || [];
+  const restates = /^\s*(the )?(asset|source)( now)? (says|said|stated|reported|named|claims|attributes|describes)\b/i;
+  return (ss.find((x) => !restates.test(x) && x.trim().length > 25) || ss[0] || "").trim();
+};
+function assessmentPanel(r) {
+  const its = items(), byStatus = (st) => its.filter((i) => i.finding?.status === st);
+  const disc = byStatus("DISCREPANCY"), match = byStatus("SIGNIFICANT_MATCH"), unc = its.filter((i) => ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(i.finding?.status)), corr = byStatus("CORROBORATED");
+  const ai = isAI(r.mode), p = pkg() || {};
+  const usedIn = (list, check) => list.filter((i) => (i.finding.evidence || []).some((e) => e.check === check) || (i.finding.checks_selected?.checks || []).some((c) => c.check === check));
+  const bottom = `${ai ? "AAVS" : "The rules-only read"} found <b>${plural(disc.length, "conflict")}</b> between the asset's account and the Station's records${match.length ? `, <b>${plural(match.length, "match", "matches")} that raise${match.length === 1 ? "s" : ""} a concern</b>` : ""}, and could not verify <b>${plural(unc.length, "claim")}</b>${corr.length ? `; ${corr.length} ${corr.length === 1 ? "was" : "were"} supported by an outside record` : ""}. Nothing here rates the asset.`;
+  const row = (it) => { const f = it.finding, d = lastRuling(it);
+    return `<li><span class="badge s-${f.status}">${h(label(f.status))}</span><div><b>${h(shortClaim(it.claim.text))}</b><span>${h(firstSentence(f.summary) || "No record bears on this claim.")}</span></div>
+      ${d ? `<span class="pill ${d.decision}">${h(DECISION_SHORT[d.decision])}</span>` : ""}<button class="linkbtn as-open" data-claim="${h(it.claim.claim_id)}" data-goto="1">Review ${ic("right")}</button></li>`; };
+  const group = (title, list, tone, open) => list.length ? `<details class="as-g t-${tone}" ${open ? "open" : ""}><summary><b>${h(title)}</b><span>${list.length}</span></summary><ul class="as-list">${list.map(row).join("")}</ul></details>` : "";
+  // Next steps: fixed rules over AAVS's results, labelled as such.
+  const steps = [], open = openFlags().length;
+  const nm = (S.nextMeetings || []).find((m) => m.package_id === p.package_id);
+  if (open) steps.push([`Rule on ${plural(open, "flag")} in Review, each with a written reason.`, `data-step="3"`, "Go to Review"]);
+  if (nm && nm.date && (open || nm.awaiting_second_review || nm.returned_by_chief)) steps.push([`Hold the ${fmtDate(nm.date)} meeting until every flag is ruled and any dismissal is countersigned by the Chief of Station.`, `data-view="home"`, "See the checklist"]);
+  if (usedIn(disc, "ci_surveillance").length) steps.push(["Treat the next meeting as possibly watched: countersurveillance logged a possible tail. Consider extra coverage or a new site.", null]);
+  if (usedIn(disc, "location_records").length) steps.push(["Ask the case officer to re-debrief the asset on phone handling: the phone records do not match their account.", `data-view="followups"`, "Message the case officer"]);
+  if (usedIn(disc, "prior_reporting").length) steps.push(["Re-debrief the asset on their access: their account has changed from earlier reporting.", null]);
+  if (usedIn(disc, "open_source").length) steps.push(["Before relying on the reporting, check whether it was already public: the press carried it first.", null]);
+  if (usedIn([...disc, ...match], "cross_source").length) steps.push(["Check whether the sources share a sub-source before counting them as independent confirmation.", `data-view="network"`, "Open the network view"]);
+  if (unc.length) steps.push([`${plural(unc.length, "claim")} could not be checked: task another source or ask the case officer for corroboration before disseminating.`, null]);
+  if (!open && its.some(isFlag) && !its.some((i) => (lastRuling(i)?.release_to || []).length)) steps.push(["Release your rulings to the case officer and the CMO.", `data-step="4"`, "Go to Release"]);
+  const qs = [...disc, ...match].flatMap((i) => (i.finding.uncertainties || []).slice(0, 1)).slice(0, 4);
+  return `<div class="card assess"><div class="as-h"><span class="pv pv-aavs">AAVS</span><div><b>AAVS assessment</b><p>${bottom}</p></div></div>
+    <div class="as-cols"><div class="as-det"><div class="eyebrow">${pv("aavs")} Determinations</div>
+        ${group("Conflicts with the records", disc, "disc", true)}${group("Matches that raise a concern", match, "match", true)}
+        ${group("Could not verify", unc, "unc", false)}${group("Supported by an outside record", corr, "ok", false)}</div>
+      <div class="as-next"><div><div class="eyebrow">${pv("rule")} Recommended next steps</div>
+        <ol class="as-steps">${steps.map(([t, act, lbl]) => `<li><span>${h(t)}</span>${act ? `<button class="btn sm" ${act}>${h(lbl)} ${ic("right")}</button>` : ""}</li>`).join("") || "<li><span>Nothing outstanding.</span></li>"}</ol>
+        <p class="hint">Suggested by fixed rules from AAVS's findings. The decisions are yours.</p>
+        </div>${qs.length ? `<div><div class="eyebrow">${pv("aavs")} Open questions AAVS raised</div><ul class="as-qs">${qs.map((q) => `<li>${h(q)}</li>`).join("")}</ul></div>` : ""}</div></div></div>`;
 }
 
 $("#stage").innerHTML = loading;
