@@ -106,6 +106,14 @@ def api_users():
     return jsonify([{k: u[k] for k in ("user_id", "name", "role", "compartments")} for u in access.all_users()])
 
 
+def _demo_state():
+    """PROTOTYPE: when a saved backup state is loaded (reset_demo.sh --with-sample), say so on every screen."""
+    try:
+        return json.loads((config.INSTANCE_DIR / "demo_state.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
 @app.get("/api/session")
 def api_session_get():
     user = _user()
@@ -113,6 +121,7 @@ def api_session_get():
         return jsonify(user=None), 200
     return jsonify(user=user, permissions=_perms(user), roles=access.ROLES,
                    agent_mode=config.resolve_agent_mode(), mode_labels=MODE_LABEL, ai_reads=config.ALLOW_AI_READS,
+                   demo_state=_demo_state(),
                    osint_backend=config.osint_backend(), status_labels=STATUS_LABEL, decisions=DECISIONS,
                    releasable_roles=list(RELEASABLE_ROLES))
 

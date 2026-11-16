@@ -1,14 +1,14 @@
 CLASSIFICATION: SYNTHETIC // TRAINING USE ONLY
 CABLE: PRAGUE-OPS-2026-0462
-DATE: 2026-11-15
+DATE: 2026-11-18
 FROM: PRAGUE STATION
-SUBJECT: GS/AMBERLINE (A-017) UNSCHEDULED MEETING OF 14 NOVEMBER 2026
+SUBJECT: GS/AMBERLINE (A-017) UNSCHEDULED MEETING OF 17 NOVEMBER 2026
 ASSET: A-017
-MEETING DATE: 2026-11-14
+MEETING DATE: 2026-11-17
 MEETING SITE: SH-VINOHRADY
 
-1. SUMMARY: C/O met GS/AMBERLINE at SH-VINOHRADY from 1930 to 2030 local on 14 November 2026, at the asset's urgent request.
-2. MEETING ARRANGEMENTS: Asset used the emergency signal on 13 November to ask for a meeting before the scheduled 24 November date.
+1. SUMMARY: C/O met GS/AMBERLINE at SH-VINOHRADY from 1930 to 2030 local on 17 November 2026, at the asset's urgent request.
+2. MEETING ARRANGEMENTS: Asset used the emergency signal on 16 November to ask for a meeting before the scheduled 24 November date.
 3. ASSET STATED they left their personal phone at home in Dejvice at approximately 1800 before beginning their route.
 4. ASSET STATED they walked from Hradčanská through Letná Park and took the tram to Náměstí Míru, arriving at the safe house at 1930.
 5. ASSET STATED they observed no surveillance at any point during the route.

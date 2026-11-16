@@ -41,7 +41,7 @@ Run `./scripts/reset_demo.sh` again whenever you want the demo back to its clean
 (`./scripts/reset_demo.sh --rules` rebuilds it with fast rules-only reads instead).
 
 **To try the full flow live:** sign in as the Case Officer and upload the two files in `data/demo/sample_upload/`
-(asset A-017, meeting date 14 Nov 2026), then as the Validation / CI Officer click **Run AAVS** (needs a Claude
+(asset A-017, meeting date 17 Nov 2026), then as the Validation / CI Officer click **Run AAVS** (needs a Claude
 login, below).
 
 Sign in by picking a role on the welcome screen. **Any passphrase works in the class demo.** To require one, start

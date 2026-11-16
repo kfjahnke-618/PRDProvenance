@@ -140,7 +140,7 @@
   {
    "ping_id": "LP-7101",
    "device_id": "DEV-017-P1",
-   "ts": "2026-11-14T18:00:00",
+   "ts": "2026-11-17T18:00:00",
    "lat": 50.1003,
    "lon": 14.3968,
    "source": "SYNTHETIC-SIGINT"
@@ -148,7 +148,7 @@
   {
    "ping_id": "LP-7102",
    "device_id": "DEV-017-P1",
-   "ts": "2026-11-14T18:45:00",
+   "ts": "2026-11-17T18:45:00",
    "lat": 50.1003,
    "lon": 14.3968,
    "source": "SYNTHETIC-SIGINT"
@@ -156,7 +156,7 @@
   {
    "ping_id": "LP-7103",
    "device_id": "DEV-017-P1",
-   "ts": "2026-11-14T19:40:00",
+   "ts": "2026-11-17T19:40:00",
    "lat": 50.1003,
    "lon": 14.3968,
    "source": "SYNTHETIC-SIGINT"
@@ -164,7 +164,7 @@
   {
    "ping_id": "LP-7104",
    "device_id": "DEV-017-P1",
-   "ts": "2026-11-14T21:10:00",
+   "ts": "2026-11-17T21:10:00",
    "lat": 50.1003,
    "lon": 14.3968,
    "source": "SYNTHETIC-SIGINT"
@@ -201,9 +201,9 @@
   {
    "record_id": "CI-0701",
    "asset_id": "A-017",
-   "date": "2026-11-14",
-   "start": "2026-11-14T18:20:00",
-   "end": "2026-11-14T18:50:00",
+   "date": "2026-11-17",
+   "start": "2026-11-17T18:20:00",
+   "end": "2026-11-17T18:50:00",
    "location": "Letná Park",
    "observation": "Countersurveillance team observed an unidentified woman photographing the asset near the Letná Park metronome, then following on foot for about ten minutes."
   }
@@ -313,8 +313,8 @@
    "article_id": "OS-7101",
    "outlet": "Radio Prague International (synthetic stand-in)",
    "language": "en",
-   "published": "2026-11-13",
-   "url": "https://example.invalid/rpi/2026-11-13",
+   "published": "2026-11-16",
+   "url": "https://example.invalid/rpi/2026-11-16",
    "title": "Foreign ministry to summon Russian ambassador",
    "snippet": "The Czech foreign ministry said it will summon the Russian ambassador on 18 November over the expulsion dispute."
   }
@@ -324,10 +324,10 @@
    "record_id": "XS-0701",
    "source_id": "S-HALYARD",
    "source_desc": "GS/HALYARD, separate Station asset, Russian trade mission",
-   "date": "2026-11-14",
+   "date": "2026-11-17",
    "report_ref": "PRAGUE-FIR-2026-0465",
    "topic": "security inquiry",
-   "text": "Mission staff say the embassy security officer spent Friday questioning consular employees one by one about missing documents.",
+   "text": "Mission staff say the embassy security officer spent last Friday questioning consular employees one by one about missing documents.",
    "sub_source": "trade mission colleague"
   }
  ]

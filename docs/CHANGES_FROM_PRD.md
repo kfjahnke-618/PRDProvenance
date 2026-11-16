@@ -45,7 +45,7 @@ Status key:
 | **Built** | N2 Patterns across assets | The network view and source profiles; repeated alignment between sources is flagged. *(Merged)* |
 | **Added** | N3 Follow-up validation questions | **"Ask AAVS"**: the officer asks about one claim and Claude may run up to 4 read-only checks to answer. Answers are stored separately from the read, append-only and audit-logged. It says plainly when the Station holds no relevant record (for example, transit tickets). *(Branch)* |
 | **Dropped** | N4 Additional CI holdings | Not built; the synthetic countersurveillance logs cover the demo. |
-| **Added** | Behaviour over time | PRD §6.1 says the Ops Cable covers "what the officer noticed about them", but the agent skips C/O OBSERVATION lines. The app now shows the case officer's notes across meetings with recurring themes (money, resettlement, stress); for AMBERLINE, resettlement and stress recur on 10 and 14 Nov. No score. *(Branch)* |
+| **Added** | Behaviour over time | PRD §6.1 says the Ops Cable covers "what the officer noticed about them", but the agent skips C/O OBSERVATION lines. The app now shows the case officer's notes across meetings with recurring themes (money, resettlement, stress); for AMBERLINE, resettlement and stress recur on 10 and 17 Nov. No score. *(Branch)* |
 
 ## 5. Agent architecture
 
@@ -63,7 +63,7 @@ Status key:
 | **Built** | Location, countersurveillance, prior reporting, other sources | Synthetic, over real Prague streets, as specified. |
 | **Added** | Demo data | Five extra synthetic meetings and a Station Prague scenario (two assets whose reporting starts to echo), so the demo has a story. |
 | **Added** | Asset files and debrief history | A detailed synthetic file on each asset: background, family, career, recruitment, motivation, payments, access, routine, devices, past testing and the Station's watch points. Nine dated debrief statements (family, routine, access, colleagues) in the demo's prior-reporting records, so AAVS can catch small inconsistencies during a live read. Demo data only: the blind-test data is untouched. *(Branch)* |
-| **Added** | A ready-to-upload sample package | `data/demo/sample_upload/` (an urgent 14 Nov meeting) with matching records, so a live demo can run the whole flow: case officer upload → AAVS read → rulings → release → second review. *(Branch)* |
+| **Added** | A ready-to-upload sample package | `data/demo/sample_upload/` (an urgent 17 Nov meeting) with matching records, so a live demo can run the whole flow: case officer upload → AAVS read → rulings → release → second review. *(Branch)* |
 | **Changed** | Demo reset | `./scripts/reset_demo.sh` now restores a saved state in which every package was read by Claude, so teammates see the AI panels without a Claude account. `--rules` rebuilds with rules-only reads. *(Branch)* |
 | **Dropped** | Satellite imagery | Not in the PRD's sources (it appears only in the Curveball background). A good future source. |
 
