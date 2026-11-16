@@ -458,6 +458,15 @@ def api_my_assets(user):
     with holdings_conn_readonly() as h:
         rows = h.execute(f"SELECT asset_id, cryptonym, cover_position, station, recruited FROM assets "
                          f"WHERE asset_id IN ({','.join('?' * len(comps))}) ORDER BY asset_id", comps).fetchall()
+    # v2: the case officer handles the asset, so they hold its file (background, family, routine). Still no records.
+    if user["role"] in ("case_officer", "validation_officer", "chief_of_station"):
+        from ..asset_files import asset_file
+        for r in rows:
+            f = asset_file(r["asset_id"])
+            if f and user["role"] == "case_officer":      # the Station's own CI watch points stay with validation
+                f.pop("watch_points", None)
+                f.pop("testing", None)
+            r["file"] = f
     return jsonify(rows)
 
 
@@ -498,6 +507,18 @@ def api_metrics(user):
 def api_next_meetings(user):
     from ..oversight import next_meetings
     return jsonify(next_meetings(user))
+
+
+@app.post("/api/packages/<package_id>/command")
+@api
+def api_command_decision(user, package_id):
+    """PROTOTYPE (v2) - Chief of Station meeting decision / CMO dissemination decision."""
+    from ..command import Refused, decide
+    b = request.get_json(force=True, silent=True) or {}
+    try:
+        return jsonify(decide(user, b.get("kind"), package_id, b.get("decision"), b.get("note")))
+    except Refused as e:
+        return jsonify({"error": str(e)}), 409
 
 
 @app.get("/api/my-reporting")

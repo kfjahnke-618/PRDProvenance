@@ -16,7 +16,7 @@ const FLAGS = new Set(["DISCREPANCY", "SIGNIFICANT_MATCH"]);
 const STEPS = ["Intake", "AAVS assessment", "Review", "Release"];
 const DECISION_SHORT = { confirmed: "Concern stands", dismissed: "Explained", further_validation: "More validation" };
 const CHECK_LABEL = { location_records: "Location records", open_source: "Open-source press", prior_reporting: "Asset's prior reporting",
-  cross_source: "Other sources", ci_surveillance: "CI surveillance" };
+  cross_source: "Other sources", ci_surveillance: "CI surveillance", transit_records: "Transit card records", imagery: "Station imagery" };
 const ROLE_LABEL = { validation_officer: "Validation officer", case_officer: "Case officer", cmo: "Collection management", chief_of_station: "Chief of Station" };
 const STATUS_HELP = {
   DISCREPANCY: "A record conflicts with what the asset said.",
@@ -56,6 +56,8 @@ const ICON = {
   prior_reporting: '<path d="M3 12a9 9 0 109-9 9 9 0 00-6.4 2.6L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
   cross_source: '<circle cx="8" cy="9" r="3"/><circle cx="17" cy="9" r="3"/><path d="M2.5 20c.8-3 3-4.5 5.5-4.5S12.7 17 13.5 20M12 17c.9-1 2.6-1.5 5-1.5 2.5 0 4.6 1.5 5 4.5"/>',
   ci_surveillance: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  transit_records: '<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M9 21l-2-4M15 21l2-4"/><circle cx="9" cy="14" r=".6"/><circle cx="15" cy="14" r=".6"/>',
+  imagery: '<rect x="3" y="6" width="18" height="13" rx="2"/><circle cx="12" cy="12.5" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/>',
   file: '<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8l-5-5z"/><path d="M14 3v5h5"/>',
   inbox: '<path d="M3 13l3-8h12l3 8v6a1 1 0 01-1 1H4a1 1 0 01-1-1v-6z"/><path d="M3 13h5l1.5 3h5L16 13h5"/>',
   shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/>',
@@ -635,6 +637,7 @@ function stepRead(p) {
   return `<div class="col-wrap">
     <div class="lead"><h2>${flags ? `AAVS raised ${plural(flags, "flag")} for your review` : "AAVS raised no flags"}</h2>
       <p>It extracted ${plural(its.length, "claim")} and ran ${plural(checks, "check")} in ${dur(r.duration_s)} (${h(modeLabel(r.mode))}). It compiles evidence and does not rate the asset. Every ruling is yours.</p></div>
+    ${picturePanel()}
     ${assessmentPanel(r)}
     ${readStamp(r, its.length, checks)}
     ${decisionsPanel(r)}
@@ -774,7 +777,8 @@ function evCard(e) {
   const r = e.record || {};
   const title = { location_records: r.ts ? `${fmtTime(r.ts)} · ${r.nearest_place || ""}` : "",
     open_source: `${r.outlet || ""} · ${fmtDate(r.published)}`, prior_reporting: `${fmtDate(r.date)} · ${r.doc_ref || ""}`,
-    cross_source: `${r.source_id || ""} · ${fmtDate(r.date)}`, ci_surveillance: `${fmtDate(r.date)} · ${r.location || ""}` }[e.check] || "";
+    cross_source: `${r.source_id || ""} · ${fmtDate(r.date)}`, ci_surveillance: `${fmtDate(r.date)} · ${r.location || ""}`,
+    transit_records: r.ts ? `${fmtTime(r.ts)} · ${r.stop || ""} · ${r.line || ""}` : "", imagery: `${fmtDate(r.date)} · ${r.site || ""}` }[e.check] || "";
   const body = r.text || r.observation || r.title || e.excerpt;
   const skip = new Set(["record_id", "text", "observation", "title", "lat", "lon"]);
   const kv = Object.entries(r).filter(([k, v]) => !skip.has(k) && v !== null && v !== "" && typeof v !== "object")
@@ -1013,6 +1017,7 @@ function composer(it) {
       : "Optional here: AAVS raised no flag."}</span></div>
     <div class="seg" role="group" aria-label="Ruling">${segs}</div>
     <div class="dock-main"><textarea id="rationale" rows="1" placeholder="Why? Your reasoning is recorded with the ruling (20+ characters)">${h(d.rationale)}</textarea>
+      <button class="btn ghost sm draftbtn" data-act="draftreason" title="Write a starting reason from the records behind this flag. Read it and edit it before you record it.">${ic("bolt")} Draft from the evidence</button>
       <div class="dock-send"><span class="counter ${n >= 20 ? "ok" : ""}" id="counter">${n >= 20 ? "✓" : `${n}/20`}</span>
         <button class="btn primary" data-act="rule" ${n >= 20 ? "" : "disabled"}>Record &amp; next <span class="kbd">⌘↵</span></button></div></div></div>`;
 }
@@ -1238,6 +1243,7 @@ function chiefHome() {
     { t: "Oversight", sub: "Audit log", count: pulls, act: `data-view="audit"` },
   ]);
   return `<div class="page">${hello()}
+    ${meetingDecisionPanel()}
     ${countersignPanel()}
     <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
     <div class="atiles">${tile(myAssets().length, "sources", "", `data-act="jump" data-to="master"`)}${tile(pk.length, "meeting packages", "", `data-act="jump" data-to="master"`)}
@@ -1357,7 +1363,7 @@ Object.assign(ICON, {
   grid: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
   database: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>',
 });
-const CHECK_ORDER = ["location_records", "ci_surveillance", "prior_reporting", "cross_source", "open_source"];
+const CHECK_ORDER = ["location_records", "transit_records", "ci_surveillance", "imagery", "prior_reporting", "cross_source", "open_source"];
 
 // ---- notifications: rulings released to you, messages from the other side, threads closed
 const seenKey = () => `aavs.seen.${meId()}`;
@@ -1454,6 +1460,7 @@ function fieldHome() {
   return `<div class="page">${hello(`<button class="btn primary" data-act="upload">${ic("upload")} Upload meeting package</button>`)}
     <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
     ${coReportingPanel()}
+    ${(S.myAssets || []).filter((a) => a.file).map((a) => assetFileCard({ file: { ...a.file, watch_points: null, testing: null } }).replace('<details class="card afile" open>', `<details class="card afile"><!-- ${h(a.asset_id)} -->`).replace("Asset file</b>", `Asset file · ${h(a.cryptonym || a.asset_id)}</b>`)).join("")}
     <div class="dash-cols"><div class="dash-main">
         <div class="eyebrow sec">Your assets</div><div class="acards">${cards}</div>
         <div id="feedback"><div class="eyebrow sec">Station feedback</div>
@@ -1497,6 +1504,8 @@ const SOURCE_INFO = {
   ci_surveillance: { what: "Station countersurveillance observations.", tests: "Claims about being followed, or seeing no surveillance.", limits: "Shown only to validation officers; never released to case officers.", who: "Validation officers" },
   prior_reporting: { what: "The asset's own earlier reports.", tests: "Changes in claimed access or story over time.", limits: "Can raise a question but never counts as corroboration on its own.", who: "Validation officers" },
   cross_source: { what: "Reporting from other Station sources and liaison services.", tests: "Whether others report the same thing, contradict it, or use the same words.", limits: "Agreement is weighed, not counted as proof; near-identical wording is flagged as possible common sourcing.", who: "Validation officers; patterns in the Network view" },
+  transit_records: { what: "Taps of the asset's own Prague transit card (synthetic).", tests: "Tram, metro and bus legs of a route: which stop, which line, what time.", limits: "Only the asset's own card, only inside the claim window; logged as a collection act. Shows the card was used, not who used it.", who: "Validation officers" },
+  imagery: { what: "Station imagery: fixed cameras, liaison images and commercial satellite pictures of named sites (synthetic).", tests: "Claims about what happened at a place: vehicles, loading, events, people arriving.", limits: "Covers only the times and places imaged; no imagery is not evidence that nothing happened.", who: "Validation officers" },
   open_source: { what: "Press and public reporting.", tests: "Whether a story was public before the asset reported it, and what public reporting says.", limits: "Searches are restricted to before and after the report date; in demo mode it searches a synthetic press corpus.", who: "Validation officers" },
 };
 const PROPOSED_SOURCES = [
@@ -1744,7 +1753,7 @@ function dueChip(p) {
 }
 async function loadOversight() {
   const jobs = [];
-  if (can("view_packet")) jobs.push(api("/api/next-meetings").then((r) => (S.nextMeetings = r)).catch(() => (S.nextMeetings = [])));
+  if (can("view_packet") || S.session.user.role === "chief_of_station") jobs.push(api("/api/next-meetings").then((r) => (S.nextMeetings = r)).catch(() => (S.nextMeetings = [])));
   if (S.session.user.role === "cmo") jobs.push(api("/api/dissemination").then((r) => (S.dissem = r)).catch(() => (S.dissem = [])));
   if (can("countersign")) jobs.push(api("/api/countersign-queue").then((r) => (S.csQueue = r)).catch(() => (S.csQueue = [])));
   await Promise.all(jobs);
@@ -1787,7 +1796,7 @@ function disseminationPanel() {
     ${ds.map((d) => { const [tag, txt, tone] = lbl[d.state];
       return `<div class="q-row ${d.state !== "complete" ? "urgent-soft" : ""}"><span class="q-ic">${assetBadge(d.asset_id, 26)}</span><div class="q-t"><b>${d.firs.map(h).join(", ")}</b>
         <span>${h(srcName(d.asset_id))} · meeting ${h(fmtDate(d.meeting_date))} · ${txt}${d.released_to_you ? ` · ${plural(d.released_to_you, "ruling")} released to you` : ""}</span></div>
-        <span class="hold t-${tone}">${tag}</span></div>`; }).join("")}</div>`;
+        ${reportDecision(d, tag, tone)}</div>`; }).join("")}</div>`;
 }
 
 // ---- standards page additions
@@ -1937,7 +1946,7 @@ const AUDIT_CATS = {
   pipeline: { label: "Uploads & reads", tone: "unc", short: "Upload/read" },
   view: { label: "Views & logins", tone: "unc", routine: true, short: "View/login" },
 };
-const CHECK_NAME = { prior_reporting: "the asset's prior reporting", cross_source: "other Station sources", open_source: "open-source press", ci_surveillance: "CI surveillance records" };
+const CHECK_NAME = { prior_reporting: "the asset's prior reporting", cross_source: "other Station sources", open_source: "open-source press", ci_surveillance: "CI surveillance records", imagery: "Station imagery" };
 function auditCat(a) {
   if (a.startsWith("denied")) return "denied";
   if (a.startsWith("collection:")) return "collection";
@@ -2222,6 +2231,20 @@ document.addEventListener("click", async (e) => {
     case "next": return move(1);
     case "nextopen": return nextOpen();
     case "rule": return submitRuling();
+    case "cmd": { const pkgId = t.dataset.pkg, kind = t.dataset.kind, dec = t.dataset.dec, note = ($(`#cmdnote-${pkgId}`)?.value || "").trim();
+      try { await api(`/api/packages/${pkgId}/command`, { method: "POST", json: { kind, decision: dec, note } });
+        toast(kind === "meeting" ? `Meeting decision recorded: ${MEET_LABEL[dec]}.` : `Report decision recorded: ${REP_LABEL[dec]}.`);
+        await loadOversight(); S._keepScroll = true; return render(); }
+      catch (err) { toast(err.message, true); return; } }
+    case "draftreason": { const it = current(), f = it?.finding; if (!f) return;
+      const d = (S.drafts[f.finding_id] ||= { decision: "confirmed", rationale: "", open: true });
+      d.rationale = draftReason(it, d.decision); d.open = true; d.drafted = true; S._keepScroll = true; renderMain();
+      const ta = $("#rationale"); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+      toast("Draft written from the records. Read it and edit it: the reason is yours."); return; }
+    case "sendqs": { const P = S.picture; if (!P) return; await go("followups");
+      if ($("#fuNewPkg")) { $("#fuNewPkg").value = S.pkgId || pkg()?.package_id; $("#fuNewBody").value = "Questions for the next meeting, from the station's review of this package:\n" + (P.questions || []).map((q, i) => `${i + 1}. ${q}`).join("\n"); $("#fuNewBody").focus(); } return; }
+    case "task": { await go("followups");
+      if ($("#fuNewPkg")) { $("#fuNewPkg").value = S.pkgId || pkg()?.package_id; $("#fuNewBody").value = `TASKING REQUEST from the validation officer: ${t.dataset.t}\nCan you task this through the asset or another source, and reply here with what you get?`; $("#fuNewBody").focus(); } return; }
     case "saverelease": return saveRelease();
     case "fullview": S.fullView = t.dataset.v === "1"; S._keepScroll = false; renderMain(); return $("#focus")?.scrollTo({ top: 0 });
     case "ask": { const cid = t.dataset.cid, inp = $("#askq"), q = (t.dataset.q || inp?.value || "").trim();
@@ -2317,6 +2340,7 @@ async function loadTrace(runId) {
   if (!can("view_packet")) return;
   try { S.trace = await api(`/api/runs/${runId}/trace`); } catch (_) { S.trace = null; }
   if (S.trace?.status !== "running") try { S.decisions = await api(`/api/runs/${runId}/decisions`); } catch (_) { S.decisions = null; }
+  if (S.trace?.status !== "running") try { S.picture = await api(`/api/runs/${runId}/picture`); } catch (_) { S.picture = null; }
 }
 const mmss = (t) => t == null ? "" : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
 const WL_ICON = { start: "file", claims: "list", check: "search", decide: "flag", end: "check", rule: "shield" };
@@ -2625,7 +2649,7 @@ function renderOps() {
   bar.hidden = false;
   const ds = S.session.demo_state;
   bar.innerHTML = `${ds ? `<div class="ops-backup" title="${h(ds.note || "")}">${ic("alert")} BACKUP DEMO STATE · ${h(ds.short || "")}</div>` : ""}<div class="ops-l">${hlp("ops")}<span class="ops-live"><i></i>LIVE</span><span class="ops-st">STATION PRAGUE</span><span class="ops-clock" id="opsClock">${new Date().toISOString().slice(11, 19)} UTC</span></div>
-    <div class="ops-c">${cnt.map(([t, n, act]) => `<button class="ops-n ${n ? "hot" : ""}" ${act} title="${h(t)}"><b>${n}</b><span>${h(t)}</span></button>`).join("")}</div>
+    <div class="ops-c">${cnt.map(([t, n, act]) => `<button class="ops-n ${n ? "hot" : ""}" ${act} title="${h(t)}"><b>${n}</b><span>${h(t)}</span><em class="ops-short">${h(opsShort(t))}</em></button>`).join("")}</div>
     <div class="ops-r">${dl.length ? `<span class="ops-lbl">Next meetings</span>` : ""}${dl.map((d) => `<button class="ops-d ${d.hold ? "hold" : ""}" ${d.act}><span>${h(d.t)}${d.hold ? ` · <em>HOLD</em>` : ""}</span>${countdown(d.at)}</button>`).join("")}${modeToggles()}</div>`;
 }
 
@@ -2668,18 +2692,18 @@ function decisionsPanel(r) {
 const PROV = { filed: ["Filed", "written by the case officer or the asset"], record: ["Record", "data AAVS pulled from a source"],
   aavs: ["AAVS", "written by the AI"], rule: ["Rule", "checked by code"], you: ["You", "a person's ruling"] };
 const pv = (k, txt) => `<span class="pv pv-${k}" title="${h(PROV[k][0] + ": " + PROV[k][1])}">${h(txt || PROV[k][0])}</span>`;
-const REC_SHORT = { location_records: "phone", ci_surveillance: "CI log", prior_reporting: "earlier report", cross_source: "other source", open_source: "press" };
-const CHECK_SHORT = { location_records: "Phone records", ci_surveillance: "CI logs", prior_reporting: "Earlier reports", cross_source: "Other sources", open_source: "Press" };
+const REC_SHORT = { location_records: "phone", ci_surveillance: "CI log", prior_reporting: "earlier report", cross_source: "other source", open_source: "press", transit_records: "transit tap", imagery: "image" };
+const CHECK_SHORT = { location_records: "Phone records", ci_surveillance: "CI logs", prior_reporting: "Earlier reports", cross_source: "Other sources", open_source: "Press", transit_records: "Transit card", imagery: "Imagery" };
 function provLegend() {
   return `<div class="pv-legend" aria-label="Colour key: hover a tag for what it means"><span class="pv-l">Who wrote what ${hlp("legend")}</span>${["filed", "record", "aavs", "rule", "you"].map((k) => pv(k)).join("")}<span class="pv-hint">hover a tag</span></div>`;
 }
 
 // ------------------------------------------------------------------ PROTOTYPE: make the AI run a visible moment
-const SRC_ORDER = ["location_records", "ci_surveillance", "prior_reporting", "cross_source", "open_source"];
+const SRC_ORDER = ["location_records", "transit_records", "ci_surveillance", "imagery", "prior_reporting", "cross_source", "open_source"];
 const SRC_NAME = { location_records: "Phone records", ci_surveillance: "Countersurveillance logs", prior_reporting: "Asset's earlier reports",
-  cross_source: "Other sources' reports", open_source: "Press archive" };
+  cross_source: "Other sources' reports", open_source: "Press archive", transit_records: "Transit card taps", imagery: "Station imagery" };
 const MS_STEPS = [["Read", "Pulls every testable claim out of the cable and FIRs"], ["Plan", "Decides which sources can test each claim, and why"],
-  ["Query", "Searches up to five sources with inputs it sets itself"], ["Weigh", "Compares what came back with what the asset said"],
+  ["Query", "Searches up to seven sources with inputs it sets itself"], ["Weigh", "Compares what came back with what the asset said"],
   ["Report", "Flags conflicts with reasons and other explanations, for you to rule on"]];
 function runPanel() {
   return `<div class="card mission"><div class="ms-h"><span class="pv pv-aavs">AAVS</span><div><b>Run AAVS on this package ${hlp("run")}</b>
@@ -2808,7 +2832,7 @@ function assessmentPanel(r) {
         ${group("Conflicts with the records", disc, "disc", true)}${group("Matches that raise a concern", match, "match", true)}
         ${uncTriage(unc)}${group("Supported by an outside record", corr, "ok", false)}</div>
       <div class="as-next"><div><div class="eyebrow">${pv("rule")} Recommended next steps</div>
-        <ol class="as-steps">${steps.map(([t, act, lbl]) => `<li><span>${h(t)}</span>${act ? `<button class="btn sm" ${act}>${h(lbl)} ${ic("right")}</button>` : ""}</li>`).join("") || "<li><span>Nothing outstanding.</span></li>"}</ol>
+        <ol class="as-steps">${steps.map(([t, act, lbl]) => `<li><span>${h(t)}</span>${act ? `<button class="btn sm" ${act}>${h(lbl)} ${ic("right")}</button>` : can("dispose") ? `<button class="btn sm" data-act="task" data-t="${h(t)}">${ic("chat")} Send as tasking</button>` : ""}</li>`).join("") || "<li><span>Nothing outstanding.</span></li>"}</ol>
         <p class="hint">Suggested by fixed rules from AAVS's findings. The decisions are yours.</p>
         </div>${qs.length ? `<div><div class="eyebrow">${pv("aavs")} Open questions AAVS raised</div><ul class="as-qs">${qs.map((q) => `<li>${h(q)}</li>`).join("")}</ul></div>` : ""}</div></div></div>`;
 }
@@ -2820,7 +2844,7 @@ const REL_WHY = {
 };
 // ------------------------------------------------------------------ PROTOTYPE: unchecked claims lead somewhere; documents link to claims
 const SRC_PHRASE = { location_records: "the phone records", ci_surveillance: "the countersurveillance logs", prior_reporting: "the asset's earlier reports",
-  cross_source: "other sources' reporting", open_source: "the press archive" };
+  cross_source: "other sources' reporting", open_source: "the press archive", transit_records: "the transit card taps", imagery: "the Station's imagery" };
 function uncheckedSection(it) {
   const f = it.finding || {}, cs = f.checks_selected || {}, why = cs.why && /\s/.test(cs.why) ? cs.why : "";
   if (f.status === "NEEDS_CLARIFICATION") return `<div class="section pvs pvs-record" id="sec-records"><div class="eyebrow">${pv("record")} What the records show</div>
@@ -2904,18 +2928,20 @@ function askBox(it) {
       <div class="ask-sugg">${askSuggestions(it.finding || {}).map((q) => `<button class="nf-chip" data-act="ask" data-cid="${h(cid)}" data-q="${h(q)}">${h(q)}</button>`).join("")}</div>
       <div class="ask-row"><input id="askq" class="ask-in" maxlength="500" placeholder="Ask anything about this claim, e.g. is there any record of the tram ride?">
         <button class="btn primary sm" data-act="ask" data-cid="${h(cid)}">Ask</button></div>`}
-      <p class="hint">AAVS can only search the Station's five sources, read-only. It says so when the Station does not hold a record. Every question and answer is logged.</p></div></div>`;
+      <p class="hint">AAVS can only search the Station's seven sources, read-only. It says so when the Station does not hold a record. Every question and answer is logged.</p></div></div>`;
 }
 
 // ------------------------------------------------------------------ PROTOTYPE: weight of evidence, how far to rely on each source, behaviour over time
 // Evidence strength is about the RECORDS behind one claim, never about the asset (Guardrail 1, ICD 203 confidence).
-const OUTSIDE = ["location_records", "ci_surveillance", "cross_source", "open_source"];
+const OUTSIDE = ["location_records", "ci_surveillance", "cross_source", "open_source", "transit_records", "imagery"];
 const SOURCE_RELY = {
   ci_surveillance: ["High", "The Station's own team saw it. Direct, but covers only the minutes they were watching."],
   location_records: ["High for the phone", "Shows where the phone was, not who carried it. A phone left at home proves nothing about the route."],
   cross_source: ["Depends on independence", "Another source agreeing counts only if it did not hear it from the same place. Near-identical wording is a warning."],
   open_source: ["Moderate", "Public and dated, so it shows who published first. Press can be planted, and absence of press proves nothing."],
   prior_reporting: ["Consistency only", "The asset's own earlier words. Tests whether the story changed, not whether it is true."],
+  transit_records: ["High for the card", "Shows where and when the card was tapped, not who tapped it."],
+  imagery: ["High for what is pictured", "Shows what was at a site at that moment. Says nothing about the times it was not imaged."],
 };
 function strength(it) {
   const f = it.finding || {}, seen = new Set(), ev = (f.evidence || []).filter((e) => !seen.has(e.record_id) && seen.add(e.record_id));
@@ -2996,6 +3022,66 @@ function assetFileCard(b) {
 
 // A released ruling asks for the case officer's attention while it is new (released in the last 7 days).
 function isNewRuling(fid) { const r = (S.released || []).find((x) => x.finding_id === fid); return !!r && Date.now() - utcMs(r.decided_at) < 7 * DAY_MS; }
+const opsShort = (t) => (String(t).match(/flag|review|repl|waiting|released|hold|report/i) || [String(t).split(" ")[0]])[0].replace(/^repl$/i, "replies").replace(/^flag$/i, "flags").replace(/^hold$/i, "on hold").replace(/^report$/i, "reports");
+// ------------------------------------------------------------------ v2: the decisions the system feeds (Chief of Station, CMO)
+const MEET_LABEL = { go: "Go", go_conditions: "Go with conditions", postpone: "Postpone", stand_down: "Stand down" };
+const REP_LABEL = { disseminate: "Disseminate", disseminate_caveat: "Disseminate with a caveat", hold: "Hold" };
+function meetingDecisionPanel() {
+  const today = new Date().toISOString().slice(0, 10);
+  const ms = (S.nextMeetings || []).filter((m) => m.date && m.date >= today);
+  if (!ms.length) return "";
+  const rows = ms.map((m) => {
+    const hold = !m.read || m.open_flags || m.awaiting_second_review || m.returned_by_chief, d = m.decision;
+    const why = !m.read ? "AAVS has not read the last package" : [m.open_flags && `${plural(m.open_flags, "flag")} not yet ruled`, (m.awaiting_second_review || m.returned_by_chief) && `${plural((m.awaiting_second_review || 0) + (m.returned_by_chief || 0), "dismissal")} awaiting your second review`].filter(Boolean).join(" · ");
+    const when = `${fmtDate(m.date)}${m.site ? " · " + h(m.site) : ""}${m.time ? " " + h(m.time.slice(0, 2) + ":" + m.time.slice(2)) : ""}`;
+    const b = (k, cls, dis, tip) => `<button class="btn sm ${cls}" data-act="cmd" data-kind="meeting" data-pkg="${h(m.package_id)}" data-dec="${k}" ${dis ? "disabled" : ""} title="${h(tip)}">${MEET_LABEL[k]}</button>`;
+    return `<div class="md-row ${hold ? "md-hold" : "md-ready"}">
+      <div class="pm-who">${assetBadge(m.asset_id, 34)}<div><b>${h(srcName(m.asset_id))}</b><span>${when}</span></div>${countdown(meetingAt(m), hold ? null : "ok")}</div>
+      <div class="md-state"><span class="md-tag ${hold ? "t-disc" : "t-ok"}">${hold ? "HOLD" : "Validation complete"}</span><span>${hold ? h(why) : "Every flag ruled and every dismissal reviewed. The decision is yours."}</span>
+        ${d ? `<span class="md-last">${ic("check")} Your decision: <b>${h(d.label)}</b>${d.note ? ` · “${h(d.note)}”` : ""} <span class="faint">${h(fmtDate(d.decided_at))}</span></span>` : ""}</div>
+      <div class="md-act"><input id="cmdnote-${h(m.package_id)}" class="md-note" placeholder="Conditions or reason (e.g. new site, extra countersurveillance)">
+        <div class="md-btns">${b("go", "primary", hold, hold ? "Not while validation is open (PRD 3.1)" : "Authorize the meeting as planned")}${b("go_conditions", "", hold, hold ? "Not while validation is open (PRD 3.1)" : "Authorize with conditions you write")}${b("postpone", "", false, "Delay until validation is finished")}${b("stand_down", "danger", false, "Cancel the meeting")}</div></div></div>`;
+  }).join("");
+  return `<div class="card panel mdec"><div class="panel-h"><b>${ic("shield")} Your decision: the next meetings ${hlp("meetdec")}</b><span class="hint">Everything AAVS and the validation officer did leads here</span></div>${rows}</div>`;
+}
+function reportDecision(d, tag, tone) {
+  const dec = d.decision, done = d.state === "complete";
+  const b = (k, cls) => `<button class="btn sm ${cls}" data-act="cmd" data-kind="report" data-pkg="${h(d.package_id)}" data-dec="${k}" ${k !== "hold" && !done ? "disabled title=\"Not until validation is complete\"" : ""}>${REP_LABEL[k]}</button>`;
+  return `<div class="rd"><span class="hold t-${tone}">${tag}</span>
+    ${dec ? `<span class="md-last">${ic("check")} <b>${h(dec.label)}</b>${dec.note ? ` · “${h(dec.note)}”` : ""}</span>` : `<input id="cmdnote-${h(d.package_id)}" class="md-note sm" placeholder="Caveat for customers (optional)">
+    <span class="md-btns">${b("disseminate", "primary")}${b("disseminate_caveat", "")}${b("hold", "")}</span>`}</div>`;
+}
+// ------------------------------------------------------------------ v2: draft a ruling reason from the records (the officer edits it)
+function draftReason(it, decision) {
+  const f = it.finding || {}, seen = new Set();
+  const ids = (f.evidence || []).map((e) => e.record_id).filter((x) => x && !seen.has(x) && seen.add(x)).slice(0, 3);
+  const key = (firstSentence(f.summary) || "").replace(/\s+/g, " ").trim().slice(0, 220);
+  const alt = (f.alternative_explanations || [])[0];
+  const refs = ids.length ? ` (records ${ids.join(", ")})` : "";
+  if (decision === "dismissed") return `Explained: ${alt ? alt.replace(/\.$/, "") : "there is a plausible innocent explanation"}. AAVS found: ${key}${refs}. `;
+  if (decision === "further_validation") return `Cannot settle this from the records yet${refs}: ${key} Needs corroboration from another source before it is relied on. `;
+  return `The concern stands: ${key}${refs} Raise this with the case officer before the next meeting. `;
+}
+// ------------------------------------------------------------------ v2: the big picture (claims read together)
+function picturePanel() {
+  const P = S.picture;
+  if (!P || !(P.storylines || []).length) return "";
+  const byId = Object.fromEntries(items().map((i) => [i.claim.claim_id, i]));
+  const ai = P.mode !== "offline";
+  const chip = (cid) => { const it = byId[cid]; if (!it) return ""; const st = it.finding?.status || "UNCHECKED";
+    return `<button class="bp-c s-${st}" data-claim="${h(cid)}" data-goto="1" title="${h(it.claim.text)}"><span class="sdot"></span>${h(shortClaim(it.claim.text).slice(0, 60))}</button>`; };
+  const mix = (ids) => { const c = {}; ids.forEach((x) => { const st = byId[x]?.finding?.status || "UNCHECKED"; c[st] = (c[st] || 0) + 1; });
+    return ORDER.filter((st) => c[st]).map((st) => `<span class="bp-m s-${st}" title="${h(label(st))}"><span class="sdot"></span>${c[st]}</span>`).join(""); };
+  const story = P.storylines.map((st, i) => `<details class="bp-s" ${i < 2 ? "open" : ""}><summary><b>${h(st.title)}</b><span class="bp-mix">${mix(st.claim_ids)}</span></summary>
+      ${st.reading ? `<p>${h(st.reading)}</p>` : ""}<div class="bp-chips">${st.claim_ids.map(chip).join("")}</div></details>`).join("");
+  const links = (P.links || []).map((l) => `<li><span class="bp-ln">${l.claim_ids.map((x) => { const it = byId[x]; return it ? `<button class="linkbtn" data-claim="${h(x)}" data-goto="1">line ${it.claim.line_no}</button>` : ""; }).join(" ↔ ")}</span> ${h(l.why)}</li>`).join("");
+  return `<div class="card bigpic"><div class="as-h"><span class="pv pv-aavs">AAVS</span><div><b>The big picture ${hlp("bigpic")}</b><p>${h(P.headline || "")}</p></div></div>
+    <div class="bp-cols"><div class="bp-stories"><div class="eyebrow">${pv("aavs")} Storylines <span class="hint">claims read together, not one by one</span></div>${story}</div>
+      <div class="bp-side">${links ? `<div><div class="eyebrow">${pv("aavs")} How claims bear on each other</div><ul class="bp-links">${links}</ul></div>` : ""}
+        ${(P.questions || []).length ? `<div><div class="eyebrow">${pv("aavs")} Questions for the next meeting</div><ol class="bp-q">${P.questions.map((q) => `<li>${h(q)}</li>`).join("")}</ol>
+          ${can("view_packet") && !isField() ? `<button class="btn sm" data-act="sendqs">${ic("chat")} Send these to the case officer</button>` : ""}</div>` : ""}
+        <p class="hint">${ai ? "Written by Claude from all of this read's findings and the case officer's notes. It never changes a finding and never rates the asset." : "Rules-only grouping. Read with Claude to see how the claims bear on each other."}</p></div></div></div>`;
+}
 // ------------------------------------------------------------------ PROTOTYPE: help icons (one plain explanation per idea)
 const HELP = {
   assess: ["AAVS assessment", "The AI's summary of this read: what conflicts with the Station's records, what it could not verify, and the most important items first. The next steps are suggested by fixed rules; you decide."],
@@ -3004,13 +3090,15 @@ const HELP = {
   ruling: ["Your ruling", "You decide whether the claim holds up against the records. AAVS raised the question; your ruling and written reason are what the case officer and CMO see."],
   ops: ["Ops bar", "Live counts of what needs your attention, and countdowns to each asset's next meeting in Prague time: amber within 7 days, red within 3. Click any item to go there."],
   flow: ["How the Station works", "Six steps turn a meeting into a decision. People file, rule and decide; AAVS does the reading and checking in between. Counts are live."],
-  ask: ["Ask AAVS", "Ask a follow-up about this claim. AAVS may search the Station's five sources again (read-only) and answers with the records it used. If the Station holds no such record, it says so."],
+  ask: ["Ask AAVS", "Ask a follow-up about this claim. AAVS may search the Station's seven sources again (read-only) and answers with the records it used. If the Station holds no such record, it says so."],
   run: ["Run AAVS", "Starts the AI read: it pulls out every claim, decides which sources can test each one, queries them, and reports back. About 3 minutes. Every query is logged."],
   behavior: ["Behavior over time", "The case officer's own observations across meetings, with recurring themes highlighted. A pattern for you to weigh, never a score."],
   unverified: ["Could not verify", "No Station record settles these. AAVS never treats them as true or false. They are sorted by what kind of gap they are, so the ones that matter come first."],
   decided: ["What AAVS decided", "The choices the AI made on its own: which claims to test, which sources to query and why, which it skipped, and where code overruled it. A fixed script could not do this."],
   checklist: ["Before the next meeting", "A high-risk meeting is held until every flag is ruled and any dismissal is countersigned by the Chief of Station (PRD 3.1, the Khost lesson)."],
   countersign: ["Second review", "Any flag the validation officer dismisses needs a second officer to agree before the next meeting can go ahead. This stops one person waving concerns away."],
+  meetdec: ["Your decision", "The Chief of Station decides each next meeting: Go, Go with conditions, Postpone or Stand down. Go stays locked while any flag is unruled or a dismissal awaits second review (PRD 3.1, the Khost lesson)."],
+  bigpic: ["The big picture", "After checking claims one by one, AAVS reads all its findings together: it groups them into storylines, shows where one claim's evidence bears on another, and drafts questions for the next meeting. It never changes a finding."],
   chain: ["How this claim was handled", "The path of one claim: where it was filed, which sources AAVS chose, what came back, AAVS's verdict, the rule check on its citations, and the human ruling. Click a step to jump to it."],
 };
 const hlp = (k) => `<button class="hlp" type="button" data-act="help" data-k="${k}" aria-label="What is this?" title="What is this?">?</button>`;

@@ -85,7 +85,9 @@ def test_case_officer_asset_view_is_bio_only(client):
     as_user(client, "u.co")
     rows = client.get("/api/my-assets").get_json()
     assert [r["asset_id"] for r in rows] == ["A-017"]
-    assert set(rows[0]) == {"asset_id", "cryptonym", "cover_position", "station", "recruited"}
+    assert set(rows[0]) == {"asset_id", "cryptonym", "cover_position", "station", "recruited", "file"}
+    f = rows[0]["file"] or {}
+    assert "watch_points" not in f and "testing" not in f      # v2: the case officer gets the bio, not the CI watch points
     assert client.get("/api/sources-catalog").status_code == 403
 
 
@@ -94,7 +96,7 @@ def test_oversight_views_respect_roles(client):
     assert client.get("/api/next-meetings").status_code == 403
     assert client.get("/api/metrics").status_code == 403
     d = client.get("/api/dissemination").get_json()
-    assert d and all(set(x) == {"package_id", "asset_id", "meeting_date", "uploaded_at", "firs", "state", "released_to_you"} for x in d)
+    assert d and all(set(x) == {"package_id", "asset_id", "meeting_date", "uploaded_at", "firs", "state", "released_to_you", "decision"} for x in d)
     assert {x["state"] for x in d} <= {"not_read", "under_review", "complete"}
 
     as_user(client, "u.vo")
@@ -187,3 +189,35 @@ def test_behaviour_notes_are_limited_and_never_scored(client):
     assert client.get("/api/assets/A-017/observations").status_code == 403
     as_user(client, "u.co22")                      # other compartment
     assert client.get("/api/assets/A-017/observations").status_code == 403
+
+
+def test_v2_command_decisions_follow_the_hold_rule(client):
+    # Chief of Station: no "go" while flags are open; postpone needs a reason; only the Chief decides meetings.
+    as_user(client, "u.vo")
+    pk = next(p for p in client.get("/api/packages").get_json() if p["package_id"] == "PKG-2026-1110")
+    as_user(client, "u.cos")
+    r = client.post("/api/packages/PKG-2026-1110/command", json={"kind": "meeting", "decision": "go", "note": ""})
+    assert r.status_code == 409 and "HOLD" in r.get_json()["error"]
+    assert client.post("/api/packages/PKG-2026-1110/command", json={"kind": "meeting", "decision": "postpone", "note": "x"}).status_code == 409
+    r = client.post("/api/packages/PKG-2026-1110/command", json={"kind": "meeting", "decision": "postpone", "note": "until the flags are ruled and countersigned"})
+    assert r.status_code == 200 and r.get_json()["label"] == "Postpone"
+    m = next(x for x in client.get("/api/next-meetings").get_json() if x["package_id"] == "PKG-2026-1110")
+    assert m["decision"]["decision"] == "postpone"
+    as_user(client, "u.vo")
+    assert client.post("/api/packages/PKG-2026-1110/command", json={"kind": "meeting", "decision": "postpone", "note": "a b c d e"}).status_code == 403
+    # CMO: cannot disseminate a report whose flags are unruled; can hold it.
+    as_user(client, "u.cmo")
+    assert client.post("/api/packages/PKG-2026-1110/command", json={"kind": "report", "decision": "disseminate"}).status_code == 409
+    assert client.post("/api/packages/PKG-2026-1110/command", json={"kind": "report", "decision": "hold"}).status_code == 200
+    assert pk
+
+
+def test_v2_new_sources_are_window_limited_and_audited():
+    from aavs import tools
+    claim = {"claim_id": "X", "asset_id": "A-017", "text": "took the tram", "window_start": "2026-11-10T17:00:00", "window_end": "2026-11-10T19:30:00"}
+    r = tools.run_check("RUN-T", "u.vo", claim, "transit_records", {"start": "2026-11-09T08:00:00", "end": "2026-11-09T09:00:00"}, "test")
+    assert r["status"] == "denied"                                                    # outside the claim window
+    r = tools.run_check("RUN-T", "u.vo", dict(claim, window_start=None), "transit_records", {}, "test")
+    assert r["status"] == "denied"                                                    # no window, no query
+    r = tools.run_check("RUN-T", "u.vo", claim, "imagery", {"site": "Karlovy Vary consulate"}, "")
+    assert r["status"] == "denied"                                                    # every check needs a reason (M2)

@@ -13,6 +13,7 @@ import re
 from datetime import datetime
 
 from . import access
+from .command import latest as command_latest
 from .db import app_tx
 
 EXTERNAL = {"location_records", "open_source", "cross_source", "ci_surveillance", "transit_records", "imagery"}
@@ -66,7 +67,8 @@ def _parse_next(line, year_hint):
 
 
 def next_meetings(user):
-    access.require(user, "view_packet")
+    if user["role"] != "chief_of_station":
+        access.require(user, "view_packet")
     comps = user["compartments"] or ["__none__"]
     out = []
     with app_tx() as c:
@@ -92,7 +94,8 @@ def next_meetings(user):
                 awaiting = returned = 0
             out.append({**nm, "package_id": r["package_id"], "asset_id": r["asset_id"], "from_meeting": r["meeting_date"],
                         "read": bool(r["run_id"]), "open_flags": open_flags, "discrepancies": disc,
-                        "awaiting_second_review": awaiting, "returned_by_chief": returned})
+                        "awaiting_second_review": awaiting, "returned_by_chief": returned,
+                        "decision": command_latest(c, "meeting", r["package_id"])})
     # Only the latest cable's plan for each asset is current.
     latest = {}
     for m in out:
@@ -120,7 +123,7 @@ def dissemination(user):
                                  "WHERE f.run_id=? AND d.release_to LIKE ?", (r["run_id"] or "", f'%"{user["role"]}"%')).fetchone()["n"]
             out.append({"package_id": r["package_id"], "asset_id": r["asset_id"], "meeting_date": r["meeting_date"],
                         "uploaded_at": r["uploaded_at"], "firs": [f["doc_ref"] or f["filename"] for f in firs],
-                        "state": state, "released_to_you": released})
+                        "state": state, "released_to_you": released, "decision": command_latest(c, "report", r["package_id"])})
     return out
 
 
