@@ -96,7 +96,7 @@ def test_oversight_views_respect_roles(client):
     assert client.get("/api/next-meetings").status_code == 403
     assert client.get("/api/metrics").status_code == 403
     d = client.get("/api/dissemination").get_json()
-    assert d and all(set(x) == {"package_id", "asset_id", "meeting_date", "uploaded_at", "firs", "state", "released_to_you", "decision"} for x in d)
+    assert d and all(set(x) == {"package_id", "asset_id", "meeting_date", "uploaded_at", "firs", "state", "released_to_you", "decision", "rulings"} for x in d)
     assert {x["state"] for x in d} <= {"not_read", "under_review", "complete"}
 
     as_user(client, "u.vo")

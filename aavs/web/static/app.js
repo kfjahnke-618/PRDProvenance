@@ -503,7 +503,14 @@ function renderTop() {
     can("view_network") && ["network", "Network view"], (can("view_packet") || can("view_network")) && ["sources", "Sources"], can("view_audit") && ["audit", "Audit log"],
   ].filter(Boolean);
   const active = S.view === "pkg" ? "packages" : S.view === "source" ? "network" : S.view;
-  $("#nav").innerHTML = tabs.map(([v, t]) => `<button class="tab ${active === v ? "on" : ""}" data-view="${v}">${t}</button>`).join("");
+  // v2: each role keeps its two or three working tabs; everything else sits under "More".
+  const role = S.session.user.role;
+  const main = { validation_officer: ["home", "packages", "network"], case_officer: ["home", "followups"], chief_of_station: ["home", "network", "audit"], cmo: ["home", "released"] }[role] || ["home"];
+  const prim = tabs.filter(([v]) => main.includes(v)), more = tabs.filter(([v]) => !main.includes(v));
+  const moreOn = more.some(([v]) => v === active);
+  $("#nav").innerHTML = prim.map(([v, t]) => `<button class="tab ${active === v ? "on" : ""}" data-view="${v}">${t}</button>`).join("")
+    + (more.length ? `<div class="tab-more"><button class="tab ${moreOn ? "on" : ""}" data-act="moremenu" aria-haspopup="true">${moreOn ? h(more.find(([v]) => v === active)[1].replace(/<[^>]+>/g, "")) : "More"} ${ic("down")}</button>
+      <div class="more-menu" hidden>${more.map(([v, t]) => `<button class="mm-i ${active === v ? "on" : ""}" data-view="${v}">${t}</button>`).join("")}</div></div>` : "");
   const u = S.session.user;
   $("#topActions").innerHTML = `
     ${can("upload") ? `<button class="btn" data-act="upload">${ic("upload")}<span class="hide-sm">Upload package</span></button>` : ""}
@@ -517,7 +524,7 @@ function renderMain() {
   const st = $("#stage");
   const fixed = S.view === "pkg" && S.step === 3 && S.run && S.triage === false;
   st.className = "stage" + (fixed ? " fixed" : "");
-  if (S.view === "home") st.innerHTML = homeDash() + (briefing() ? `<div class="brief-more"><button class="btn" data-act="focus">${ic("down")} Show everything on this page (analyst view)</button></div>` : "");
+  if (S.view === "home") st.innerHTML = homeDash();
   else if (S.view === "pkg") {
     const keep = $(".focus")?.scrollTop || 0, keepNav = $(".navlist")?.scrollTop || 0;
     st.innerHTML = packageView();
@@ -1311,7 +1318,7 @@ function cmoHome() {
     { t: "Rulings by source", sub: "Which concerns stood and which were explained", act: `data-act="jump" data-to="bysrc"` },
     { t: "Follow up", sub: "Ask the station", count: (S.threads || []).filter((t) => t.status === "open").length, act: `data-view="followups"` },
   ]);
-  return `<div class="page">${hello(`<button class="btn" data-act="upload">${ic("upload")} Upload FIR</button>`)}
+  return `<div class="page">${hello()}
     <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
     ${disseminationPanel()}
     <div class="card panel" id="bysrc"><div class="panel-h"><b>Released rulings by source</b></div>
@@ -1498,17 +1505,16 @@ function fieldHome() {
       <div class="acard-hist">${ap.map((p) => `<div class="hist-row"><div><b>Meeting ${h(fmtDate(p.meeting_date))}</b><span><span class="mono">${h(p.package_id)}</span> · ${plural(rel.filter((r) => r.package_id === p.package_id).length, "ruling")} released to you</span></div>
           <button class="btn sm ghost" data-act="fupkg" data-sid="${h(p.package_id)}">${ic("chat")} Message</button></div>`).join("") || `<p class="hint">No meetings logged yet.</p>`}</div></div>`;
   }).join("");
-  const fb = rel.map((r) => `<div class="card fb"><div class="fb-claim">${h(r.claim_text)}</div>
-      <div class="r-meta">${pv("aavs", "AAVS found")}<span class="badge s-${r.status}">${h(label(r.status))}</span>${pv("you", "Station ruled")}<span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="faint small">${h(srcName(r.asset_id))} · ${h(fmtDate(r.decided_at))}</span></div>
-      <p class="fb-why">${PM}<b>Station's reasoning:</b> “${h(r.rationale)}”</p>
-      ${threadPreview("finding", r.finding_id, { title: "Your response", label: r.claim_text, asset: r.asset_id, empty: "Add context, confirm you will re-debrief, or ask the station a question." })}</div>`).join("");
+  // v2: one line per ruling (the ruling and the claim); the station's reasoning and your reply open underneath.
+  const fb = rel.slice().sort((a, b) => String(b.decided_at).localeCompare(String(a.decided_at))).map((r) => `<details class="card fb fb-line"><summary><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="fb-claim">${h(r.claim_text)}</span><span class="faint small">${h(fmtDate(r.decided_at))}</span>${threadFor("finding", r.finding_id) ? `<span class="fb-t">${ic("chat")}</span>` : ""}${ic("down")}</summary>
+      <div class="fb-b"><p class="fb-why">${PM}<b>Station's reasoning:</b> “${h(r.rationale)}”</p>
+      ${threadPreview("finding", r.finding_id, { title: "Your response", label: r.claim_text, asset: r.asset_id, empty: "Add context, confirm you will re-debrief, or ask the station a question." })}</div></details>`).join("");
   return `<div class="page">${hello(`<button class="btn primary" data-act="upload">${ic("upload")} Upload meeting package</button>`)}
     ${coIntro()}
     <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
     ${coReportingPanel()}
     ${(S.myAssets || []).filter((a) => a.file).map((a) => assetFileCard({ file: { ...a.file, watch_points: null, testing: null } }).replace('<details class="card afile" open>', `<details class="card afile"><!-- ${h(a.asset_id)} -->`).replace("Asset file</b>", `Asset file · ${h(a.cryptonym || a.asset_id)}</b>`)).join("")}
     <div class="dash-cols"><div class="dash-main">
-        <div class="eyebrow sec">Your assets</div><div class="acards">${cards}</div>
         <div id="feedback"><div class="eyebrow sec">Station feedback</div>
           ${fb || `<div class="card empty">${ic("inbox")}<b>No rulings released to you yet.</b><span>When the station rules on your reporting and releases it to you, it appears here with space to respond. You never see the raw location or CI records.</span></div>`}</div></div>
       <div class="dash-side"><div class="card panel board"><div class="panel-h"><b>${ic("bell")} Notifications ${unread ? `<span class="bdot inline">${unread} new</span>` : ""}</b>${unread ? `<button class="linkbtn" data-act="markread">Mark all read</button>` : ""}</div>
@@ -1838,12 +1844,17 @@ function disseminationPanel() {
   // Reports still waiting on a decision first: that is the CMO's job today. Decided ones follow, newest first.
   const ds = (S.dissem || []).slice().sort((a, b) => (!!a.decision - !!b.decision) || String(b.meeting_date).localeCompare(String(a.meeting_date)));
   if (!ds.length) return "";
-  const lbl = { not_read: ["Hold", "Not validated yet", "disc"], under_review: ["Hold", "Validation in progress", "match"], complete: ["Clear", "Validation complete", "ok"] };
-  return `<div class="card panel dissem"><div class="panel-h"><b>${ic("flag")} Before you disseminate</b><span class="hint">PRD 3.1 · FIRs wait for the validation read</span></div>
-    ${ds.map((d) => { const [tag, txt, tone] = lbl[d.state];
-      return `<div class="q-row ${d.state !== "complete" ? "urgent-soft" : ""}"><span class="q-ic">${assetBadge(d.asset_id, 26)}</span><div class="q-t"><b>${d.firs.map(h).join(", ")}</b>
-        <span>${h(srcName(d.asset_id))} · meeting ${h(fmtDate(d.meeting_date))} · ${txt}${d.released_to_you ? ` · ${plural(d.released_to_you, "ruling")} released to you` : ""}</span></div>
-        ${reportDecision(d, tag, tone)}</div>`; }).join("")}</div>`;
+  const lbl = { not_read: ["Hold", "Not validated yet", "disc"], under_review: ["Hold", "Validation in progress", "match"], complete: ["Validated", "Validation complete", "ok"] };
+  const rsum = (d) => { const r = d.rulings || {}; const parts = [r.confirmed && `${r.confirmed} doesn't hold up`, r.further_validation && `${r.further_validation} can't tell yet`, r.dismissed && `${r.dismissed} holds up`].filter(Boolean);
+    return parts.length ? parts.join(" · ") : ""; };
+  const row = (d) => { const [tag, txt, tone] = lbl[d.state], rs = rsum(d);
+      return `<div class="q-row ${d.state !== "complete" ? "urgent-soft" : ""}"><span class="q-ic">${assetBadge(d.asset_id, 30)}</span><div class="q-t"><b>${d.firs.map(h).join(", ")}</b>
+        <span>${h(srcName(d.asset_id))} · meeting ${h(fmtDate(d.meeting_date))} · ${d.state === "complete" && rs ? `Validated · <b class="rs-sum">${h(rs)}</b>` : txt}</span></div>
+        ${reportDecision(d, tag, tone)}</div>`; };
+  const todo = ds.filter((d) => !d.decision), done = ds.filter((d) => d.decision);
+  return `<div class="card panel dissem"><div class="panel-h"><b>${ic("flag")} Reports to decide</b><span class="hint">Nothing goes to customers before validation (PRD 3.1)</span></div>
+    ${todo.map(row).join("") || `<p class="hint" style="padding:8px 4px">Every report has a decision.</p>`}
+    ${done.length ? `<details class="dz-earlier"><summary>Earlier reports (${done.length}): already decided</summary>${done.map(row).join("")}</details>` : ""}</div>`;
 }
 
 // ---- standards page additions
@@ -2278,6 +2289,7 @@ document.addEventListener("click", async (e) => {
     case "next": return move(1);
     case "nextopen": return nextOpen();
     case "rule": return submitRuling();
+    case "moremenu": { const m = t.parentElement.querySelector(".more-menu"); if (m) m.hidden = !m.hidden; return; }
     case "totriage": S.triage = true; S.trOpen = null; return renderMain();
     case "trdetail": S.triage = false; S.fullView = false; return selectClaim(t.dataset.cid);
     case "tropen": S.trOpen = S.trOpen?.cid === t.dataset.cid && S.trOpen?.dec === t.dataset.tdec ? null : { cid: t.dataset.cid, dec: t.dataset.tdec }; S._keepScroll = true; renderMain(); return setTimeout(() => $(`#trr-${t.dataset.cid}`)?.focus(), 30);
@@ -2624,7 +2636,7 @@ function secondReviewChip(f) {
 }
 function countersignPanel() {
   const q = S.csQueue || [];
-  if (!can("countersign")) return "";
+  if (!can("countersign") || !q.length) return "";      // v2: hidden when nothing is waiting
   const rows = q.map((x) => `<div class="cs-row"><div class="cs-h">${assetBadge(x.asset_id, 26)}<div><b>${h(x.claim_text)}</b>
         <span>${h(srcName(x.asset_id))} · ${h(x.package_id)} · AAVS marked it <span class="badge s-${x.status}">${h(label(x.status))}</span></span></div></div>
       <p class="cs-why"><b>${h(persona(userById(x.decided_by) || {}).title || x.decided_by)} dismissed it:</b> “${h(x.rationale)}”</p>
@@ -2651,7 +2663,7 @@ function setTheme(on) { document.body.classList.toggle("cmd", on); savePref("aav
 function setFocus(on) { document.body.classList.toggle("focus", on); savePref("aavsBriefing", on); }
 const briefing = () => document.body.classList.contains("focus");
 setTheme(true);      // v2: the command style is the only style
-setFocus(pref("aavsBriefing", true));
+setFocus(true);      // v2: one view (details live in drop-downs and "More")
 function modeToggles() {
   const cmd = document.body.classList.contains("cmd"), foc = document.body.classList.contains("focus");
   return `<div class="toggles hide-sm">
@@ -2711,9 +2723,10 @@ function renderOps() {
   const dl = deadlines().slice(0, 3), cnt = opsCounters();
   bar.hidden = false;
   const ds = S.session.demo_state;
-  bar.innerHTML = `${ds ? (ds.live ? `<div class="ops-backup live" title="${h(ds.note || "")}">${ic("bolt")} LIVE · ${h(ds.short || "")}</div>` : `<div class="ops-backup" title="${h(ds.note || "")}">${ic("alert")} BACKUP DEMO STATE · ${h(ds.short || "")}</div>`) : ""}<div class="ops-l">${hlp("ops")}<span class="ops-live"><i></i>LIVE</span><span class="ops-st">STATION PRAGUE</span><span class="ops-clock" id="opsClock">${new Date().toISOString().slice(11, 19)} UTC</span></div>
+  // v2: short status tag (full wording on hover), one counter set and the meeting countdowns; nothing else.
+  bar.innerHTML = `${ds ? (ds.live ? `<div class="ops-backup live" title="${h(ds.short || "")}. ${h(ds.note || "")}">${ic("bolt")} LIVE READ</div>` : `<div class="ops-backup" title="BACKUP DEMO STATE: ${h(ds.short || "")}. ${h(ds.note || "")}">${ic("alert")} BACKUP · recorded read</div>`) : ""}
     <div class="ops-c">${cnt.map(([t, n, act]) => `<button class="ops-n ${n ? "hot" : ""}" ${act} title="${h(t)}"><b>${n}</b><span>${h(t)}</span><em class="ops-short">${h(opsShort(t))}</em></button>`).join("")}</div>
-    <div class="ops-r">${dl.length ? `<span class="ops-lbl">Next meetings</span>` : ""}${dl.map((d) => `<button class="ops-d ${d.hold ? "hold" : ""}" ${d.act}><span>${h(d.t)}${d.hold ? ` · <em>HOLD</em>` : ""}</span>${countdown(d.at)}</button>`).join("")}${modeToggles()}</div>`;
+    <div class="ops-r">${dl.map((d) => `<button class="ops-d ${d.hold ? "hold" : ""}" ${d.act}><span>${h(d.t)}${d.hold ? ` · <em>HOLD</em>` : ""}</span>${countdown(d.at)}</button>`).join("")}</div>`;
 }
 
 // ------------------------------------------------------------------ PROTOTYPE: "What AAVS decided" (agentic vs scripted)
@@ -3160,21 +3173,30 @@ function meetingDecisionPanel() {
   if (!ms.length) return "";
   const rows = ms.map((m) => {
     const hold = !m.read || m.open_flags || m.awaiting_second_review || m.returned_by_chief, d = m.decision;
-    const why = !m.read ? "AAVS has not read the last package" : [m.open_flags && `${plural(m.open_flags, "flag")} not yet ruled`, (m.awaiting_second_review || m.returned_by_chief) && `${plural((m.awaiting_second_review || 0) + (m.returned_by_chief || 0), "dismissal")} awaiting your second review`].filter(Boolean).join(" · ");
+    const where = (m.packages_open || []).map((x) => fmtDate(x).replace(/ 2026$/, "")).join(" and ");
+    const why = !m.read ? "AAVS has not read the last package" : [m.open_flags && `${plural(m.open_flags, "flag")} not yet ruled${where ? ` (meetings of ${where})` : ""}`, (m.awaiting_second_review || m.returned_by_chief) && `${plural((m.awaiting_second_review || 0) + (m.returned_by_chief || 0), "dismissal")} awaiting your second review`].filter(Boolean).join(" · ");
     const when = `${fmtDate(m.date)}${m.site ? " · " + h(m.site) : ""}${m.time ? " " + h(m.time.slice(0, 2) + ":" + m.time.slice(2)) : ""}`;
     const b = (k, cls, dis, tip) => `<button class="btn sm ${cls}" data-act="cmd" data-kind="meeting" data-cpkg="${h(m.package_id)}" data-cdec="${k}" ${dis ? "disabled" : ""} title="${h(tip)}">${MEET_LABEL[k]}</button>`;
     return `<div class="md-row ${hold ? "md-hold" : "md-ready"}">
       <div class="pm-who">${assetBadge(m.asset_id, 34)}<div><b>${h(srcName(m.asset_id))}</b><span>${when}</span></div>${countdown(meetingAt(m), hold ? null : "ok")}</div>
       <div class="md-state"><span class="md-tag ${hold ? "t-disc" : "t-ok"}">${hold ? "HOLD" : "Validation complete"}</span><span>${hold ? h(why) : "Every flag ruled and every dismissal reviewed. The decision is yours."}</span>
+        ${rulingLine(m)}
         ${d ? `<span class="md-last">${ic("check")} Your decision: <b>${h(d.label)}</b>${d.note ? ` · “${h(d.note)}”` : ""} <span class="faint">${h(fmtDate(d.decided_at))}</span></span>` : ""}</div>
       <div class="md-act"><input id="cmdnote-${h(m.package_id)}" class="md-note" placeholder="Conditions or reason (e.g. new site, extra countersurveillance)">
         <div class="md-btns">${b("go", "primary", hold, hold ? "Not while validation is open (PRD 3.1)" : "Authorize the meeting as planned")}${b("go_conditions", "", hold, hold ? "Not while validation is open (PRD 3.1)" : "Authorize with conditions you write")}${b("postpone", "", false, "Delay until validation is finished")}${b("stand_down", "danger", false, "Cancel the meeting")}</div></div></div>`;
   }).join("");
   return `<div class="card panel mdec"><div class="panel-h"><b>${ic("shield")} Your decision: the next meetings ${hlp("meetdec")}</b><span class="hint">Everything AAVS and the validation officer did leads here</span></div>${rows}</div>`;
 }
+// One line on what the validation officer ruled at the most recent meeting, so the decision visibly follows from it.
+function rulingLine(m) {
+  const r = m.ruled || {}, last = Object.keys(r).sort().pop(); if (!last) return "";
+  const c = r[last], parts = [c.confirmed && `${c.confirmed} doesn't hold up`, c.further_validation && `${c.further_validation} can't tell yet`, c.dismissed && `${c.dismissed} holds up`].filter(Boolean);
+  return parts.length ? `<span class="md-ruled">Validation officer's rulings on the ${h(fmtDate(last).replace(/ 2026$/, ""))} meeting: <b>${h(parts.join(" · "))}</b></span>` : "";
+}
 function reportDecision(d, tag, tone) {
   const dec = d.decision, done = d.state === "complete";
-  const b = (k, cls) => `<button class="btn sm ${cls}" data-act="cmd" data-kind="report" data-cpkg="${h(d.package_id)}" data-cdec="${k}" ${k !== "hold" && !done ? "disabled title=\"Not until validation is complete\"" : ""}>${REP_LABEL[k]}</button>`;
+  const probs = (d.rulings?.confirmed || 0) + (d.rulings?.further_validation || 0);
+  const b = (k, cls) => `<button class="btn sm ${probs ? (k === "disseminate_caveat" ? "primary" : "") : cls}" data-act="cmd" data-kind="report" data-cpkg="${h(d.package_id)}" data-cdec="${k}" ${k !== "hold" && !done ? "disabled title=\"Not until validation is complete\"" : ""}>${REP_LABEL[k]}</button>`;
   return `<div class="rd"><span class="hold t-${tone}">${tag}</span>
     ${dec ? `<span class="md-last">${ic("check")} <b>${h(dec.label)}</b>${dec.note ? `<em class="md-q">“${h(dec.note)}”</em>` : ""}</span>` : `<input id="cmdnote-${h(d.package_id)}" class="md-note sm" placeholder="Caveat for customers (optional)">
     <span class="md-btns">${b("disseminate", "primary")}${b("disseminate_caveat", "")}${b("hold", "")}</span>`}</div>`;
@@ -3431,6 +3453,7 @@ function findingDetail(it) {
 }
 
 // ------------------------------------------------------------------ v2: briefing view (one answer, one visual, details folded)
+document.addEventListener("click", (e) => { if (!e.target.closest?.(".tab-more")) document.querySelectorAll(".more-menu").forEach((m) => (m.hidden = true)); }, true);
 document.addEventListener("toggle", (e) => {
   const t = e.target;
   if (t.classList?.contains("more-fold")) { S.openDetails = t.open; if (t.open) setTimeout(() => initLeafletMap(), 30); }
@@ -3741,14 +3764,41 @@ const GUIDE = [
       [".card.dissem", "Disseminate, add a caveat, or hold each report. Nothing goes out before validation."]],
     say: "And the intelligence itself: nothing goes to customers until validation is done. One meeting in; a safer meeting decision and a cleaner report out." },
 ];
-// With the backup state loaded (17 Nov already filed and read), the tips show the recorded read instead of waiting 3 minutes.
-const GUIDE_BACKUP = {
-  "The case officer files the meeting": { steps: [[".co-intro", "The case officer's asset: background, and their meetings so far. 17 Nov is the urgent one."],
-    ['[data-act="docpreview"]', "Open the filed 17 Nov cable and FIR so everyone sees what the case officer wrote. It is already in intake."]] },
-  "AAVS reads it": { go: "pkg-latest:2", steps: [['[data-act="scan-replay"], [data-act="liveread"], .scan', "Choose: Replay the scan (the recorded read, about 15 seconds), or Live read with Claude (a real new read, about 3 minutes: then go to the next tip while it runs)."]] },
-  "What links the two sources": { steps: [[".card.ci", "Shared stories and counterintelligence indicators for both sources. AAVS does not pick an explanation."]] },
+// v2: seven beats after the story. The class demo runs on the backup state (17 Nov already filed and read, replayed in
+// about 15 seconds). In live mode (no backup loaded) the case officer uploads the files and AAVS runs a real read.
+const GUIDE_V2 = [
+  GUIDE[0],
+  { who: "u.co", go: "home", title: "The case officer files the meeting", steps: [
+      [".co-intro", "The case officer's asset: background and their meetings so far. 17 Nov is the urgent one."],
+      ['[data-act="docpreview"]', "Open the filed 17 Nov cable and FIR so everyone sees what the case officer wrote."]],
+    say: "The case officer met AMBERLINE on 17 November at the asset's urgent request and filed the cable and the intelligence report. They never see the phone or surveillance records: validation is independent of the person running the asset." },
+  { who: "u.vo", go: "pkg-latest:2", title: "AAVS reads it", steps: [
+      ['[data-act="scan-replay"], .scan', "Replay the scan: AAVS's recorded read of the 17 Nov package plays back in about 15 seconds."]],
+    say: "This is the AI at work. Claude pulls out every claim, decides which of seven read-only sources can test each one, writes its reason, and runs the queries. Every query is logged, and code checks every record it cites." },
+  { who: "u.vo", go: "pkg-latest:2", title: "What AAVS found", steps: [
+      [".fp-head", "Every finding on one page: how many conflict, how many are supported, and what AAVS recommends."],
+      [".fl-row.todo .fl-toggle", "Open a flag: the case against and for the claim, the evidence, and how AAVS checked it."],
+      ['.fl-row.todo [data-act="tropen"]', "Accept a recommendation: the reason is drafted from the records; edit it and record. Do two; the rest work the same way."]],
+    say: "Each row is one claim: AAVS's verdict, how strong the evidence is, and its recommendation by fixed rules. Strong evidence against a claim means it doesn't hold up; one record means can't tell yet. Open any row to see why. A person confirms every ruling with a reason, and dismissing a flag needs a second officer." },
+  { who: "u.vo", go: "pkg-latest:4", title: "Release", steps: [
+      ['[data-act="saverelease"]', "Release the rulings. Recipients are pre-ticked: can't-tell-yet rulings go to the CMO and the Chief, not the case officer, until they are settled."]],
+    say: "The rulings go to the case officer, who acts on them, and to the collection management officer, who decides whether the intelligence goes to customers." },
+  { who: "u.vo", go: "network", title: "What links the two sources", steps: [
+      [".card.ci", "One package is not the whole picture: stories both sources reported, and the counterintelligence indicators for each."]],
+    say: "Checking one source at a time misses the biggest risk. These two reported the same story six separate times, some after the press and in near-identical words. That could be a shared sub-source, copying the press, or a hostile service feeding both. AAVS lays out the indicators; the judgment stays human." },
+  { who: "u.cos", go: "home", title: "The Chief of Station decides", steps: [
+      [".card.mdec", "Decide each next meeting. Go stays locked while any of the asset's flags are open: postpone, or stand down."]],
+    say: "This is what the whole system feeds: should we meet this asset again? The rule from the Khost attack is built in: no high-risk meeting on unresolved validation flags. AMBERLINE's earlier package still has open flags, so that meeting stays on hold." },
+  { who: "u.cmo", go: "home", title: "The CMO decides the reports", steps: [
+      [".card.dissem", "Disseminate, add a caveat, or hold each report. The station's rulings show on each one."]],
+    say: "And the intelligence itself: nothing goes to customers until validation is done, and the CMO sees what the station ruled. One meeting in; a safer meeting decision and a cleaner report out." },
+];
+const GUIDE_LIVE = {
+  "The case officer files the meeting": { steps: [[".co-intro", "The case officer's asset: background and their meetings so far. 17 Nov is the urgent one."],
+    ['[data-act="upload"]', "Upload the 17 Nov package: both files from Desktop › AAVS-sample-packet, then submit."]] },
+  "AAVS reads it": { go: "pkg-latest:1", steps: [['[data-act="run"], .scan', "Run AAVS live with Claude. It takes about 3 minutes; talk over the scan as the sources light up."]] },
 };
-const guideScenes = () => GUIDE.map((sc) => (S.session?.demo_state && GUIDE_BACKUP[sc.title] ? { ...sc, ...GUIDE_BACKUP[sc.title] } : sc));
+const guideScenes = () => GUIDE_V2.map((sc) => (!S.session?.demo_state && GUIDE_LIVE[sc.title] ? { ...sc, ...GUIDE_LIVE[sc.title] } : sc));
 const gSteps = () => guideScenes().flatMap((sc, si) => sc.steps.map(([sel, text], k) => ({ si, k, n: sc.steps.length, sel, text })));
 function guideState() { try { return JSON.parse(localStorage.getItem("aavsGuide2") || "null"); } catch (_) { return null; } }
 function guideSave(g) { try { localStorage.setItem("aavsGuide2", JSON.stringify(g)); } catch (_) {} S.guide = g; }
@@ -3883,7 +3933,7 @@ function guideNotesRender() {
     .who{background:#132036;border-radius:8px;padding:8px 10px;margin:8px 0;color:#9fb3c8}.say{border-left:4px solid #a78bfa;background:#1a1733;padding:12px 14px;border-radius:0 10px 10px 0;font-size:18px;line-height:1.6}
     ol{padding-left:20px;color:#c9d6e4}li.on{color:#fff;font-weight:600}.nav{display:flex;gap:8px;margin-top:16px}button{font:600 14px sans-serif;padding:9px 14px;border-radius:8px;border:1px solid #2b3d55;background:#132036;color:#e6edf6;cursor:pointer}
     button.p{background:#38bdf8;color:#001018;border:0}.nx{margin-top:18px;color:#6b8199;font-size:13px}</style>
-    <div class="k">AAVS demo · presenter notes · scene ${st.si + 1} of ${GUIDE.length}</div>
+    <div class="k">AAVS demo · presenter notes · scene ${st.si + 1} of ${GUIDE_V2.length}</div>
     <h1>${h(sc.title)}</h1>${who ? `<div class="who">Signed in as: <b>${h(ROLE_LABEL[who.role] || who.name)}</b></div>` : ""}
     <div class="k" style="margin-top:12px">Steps</div><ol>${sc.steps.map(([, t], i) => `<li class="${i === st.k ? "on" : ""}">${h(t)}</li>`).join("")}</ol>
     <div class="k" style="margin:12px 0 6px">Say</div><div class="say">${h(sc.say)}</div>

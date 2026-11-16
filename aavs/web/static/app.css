@@ -1841,3 +1841,19 @@ body:not(.focus) .brief-more { display: none; }
 .fl-row, .fl-row .fl-c, .fl-row .fl-c b, .fl-row .fl-vl, .fl-row .fl-key { font-family: var(--sans); letter-spacing: normal; text-transform: none; }
 .fl-body .section.ask { margin: 0; } .fl-body .section.ask > .eyebrow { display: none; } .fl-body svg { max-width: 22px; max-height: 22px; }
 .fl-body .map svg, .fl-body .leaflet-container svg { max-width: none; max-height: none; }
+
+/* v2 nav: More menu */
+.tab-more { position: relative; display: flex; align-items: stretch; } .tab-more .tab svg { width: 13px; height: 13px; vertical-align: -2px; }
+.more-menu { position: fixed; z-index: 90; margin-top: 46px; min-width: 200px; background: #0b1626; border: 1px solid var(--line); border-radius: 10px; padding: 6px; display: grid; gap: 2px; box-shadow: 0 16px 40px -14px rgba(0,0,0,.8); }
+.mm-i { text-align: left; padding: 9px 12px; border: 0; background: none; color: var(--ink-2); border-radius: 7px; font: 600 13px/1.2 var(--sans); cursor: pointer; } .mm-i:hover, .mm-i.on { background: var(--panel-2); color: var(--ink); }
+.nav { overflow: visible !important; -webkit-mask-image: none !important; mask-image: none !important; }
+.ops-backup { font-size: 10.5px !important; } .opsbar, #opsbar { gap: 12px; }
+/* padding for cards the review found flush to their border */
+.card.ci, .card.co-intro, .card.glance-c, .card.bigpic, .card.fp-big, .card.mdec { padding: 14px 16px !important; }
+.pm-who .countdown, .pm-who .cd { grid-column: 1 / -1; justify-self: start; }
+.dz-earlier { margin-top: 8px; } .dz-earlier > summary { cursor: pointer; color: var(--accent); font-size: 13px; padding: 8px 4px; } .rs-sum { color: var(--match); font-weight: 650; }
+.md-ruled { font-size: 12.5px; color: var(--ink-2); } .md-ruled b { color: var(--ink); }
+.fb-line { padding: 0 !important; } .fb-line > summary { list-style: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto 16px; gap: 10px; align-items: center; padding: 10px 14px; cursor: pointer; }
+.fb-line > summary::-webkit-details-marker { display: none; } .fb-line > summary > svg { width: 15px; height: 15px; color: var(--muted); } .fb-line[open] > summary > svg { transform: rotate(180deg); }
+.fb-line .fb-claim { margin: 0; font-size: 13.5px; color: var(--ink); } .fb-line .fb-b { padding: 0 14px 12px; } .fb-t svg { width: 14px; height: 14px; color: var(--accent); }
+.fb-line + .fb-line { margin-top: 6px; }

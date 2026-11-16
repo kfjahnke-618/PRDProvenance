@@ -56,6 +56,10 @@ def asset_open_state(c, asset_id):
         ids = [x["finding_id"] for x in c.execute("SELECT finding_id FROM findings WHERE run_id=? AND is_flag=1", (run["run_id"],))]
         o = sum(1 for i in ids if not c.execute("SELECT 1 FROM dispositions WHERE finding_id=?", (i,)).fetchone())
         states = [second_review_state(c, i) for i in ids]
+        for d in c.execute("SELECT d.decision FROM dispositions d WHERE d.finding_id IN (%s) AND d.disposition_id = (SELECT MAX(d2.disposition_id) "
+                           "FROM dispositions d2 WHERE d2.finding_id = d.finding_id)" % ",".join("?" * len(ids)), ids).fetchall() if ids else []:
+            tot.setdefault("ruled", {}).setdefault(p["meeting_date"], {}).setdefault(d["decision"], 0)
+            tot["ruled"][p["meeting_date"]][d["decision"]] += 1
         tot["open_flags"] += o
         tot["awaiting"] += states.count("pending")
         tot["returned"] += states.count("returned")
