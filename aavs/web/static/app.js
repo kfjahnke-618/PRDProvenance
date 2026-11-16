@@ -1986,7 +1986,7 @@ function networkPage() {
       <div class="shared-key">Unmarked wording appears in the other sources' reports; <mark class="diff">marked</mark> words are unique to that report. Few marks mean near-identical text.</div></div>`).join("");
   return `<div class="page"><div class="page-head"><div><h1>Station network view</h1>
       <p>Stories reported by more than one source, across every asset and source you are cleared for. ${h(n.items_considered)} reporting items considered.</p></div></div>
-    <div class="callout">${ic("info")}<span>Agreement between sources is evidence to weigh, not proof. <button class="linkbtn" data-view="standards">Why</button></span></div>${rep}${ciPanel()}${networkDiagram(n)}${fbar}${cl || `<div class="callout">No story is reported by more than one source.</div>`}</div>`;
+    <div class="callout">${ic("info")}<span>Agreement between sources is evidence to weigh, not proof. <button class="linkbtn" data-view="standards">Why</button></span></div>${rep}${ciPanel()}${storyLanes(n)}${networkDiagram(n)}${fbar}${cl || `<div class="callout">No story is reported by more than one source.</div>`}</div>`;
 }
 // ------------------------------------------------------------------ source profile (prototype)
 async function openSource(id) {
@@ -4067,7 +4067,8 @@ function agentPage() {
       ${layer("you", "The hold rule", "No next meeting gets a Go while any flag on the asset is open or a dismissal awaits its second review. No report is disseminated until every flag on its package is ruled.",
         M ? `<b>${agNum(F.open)}</b> ${F.open === 1 ? "flag" : "flags"} open now${F.open ? ": those meetings and reports are on hold" : ""}` : "")}</ol>
     <div class="ag-limit">${ic("alert")}<div><b>What these layers do not catch</b>
-      <p>A claim wrongly marked <em>supported</em>. Supported claims need no ruling, and “supported” means consistent with the Station's records, not true: a well-staged deception that matches the records passes (red team finding RT-8, open by design). The press check matches on few words and can raise a false “already public” flag (RT-11). Both are stated limits, not solved problems.</p></div></div></section>`;
+      <p>A claim wrongly marked <em>supported</em>. Supported claims need no ruling, and “supported” means consistent with the Station's records, not true: a well-staged deception that matches the records passes (red team finding RT-8, open by design). The press check matches on few words and can raise a false “already public” flag (RT-11). Both are stated limits, not solved problems.</p></div></div>
+    ${vo ? `<footer>See it happen on one read: <button class="linkbtn" data-ag="worked">the latest package, where “times the rules overruled it” counts what code refused ${ic("right")}</button></footer>` : ""}</section>`;
   // 3. Whose credentials, what reach
   const I = A.identity, R = A.runs_as, L = M?.logged;
   const srcs = A.sources.map((s) => { const b = M?.by_source?.[s.key];
@@ -4194,6 +4195,27 @@ document.addEventListener("click", (e) => {
   S.mcSel = S.mcSel === t.dataset.mc ? null : t.dataset.mc; S._keepScroll = true; renderMain();
 });
 document.addEventListener("toggle", (e) => { if (e.target.classList?.contains("mc-more")) { S.mcOpen = e.target.open; if (e.target.open) setTimeout(initMeetMap, 30); } }, true);
+
+// ------------------------------------------------------------------ v3: network view: the shared stories on one time axis (who reported each first)
+function storyLanes(n) {
+  const cs = (S.netFilter ? n.clusters.filter((c) => S.netFilter.every((x) => c.sources.includes(x))) : n.clusters).slice().sort((a, b) => String(a.first_reported).localeCompare(String(b.first_reported)));
+  if (cs.length < 2) return "";
+  const day = (d) => Date.parse(String(d).slice(0, 10) + "T00:00:00Z") / 864e5, all = cs.flatMap((c) => c.members.map((m) => day(m.date)));
+  const lo = Math.min(...all) - 3, hi = Math.max(...all) + 3, X = (d) => ((day(d) - lo) / (hi - lo)) * 100;
+  const months = []; { const d = new Date(lo * 864e5); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + 1); while (d.getTime() / 864e5 < hi) { months.push(d.toISOString().slice(0, 10)); d.setUTCMonth(d.getUTCMonth() + 1); } }
+  const srcs = [...new Set(cs.flatMap((c) => c.members.map((m) => m.source)))];
+  const first = {}; cs.forEach((c) => { first[c.first_source] = (first[c.first_source] || 0) + 1; });
+  const row = (c) => { const ms = c.members.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))), a = X(ms[0].date), b = X(ms[ms.length - 1].date), at = {};
+    return `<button class="sl-row" data-act="jump" data-to="story-${h(c.cluster_id)}" title="Open ${h(c.cluster_id)}"><span class="sl-l"><code>${h(c.cluster_id)}</code><b>${h(c.headline || "")}</b></span>
+      <span class="sl-track"><i class="sl-span" style="left:${a.toFixed(2)}%;width:${Math.max(0.4, b - a).toFixed(2)}%"></i>${ms.map((m, i) => { const k = m.date, off = (at[k] = (at[k] || 0) + 1) - 1;
+        return `<i class="sl-dot ${i === 0 ? "first" : ""}" style="left:calc(${X(m.date).toFixed(2)}% + ${off * 9}px);background:${srcColor(m.source)}" title="${h(`${fmtDate(m.date)} · ${srcName(m.source)}${i === 0 ? " · first to report" : ""}`)}"></i>`; }).join("")}</span>
+      <span class="sl-gap">${c.span_days === 0 ? "same day" : plural(c.span_days, "day")}</span></button>`; };
+  return `<div class="card sl"><div class="sl-h"><div><b>The same stories, in time</b><span>Each row is one story reported by more than one source. A ring marks who reported it first; the bar is the gap to the last.</span></div>
+      <div class="sl-key">${srcs.map((x) => `<span><i style="background:${srcColor(x)}"></i>${h(srcName(x))}${first[x] ? ` <em>first on ${first[x]}</em>` : ""}</span>`).join("")}</div></div>
+    <div class="sl-axis"><span class="sl-l"></span><span class="sl-track">${months.map((m) => `<em style="left:${X(m).toFixed(2)}%">${h(MON[+m.slice(5, 7) - 1])}</em>`).join("")}</span><span class="sl-gap">gap</span></div>
+    ${cs.map(row).join("")}
+    <p class="hint">Reporting dates only. Order in time does not show who told whom: a shared sub-source, the press and a hostile service all produce this picture.</p></div>`;
+}
 
 $("#stage").innerHTML = loading;
 boot().catch((e) => toast(e.message, true));
