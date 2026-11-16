@@ -1647,3 +1647,13 @@ tr.clickable { cursor: pointer; }
 .ci-r { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 6px; } @media (max-width: 860px) { .ci-r { grid-template-columns: 1fr; } }
 .ci-ri { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
 .ci-ri b { color: var(--ink); } .ci-ri.r0 { box-shadow: inset 3px 0 0 var(--ok); } .ci-ri.r1 { box-shadow: inset 3px 0 0 var(--match); } .ci-ri.r2 { box-shadow: inset 3px 0 0 var(--disc); }
+
+/* v2 case officer intro */
+.co-intro { margin-bottom: 16px; border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.ci-h { display: grid; grid-template-columns: 40px 1fr auto; gap: 12px; align-items: center; } .ci-h h2 { margin: 2px 0; font-size: 22px; } .ci-h > div > span:last-child { color: var(--ink-2); font-size: 13.5px; }
+.ci-cols { display: grid; grid-template-columns: 1.1fr 1.2fr 1fr; gap: 18px; margin-top: 14px; } @media (max-width: 1000px) { .ci-cols { grid-template-columns: 1fr; } }
+.ci-kv { margin: 0; display: grid; gap: 4px; font-size: 13px; } .ci-kv dt { font: 700 10.5px/1.4 var(--tech, var(--mono)); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-top: 6px; } .ci-kv dd { margin: 0; color: var(--ink-2); line-height: 1.5; }
+.ci-tl { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.ci-tl li { display: grid; grid-template-columns: 56px 1fr; gap: 8px; color: var(--ink-2); line-height: 1.45; padding-left: 8px; border-left: 2px solid var(--line); }
+.ci-tl li.now { border-left-color: var(--disc); color: var(--ink); } .ci-tl li.next { border-left-color: var(--accent); } .ci-tl .mono { color: var(--accent); font-size: 12px; }
+.ci-p { font-size: 13px; color: var(--ink-2); line-height: 1.55; margin: 6px 0; } .ci-stake { display: flex; gap: 6px; font-size: 12.5px; color: var(--muted); line-height: 1.5; } .ci-stake svg { width: 14px; height: 14px; flex: none; margin-top: 2px; }

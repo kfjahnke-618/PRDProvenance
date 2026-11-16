@@ -1477,6 +1477,7 @@ function fieldHome() {
       ${threadPreview("finding", r.finding_id, { title: "Your response", label: r.claim_text, asset: r.asset_id, empty: "Add context, confirm you will re-debrief, or ask the station a question." })}</div>`).join("");
   return `<div class="page">${hello(`<button class="btn primary" data-act="upload">${ic("upload")} Upload meeting package</button>`)}
     <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
+    ${coIntro()}
     ${coReportingPanel()}
     ${(S.myAssets || []).filter((a) => a.file).map((a) => assetFileCard({ file: { ...a.file, watch_points: null, testing: null } }).replace('<details class="card afile" open>', `<details class="card afile"><!-- ${h(a.asset_id)} -->`).replace("Asset file</b>", `Asset file · ${h(a.cryptonym || a.asset_id)}</b>`)).join("")}
     <div class="dash-cols"><div class="dash-main">
@@ -3331,7 +3332,7 @@ const STORY_BEATS = [
   { d: "16 – 17 Nov", a: ["A-017"], tone: "disc", t: "AMBERLINE uses the emergency signal. At the urgent meeting on 17 November they are visibly anxious and want resettlement within a month. The case officer is filing the report now." },
 ];
 function storyPage() {
-  const mine = myComps(), see = (a) => a.some((x) => mine.includes(x));
+  const mine = myComps(), see = (a) => a.every((x) => mine.includes(x));      // need-to-know: a beat about another asset never shows
   const assets = Object.entries(BRIEF_ASSETS).filter(([id]) => mine.includes(id));
   const meets = assets.map(([, a]) => `<b>${h(a.name)}</b> on <b>${h(a.nextShort)}</b>`).join(" and ");
   return `<div class="page story">
@@ -3374,6 +3375,21 @@ function ciPanel() {
     <p class="hint">${h(d.caveat)}</p></div>`;
 }
 
+// ------------------------------------------------------------------ v2: the case officer's intro (their asset, their meetings, their part)
+const CO_NOW = { "A-017": ["17 Nov", "Urgent meeting at the asset's request, after the emergency signal on 16 Nov. File the package now so the station can read it before the 24 Nov meeting."] };
+function coIntro() {
+  const mine = myComps(), R = BRIEF_ROLE.case_officer;
+  return mine.filter((a) => BRIEF_ASSETS[a]).map((id) => { const a = BRIEF_ASSETS[id], tl = [...(BRIEF_CO_TIMELINE[id] || []), ...(CO_NOW[id] ? [CO_NOW[id]] : [])];
+    return `<div class="card co-intro"><div class="ci-h">${assetBadge(id, 40)}<div><span class="eyebrow">Your asset · background</span><h2>${h(a.name)}</h2><span>${h(a.job)} · source since ${h(a.recruited)}</span></div>
+        <button class="btn sm" data-view="brief">Full briefing ${ic("right")}</button></div>
+      <div class="ci-cols">
+        <dl class="ci-kv"><dt>How you meet</dt><dd>${h(a.meets)}</dd><dt>Their tradecraft</dt><dd>${h(a.tradecraft)}</dd><dt>Access, as they describe it</dt><dd>${h(a.access)}</dd><dt>What they report</dt><dd>${h(a.reports)}</dd></dl>
+        <div><div class="eyebrow">Your recent meetings, as your cables recorded them</div>
+          <ol class="ci-tl">${tl.map(([d, t], i) => `<li class="${i === tl.length - 1 && CO_NOW[id] ? "now" : ""}"><span class="mono">${h(d)}</span><span>${h(t)}</span></li>`).join("")}
+            <li class="next"><span class="mono">${h(a.nextShort)}</span><span><b>Next meeting:</b> ${h(a.next)}</span></li></ol></div>
+        <div><div class="eyebrow">Your part</div><p class="ci-p">${h(R.part)}</p><p class="ci-stake">${ic("lock")} <span>${h(R.stake)}</span></p></div></div></div>`; }).join("");
+}
+
 // ------------------------------------------------------------------ v2: Demo Guide (a coach panel for the live class demo)
 // Each scene says who to be, what to click, and one line to say. "Take me there" signs in as that person and opens the page.
 const GUIDE = [
@@ -3381,7 +3397,7 @@ const GUIDE = [
     do: ["Open the Story page.", "Walk the two sources, then the five things that changed this autumn.", "Land on the question in the box."],
     say: "Station Prague runs two sources inside the Russian presence. Until October their reporting was steady. Then AMBERLINE claimed a promotion and new access they had always denied, both sources began reporting the same stories, some already in the press, and on 16 November AMBERLINE used the emergency signal asking about resettlement. Two meetings are coming up, on the 20th and the 24th. The Station has to decide: is this reporting real, and is it safe to meet them again? AAVS is how we answer that." },
   { who: "u.co", go: "home", title: "1 · The case officer files the meeting", hl: '[data-act="upload"]',
-    do: ["Click Upload meeting package.", "Drop the two files from the Desktop folder AAVS-sample-packet (17 Nov meeting).", "Submit."],
+    do: ["Point at the asset background at the top: who AMBERLINE is, how you meet, and your meetings so far.", "Click Upload meeting package.", "Drop the two files from the Desktop folder AAVS-sample-packet (17 Nov meeting).", "Submit."],
     say: "The case officer met AMBERLINE on 17 November at the asset's urgent request. They file the cable and the intelligence report. They never see the phone or surveillance records: validation is independent of the person running the asset." },
   { who: "u.vo", go: "pkg-latest:1", title: "2 · AAVS reads it, live", hl: '[data-act="run"]',
     do: ["Click Run AAVS (Claude).", "Point at the sources lighting up and the claims appearing.", "If short on time: use the backup state, or open the 10 Nov package, which is already read."],
