@@ -385,7 +385,7 @@ async function go(view) {
   render();
   try {
     if (view === "released") S.released = await api("/api/released");
-    if (view === "network") S.network = await api("/api/network");
+    if (view === "network") { S.network = await api("/api/network"); S.ciInd = await api("/api/network/indicators").catch(() => null); render(); }
     if (view === "audit") S.audit = await api("/api/audit");
     if (view === "home") await loadHomeData();
     if (view === "flow") { await Promise.all([loadFlow(), loadPackages()]); }
@@ -1934,7 +1934,7 @@ function networkPage() {
       <div class="shared-key">Unmarked wording appears in the other sources' reports; <mark class="diff">marked</mark> words are unique to that report. Few marks mean near-identical text.</div></div>`).join("");
   return `<div class="page"><div class="page-head"><div><h1>Station network view</h1>
       <p>Stories reported by more than one source, across every asset and source you are cleared for. ${h(n.items_considered)} reporting items considered.</p></div></div>
-    <div class="callout">${ic("info")}<span>Agreement between sources is evidence to weigh, not proof. <button class="linkbtn" data-view="standards">Why</button></span></div>${rep}${networkDiagram(n)}${fbar}${cl || `<div class="callout">No story is reported by more than one source.</div>`}</div>`;
+    <div class="callout">${ic("info")}<span>Agreement between sources is evidence to weigh, not proof. <button class="linkbtn" data-view="standards">Why</button></span></div>${rep}${ciPanel()}${networkDiagram(n)}${fbar}${cl || `<div class="callout">No story is reported by more than one source.</div>`}</div>`;
 }
 // ------------------------------------------------------------------ source profile (prototype)
 async function openSource(id) {
@@ -3137,6 +3137,7 @@ const HELP = {
   checklist: ["Before the next meeting", "A high-risk meeting is held until every flag is ruled and any dismissal is countersigned by the Chief of Station (PRD 3.1, the Khost lesson)."],
   countersign: ["Second review", "Any flag the validation officer dismisses needs a second officer to agree before the next meeting can go ahead. This stops one person waving concerns away."],
   meetdec: ["Your decision", "The Chief of Station decides each next meeting: Go, Go with conditions, Postpone or Stand down. Go stays locked while any flag is unruled or a dismissal awaits second review (PRD 3.1, the Khost lesson)."],
+  ci: ["What links the two sources", "Indicators that counterintelligence weighs when two sources' reporting moves together, counted from records and findings already in AAVS. Hover a count to see the claims behind it. AAVS never labels a source a double agent; that is a human judgment."],
   fboard: ["Findings", "Every claim AAVS tested, grouped by what the records show: conflicts, concerns, supported, could not verify. Open a row for the evidence, a picture of it, and the full analysis: every query AAVS chose and why, what the tool computed, and the rule check on its citations."],
   bigpic: ["The big picture", "After checking claims one by one, AAVS reads all its findings together: it groups them into storylines, shows where one claim's evidence bears on another, and drafts questions for the next meeting. It never changes a finding."],
   chain: ["How this claim was handled", "The path of one claim: where it was filed, which sources AAVS chose, what came back, AAVS's verdict, the rule check on its citations, and the human ruling. Click a step to jump to it."],
@@ -3348,6 +3349,31 @@ function storyPage() {
     <p class="st-foot"><button class="btn" data-view="brief">Full briefing ${ic("right")}</button> <span class="hint">All people, reports and records are invented.</span></p></div>`;
 }
 
+// ------------------------------------------------------------------ v2: counterintelligence indicators across the two sources
+const CI_ROWS = [
+  ["after_press", "Reported after the press already had it", "Repeating public stories can mean copying, or a service seeding both press and source."],
+  ["common_wording", "Near-identical wording with another source", "Two sources using the same words suggests one origin: a shared sub-source, or someone feeding both."],
+  ["access_change", "Sudden change in claimed access", "New access that the asset's own earlier statements rule out."],
+  ["unprompted", "Unprompted interest or volunteered material", "Asking about the Station's other sources, or bringing material nobody asked for."],
+  ["money", "Requests for money", "From the case officer's own notes."],
+  ["resettlement", "Asks about resettlement", "From the case officer's own notes."],
+  ["phone_lapse", "Phone tradecraft lapses", "Phone records place the asset's phone on the route or at the meeting site, against their account."],
+];
+function ciPanel() {
+  const d = S.ciInd; if (!d || d.assets.length < 2) return "";
+  const [a, b] = d.assets;
+  const meetings = (xs) => [...new Set(xs.map((x) => x.date))].sort();
+  const cell = (xs) => { const m = meetings(xs); return m.length ? `<td class="ci-y" title="${h(xs.map((x) => `${fmtDate(x.date)}: ${x.claim}`).join("\n"))}"><b>${m.length}</b><span>${m.map((x) => h(fmtDate(x).replace(/ 2026$/, ""))).join(", ")}</span></td>` : `<td class="ci-n">–</td>`; };
+  const rows = CI_ROWS.map(([k, t, why]) => `<tr><th><b>${h(t)}</b><span>${h(why)}</span></th>${cell(d.per_asset[a][k] || [])}${cell(d.per_asset[b][k] || [])}</tr>`).join("");
+  const first = (x) => d.first_reported[x] || 0;
+  return `<div class="card ci"><div class="as-h"><span class="pv pv-rule">CI</span><div><b>What links the two sources ${hlp("ci")}</b>
+      <p><b>${d.shared_stories}</b> separate stories reported by both. ${h(srcName(b))} reported first on <b>${first(b)}</b>, ${h(srcName(a))} on <b>${first(a)}</b>. Below: the counterintelligence indicators AAVS's records show for each, counted by meeting.</p></div></div>
+    <div class="tblwrap"><table class="ci-t"><thead><tr><th>Indicator</th><th>${assetBadge(a, 18)} ${h(srcName(a))}</th><th>${assetBadge(b, 18)} ${h(srcName(b))}</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="eyebrow" style="margin-top:12px">Possible readings: weigh them, AAVS does not pick one</div>
+    <div class="ci-r">${d.readings.map((r, i) => `<div class="ci-ri r${i}"><b>${h(r.title)}</b><span>${h(r.text)}</span></div>`).join("")}</div>
+    <p class="hint">${h(d.caveat)}</p></div>`;
+}
+
 // ------------------------------------------------------------------ v2: Demo Guide (a coach panel for the live class demo)
 // Each scene says who to be, what to click, and one line to say. "Take me there" signs in as that person and opens the page.
 const GUIDE = [
@@ -3363,6 +3389,9 @@ const GUIDE = [
   { who: "u.vo", go: "pkg-latest:2", title: "3 · The big picture", hl: ".card.bigpic",
     do: ["Show The big picture: storylines, how claims bear on each other, questions for the next meeting.", "Then the AAVS assessment below it: conflicts first."],
     say: "After checking claim by claim, AAVS reads its findings together. The phone, the route and the surveillance claims are one story; the promotion and the access claims are another. It never rates the asset; it shows what the records say." },
+  { who: "u.vo", go: "network", title: "3b · What links the two sources", hl: ".card.ci",
+    do: ["Show the line between AMBERLINE and TINDERBOX: 6 shared stories.", "Walk the indicators table: after the press, same wording, sudden access, unprompted questions.", "Read the three possible readings. AAVS does not pick one."],
+    say: "Checking one source at a time misses the biggest risk. AAVS compares reporting across sources: these two reported the same story six separate times, TINDERBOX usually first, some after the press and in near-identical words. That could be a shared sub-source, copying the press, or a hostile service feeding both. AAVS lays out the indicators; deciding which it is stays a human counterintelligence judgment." },
   { who: "u.vo", go: "pkg-latest:3", title: "4 · Rule on a flag", hl: ".rule-opts",
     do: ["Pick the first flag. Show the source line and the records (and the map for a phone claim).", "Ask AAVS one question, e.g. a suggested chip.", "Read the question: does the claim hold up against the records? Each answer shows how much evidence points to it.", "Click Draft from the evidence, edit a word, choose Concern stands, Record."],
     say: "A person makes every call. AAVS raised the question and cites its records; the validation officer decides, with a written reason. Dismissing a flag needs a second officer's agreement, so nobody can wave concerns away." },

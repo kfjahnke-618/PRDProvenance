@@ -221,3 +221,15 @@ def test_v2_new_sources_are_window_limited_and_audited():
     assert r["status"] == "denied"                                                    # no window, no query
     r = tools.run_check("RUN-T", "u.vo", claim, "imagery", {"site": "Karlovy Vary consulate"}, "")
     assert r["status"] == "denied"                                                    # every check needs a reason (M2)
+
+
+def test_v2_ci_indicators_are_for_network_roles_and_never_label_a_source(client):
+    as_user(client, "u.vo")
+    d = client.get("/api/network/indicators").get_json()
+    assert sorted(d["assets"]) == ["A-017", "A-022"] and d["shared_stories"] >= 1
+    assert len(d["readings"]) == 3 and "never labels" in d["caveat"]
+    for a, rows in d["per_asset"].items():                       # counts only: no verdict or score per source
+        assert set(rows) >= {"after_press", "common_wording", "access_change", "phone_lapse"} and "score" not in rows
+    for u in ("u.co", "u.cmo"):
+        as_user(client, u)
+        assert client.get("/api/network/indicators").status_code == 403

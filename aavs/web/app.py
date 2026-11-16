@@ -554,6 +554,14 @@ def api_released(user):
     return jsonify(released_for(user))
 
 
+@app.get("/api/network/indicators")
+@api
+def api_ci_indicators(user):
+    """PROTOTYPE (v2) - counterintelligence indicators across the two sources. Network roles only."""
+    from ..ci_indicators import indicators
+    return app.response_class(json.dumps(indicators(user), default=str, ensure_ascii=False), mimetype="application/json")
+
+
 @app.get("/api/network")
 @api
 def api_network(user):
