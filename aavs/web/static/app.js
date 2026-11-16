@@ -718,6 +718,7 @@ function focusPanel() {
     ${handoff(it)}
     ${isFlag(it) ? `<p class="flag-note">${ic("info")} A flag is a question for you to weigh, not a finding about the asset.</p>` : ""}
     ${facts ? `<div class="facts">${facts}</div>` : ""}
+    ${verdictSection(it)}
     ${checkedAgainst(f)}
     <div class="section pvs pvs-filed" id="sec-said"><div class="eyebrow">${pv("filed")} What the asset said</div>
       <div class="card">${sourceExcerpt(doc, c.line_no)}
@@ -725,7 +726,6 @@ function focusPanel() {
     ${evidenceSection(it)}
     ${altSection(f)}
     ${citeSection(f)}
-    ${reading}
     ${checksFold(f)}
     ${askBox(it)}
     ${composer(it)}
@@ -760,11 +760,20 @@ function docLine(l, hit, idAttr = "") {
 const DOC_KEY = `<div class="doc-key"><span><i class="claimbar"></i>Lines with a blue bar become claims AAVS checks: <b class="mk mk-asset">ASSET STATED</b> in a cable, every numbered paragraph after the summary in an FIR</span><span><b class="mk mk-co">C/O OBSERVATION</b> the case officer's own note, not a claim</span><span><b class="mk mk-sec">SUMMARY</b> section labels</span></div>`;
 // ICD 203: other explanations to weigh before concluding anything. ICD 206: a standard reference for each cited record.
 function altSection(f) {
-  const a = f?.alternatives || [];
-  if (!a.length) return "";
-  return `<div class="section pvs pvs-aavs" id="sec-alts"><div class="eyebrow">${pv("aavs")} Other explanations to weigh <span class="std-tag">ICD 203</span></div>
-    <div class="card alts"><ul>${a.map((x) => `<li>${PM}${h(x)}</li>`).join("")}</ul>
-    <p class="hint">AAVS lists these so the flag is weighed, not assumed. It does not judge which is true.</p></div></div>`;
+  const a = f?.alternatives || [], u = f?.uncertainties || [];
+  if (!a.length && !u.length) return "";
+  return `<div class="section pvs pvs-aavs" id="sec-alts"><div class="eyebrow">${pv("aavs")} How this could be wrong <span class="std-tag">ICD 203</span></div>
+    <div class="card alts why2col">${a.length ? `<div><b class="t-ok">Innocent explanations to rule out</b><ul>${a.map((x) => `<li>${PM}${h(x)}</li>`).join("")}</ul></div>` : ""}
+      ${u.length ? `<div><b class="t-match">What would settle it</b><ul>${u.map((x) => `<li>${PM}${h(x)}</li>`).join("")}</ul></div>` : ""}</div>
+    <p class="hint">AAVS lists these so the verdict is tested before anyone relies on it. It does not judge which is true.</p></div>`;
+}
+// The verdict first: what AAVS concluded, the records on each side, and its reasoning in full. Doubts come after the evidence.
+function verdictSection(it) {
+  const f = it.finding || {}; if (!f.status) return "";
+  const unc = ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status);
+  return `<div class="section pvs pvs-aavs" id="sec-verdict"><div class="eyebrow">${pv("aavs")} AAVS verdict <span class="badge s-${f.status}">${h(label(f.status))}</span></div>
+    <div class="card verdict-c">${!unc && isFlag(it) ? debateCard(it, { alts: false }) : factList(it) || ""}
+      ${f.summary ? `<div class="v-reason"><span class="v-k">AAVS's reasoning</span><p>${h(f.summary)}</p></div>` : ""}</div></div>`;
 }
 function citeSection(f) {
   const c = f?.sources_cited || [];
@@ -2434,7 +2443,7 @@ function handoff(it) {
     node("filed", "Claim", `${doc?.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR"} line ${c.line_no}`, "sec-said"),
     node("aavs", "AAVS chose", checks.length ? h(checks.map((x) => CHECK_SHORT[x.check] || x.check).join(", ")) : "no source can test it", "sec-checks", cs.why || ""),
     node("record", "Records", checks.length ? h(recs) : "none on file", "sec-records"),
-    node("aavs", "AAVS verdict", `<span class="badge s-${f.status}">${h(label(f.status))}</span>`, (f.alternatives || []).length ? "sec-alts" : "sec-records", f.summary || ""),
+    node("aavs", "AAVS verdict", `<span class="badge s-${f.status}">${h(label(f.status))}</span>`, "sec-verdict", f.summary || ""),
     node("rule", "Rule check", corrected ? `corrected ${corrected}×` : "passed", "sec-checks", notes.join(" ") || "Every citation matched a record AAVS actually retrieved for this claim."),
     you,
   ];
@@ -3223,15 +3232,15 @@ function glanceCard(r) {
     ${pings.length ? `<div class="gc-vis"><div class="eyebrow">${pv("record")} Where the phone actually was</div><div class="map">${pingMap(pings, mi)}</div></div>` : ""}</div>`;
 }
 // The two sides of a flag, kept visibly apart: what argues the claim fails vs what argues it holds.
-function debateCard(it) {
+function debateCard(it, opt = {}) {
   const f = it.finding || {}, facts = factsOf(it), match = f.status === "SIGNIFICANT_MATCH";
   const against = facts.filter((x) => x.tone === "against" || x.tone === "concern"), pro = facts.filter((x) => x.tone === "for"), ctx = facts.filter((x) => x.tone === "context");
-  const alts = f.alternatives || [], opens = f.uncertainties || [];
+  const alts = opt.alts === false ? [] : f.alternatives || [], opens = opt.alts === false ? [] : f.uncertainties || [];
   const li = (x) => `<li><span>${h(_short(x.text, 200))}</span>${x.ids.length ? `<span class="fact-ids">${ic(x.check)}${x.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</li>`;
   return `<div class="debate"><div class="db-side db-against"><div class="db-h"><b>${match ? "Why it's a concern" : "The case against the claim"}</b><span>${plural(new Set(against.flatMap((x) => x.ids)).size || against.length, "record")}</span></div>
       <ul>${against.map(li).join("") || "<li><span>No record contradicts it.</span></li>"}</ul></div>
-    <div class="db-side db-for"><div class="db-h"><b>${match ? "Why it may be fine" : "The case for the claim"}</b><span>${pro.length ? plural(new Set(pro.flatMap((x) => x.ids)).size, "record") + " · " : ""}${plural(alts.length, "explanation")}</span></div>
-      <ul>${pro.map(li).join("")}${alts.slice(0, 3).map((a) => `<li class="db-alt"><span><em>Possible innocent explanation:</em> ${h(a)}</span></li>`).join("") || (pro.length ? "" : "<li><span>Nothing in the records supports it.</span></li>")}</ul></div>
+    <div class="db-side db-for"><div class="db-h"><b>${match ? "Why it may be fine" : "The case for the claim"}</b><span>${opt.alts === false ? (pro.length ? plural(new Set(pro.flatMap((x) => x.ids)).size, "record") : "") : (pro.length ? plural(new Set(pro.flatMap((x) => x.ids)).size, "record") + " · " : "") + plural(alts.length, "explanation")}</span></div>
+      <ul>${pro.map(li).join("")}${alts.slice(0, 3).map((a) => `<li class="db-alt"><span><em>Possible innocent explanation:</em> ${h(a)}</span></li>`).join("") || (pro.length ? "" : `<li><span>No record supports it.${opt.alts === false && (f.alternatives || []).length ? ` Innocent explanations are weighed below, under <button class="linkbtn" data-act="jump" data-to="sec-alts">How this could be wrong</button>.` : ""}</span></li>`)}</ul></div>
     ${opens.length || ctx.length ? `<div class="db-open"><b>Still open</b> ${[...opens.slice(0, 2), ...ctx.slice(0, 1).map((x) => x.text)].map((x) => `<span>· ${h(_short(x, 160))}</span>`).join(" ")}</div>` : ""}</div>`;
 }
 function keyVisual(it) {

@@ -1732,3 +1732,6 @@ body:not(.focus) .brief-more { display: none; }
 .dissem .rd .md-last { font-size: 12.5px; } .dissem .rd .md-note.sm { width: 100%; max-width: 240px; }
 @media (max-width: 800px) { .dissem .q-row { grid-template-columns: 26px 1fr; } .dissem .rd { grid-column: 2; justify-content: flex-start; } }
 .md-q { display: block; width: 100%; font-style: normal; color: var(--muted); font-size: 12px; }
+.verdict-c { display: grid; gap: 12px; } .v-reason { border-left: 3px solid var(--aavs, #a78bfa); padding: 4px 0 4px 12px; }
+.v-k { font: 700 10.5px/1.4 var(--tech, var(--mono)); letter-spacing: .12em; text-transform: uppercase; color: var(--aavs, #a78bfa); } .v-reason p { margin: 4px 0 0; color: var(--ink); line-height: 1.6; font-size: 14px; }
+.alts.why2col ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 5px; }
