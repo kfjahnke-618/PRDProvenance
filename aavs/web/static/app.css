@@ -1659,3 +1659,15 @@ tr.clickable { cursor: pointer; }
 .ci-p { font-size: 13px; color: var(--ink-2); line-height: 1.55; margin: 6px 0; } .ci-stake { display: flex; gap: 6px; font-size: 12.5px; color: var(--muted); line-height: 1.5; } .ci-stake svg { width: 14px; height: 14px; flex: none; margin-top: 2px; }
 .bm-asset { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 10px 0; background: var(--panel-2); }
 .bm-kv { grid-template-columns: 1fr; } .brief-modal .body { max-height: calc(100vh - 80px); overflow: auto; }
+
+/* v2 demo tips (small bubble) */
+.gtip { position: fixed; z-index: 75; width: min(340px, calc(100vw - 24px)); background: #0b1626; border: 1px solid var(--accent); border-radius: 12px; padding: 10px 12px; box-shadow: 0 16px 40px -14px rgba(0,0,0,.85), 0 0 0 4px rgba(56,189,248,.12); display: grid; gap: 8px; font-size: 13px; }
+.gtip.floating { right: 18px; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
+.gt-t { display: grid; gap: 3px; } .gt-t b { font-size: 12px; letter-spacing: .06em; color: var(--accent); } .gt-t span { color: #e6edf6; line-height: 1.45; }
+.gt-nav { display: flex; align-items: center; gap: 4px; }
+.gt-b { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--line); background: transparent; color: var(--ink-2); display: grid; place-items: center; cursor: pointer; padding: 0; font-size: 12px; }
+.gt-b svg { width: 14px; height: 14px; } .gt-b.pri { background: var(--accent); color: #001018; border-color: var(--accent); } .gt-b:disabled { opacity: .35; cursor: default; }
+.gt-c { font: 600 11px/1 var(--mono); color: var(--muted); padding: 0 4px; } .gt-nav .gt-b:nth-last-child(2) { margin-left: auto; }
+.gt-arrow { position: absolute; top: -7px; width: 12px; height: 12px; background: #0b1626; border-left: 1px solid var(--accent); border-top: 1px solid var(--accent); transform: rotate(45deg); }
+.gtip.above .gt-arrow { top: auto; bottom: -7px; transform: rotate(225deg); } .gtip.floating .gt-arrow { display: none; }
+.gtip .btn.sm { justify-self: start; }

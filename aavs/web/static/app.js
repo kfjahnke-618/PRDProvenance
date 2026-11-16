@@ -1811,7 +1811,7 @@ function disseminationPanel() {
   const ds = S.dissem || [];
   if (!ds.length) return "";
   const lbl = { not_read: ["Hold", "Not validated yet", "disc"], under_review: ["Hold", "Validation in progress", "match"], complete: ["Clear", "Validation complete", "ok"] };
-  return `<div class="card panel"><div class="panel-h"><b>${ic("flag")} Before you disseminate</b><span class="hint">PRD 3.1 · FIRs wait for the validation read</span></div>
+  return `<div class="card panel dissem"><div class="panel-h"><b>${ic("flag")} Before you disseminate</b><span class="hint">PRD 3.1 · FIRs wait for the validation read</span></div>
     ${ds.map((d) => { const [tag, txt, tone] = lbl[d.state];
       return `<div class="q-row ${d.state !== "complete" ? "urgent-soft" : ""}"><span class="q-ic">${assetBadge(d.asset_id, 26)}</span><div class="q-t"><b>${d.firs.map(h).join(", ")}</b>
         <span>${h(srcName(d.asset_id))} · meeting ${h(fmtDate(d.meeting_date))} · ${txt}${d.released_to_you ? ` · ${plural(d.released_to_you, "ruling")} released to you` : ""}</span></div>
@@ -3394,82 +3394,89 @@ function coIntro() {
         <div><div class="eyebrow">Your part</div><p class="ci-p">${h(R.part)}</p><p class="ci-stake">${ic("lock")} <span>${h(R.stake)}</span></p></div></div></div>`; }).join("");
 }
 
-// ------------------------------------------------------------------ v2: Demo Guide (a coach panel for the live class demo)
-// Each scene says who to be, what to click, and one line to say. "Take me there" signs in as that person and opens the page.
+// ------------------------------------------------------------------ v2: Demo guide as small tips that point at the next thing to click
+// Each scene: who to be, which page, and short steps that each point at one thing on screen. Talking points ("say") never
+// show on the shared screen: they live in the separate presenter-notes window.
 const GUIDE = [
-  { who: "u.cos", go: "story", title: "The story", hl: ".st-q",
-    do: ["Open the Story page.", "Walk the two sources, then the five things that changed this autumn.", "Land on the question in the box."],
-    say: "Station Prague runs two sources inside the Russian presence. Until October their reporting was steady. Then AMBERLINE claimed a promotion and new access they had always denied, both sources began reporting the same stories, some already in the press, and on 16 November AMBERLINE used the emergency signal asking about resettlement. Two meetings are coming up, on the 20th and the 24th. The Station has to decide: is this reporting real, and is it safe to meet them again? AAVS is how we answer that." },
-  { who: "u.co", go: "home", title: "1 · The case officer files the meeting", hl: '[data-act="upload"]',
-    do: ["Point at the asset background at the top: who AMBERLINE is, how you meet, and your meetings so far.", "Click Upload meeting package.", "Drop the two files from the Desktop folder AAVS-sample-packet (17 Nov meeting).", "Submit."],
+  { who: "u.cos", go: "story", title: "The story", steps: [
+      [".st-assets", "Two sources inside the Russian presence in Prague."],
+      [".st-beats", "What changed this autumn, from routine to alarming."],
+      [".st-q", "The question AAVS helps the Station answer."]],
+    say: "Station Prague runs two sources inside the Russian presence. Until October their reporting was steady. Then AMBERLINE claimed a promotion and new access they had always denied, both sources began reporting the same stories, some already in the press, and on 16 November AMBERLINE used the emergency signal asking about resettlement. Two meetings are coming up. Is this reporting real, and is it safe to meet them again? AAVS is how we answer that." },
+  { who: "u.co", go: "home", title: "The case officer files the meeting", steps: [
+      [".co-intro", "The case officer's asset: background, and their meetings so far. 17 Nov is the urgent one."],
+      ['[data-act="upload"]', "Upload the 17 Nov package: both files from Desktop › AAVS-sample-packet, then submit."]],
     say: "The case officer met AMBERLINE on 17 November at the asset's urgent request. They file the cable and the intelligence report. They never see the phone or surveillance records: validation is independent of the person running the asset." },
-  { who: "u.vo", go: "pkg-latest:1", title: "2 · AAVS reads it, live", hl: '[data-act="run"]',
-    do: ["Click Run AAVS (Claude).", "Point at the sources lighting up and the claims appearing.", "If short on time: use the backup state, or open the 10 Nov package, which is already read."],
-    say: "Now the AI works. Claude pulls out every claim, decides which of seven read-only sources can test each one, writes its reasons, and runs the queries. Every query is logged. It takes about three minutes." },
-  { who: "u.vo", go: "pkg-latest:2", title: "3 · The big picture", hl: ".card.bigpic",
-    do: ["Show The big picture: storylines, how claims bear on each other, questions for the next meeting.", "Then the AAVS assessment below it: conflicts first."],
-    say: "After checking claim by claim, AAVS reads its findings together. The phone, the route and the surveillance claims are one story; the promotion and the access claims are another. It never rates the asset; it shows what the records say." },
-  { who: "u.vo", go: "network", title: "3b · What links the two sources", hl: ".card.ci",
-    do: ["Show the line between AMBERLINE and TINDERBOX: 6 shared stories.", "Walk the indicators table: after the press, same wording, sudden access, unprompted questions.", "Read the three possible readings. AAVS does not pick one."],
-    say: "Checking one source at a time misses the biggest risk. AAVS compares reporting across sources: these two reported the same story six separate times, TINDERBOX usually first, some after the press and in near-identical words. That could be a shared sub-source, copying the press, or a hostile service feeding both. AAVS lays out the indicators; deciding which it is stays a human counterintelligence judgment." },
-  { who: "u.vo", go: "pkg-latest:3", title: "4 · Rule on a flag", hl: ".rule-opts",
-    do: ["Pick the first flag. Show the source line and the records (and the map for a phone claim).", "Ask AAVS one question, e.g. a suggested chip.", "Read the question: does the claim hold up against the records? Each answer shows how much evidence points to it.", "Click Draft from the evidence, edit a word, choose Concern stands, Record."],
-    say: "A person makes every call. AAVS raised the question and cites its records; the validation officer decides, with a written reason. Dismissing a flag needs a second officer's agreement, so nobody can wave concerns away." },
-  { who: "u.vo", go: "pkg-latest:4", title: "5 · Release", hl: '[data-act="saverelease"]',
-    do: ["Recommended recipients are pre-ticked.", "Click Release."],
+  { who: "u.vo", go: "pkg-latest:1", title: "AAVS reads it", steps: [
+      ['[data-act="run"]', "Run AAVS. The scan takes about 3 minutes. Short on time: open the 10 Nov package and press Replay the scan."]],
+    say: "Now the AI works. Claude pulls out every claim, decides which of seven read-only sources can test each one, writes its reasons, and runs the queries. Every query is logged." },
+  { who: "u.vo", go: "pkg-latest:2", title: "What AAVS found", steps: [
+      [".card.bigpic", "The big picture: claims read together, how they connect, questions for the next meeting."],
+      [".card.fboard", "Findings, grouped. Open one row to show the evidence and how AAVS reached it."]],
+    say: "After checking claim by claim, AAVS reads its findings together. The phone, route and surveillance claims are one story; the promotion and access claims another. It never rates the asset; it shows what the records say, and you can open any finding to see exactly how it got there." },
+  { who: "u.vo", go: "network", title: "What links the two sources", steps: [
+      [".card.ci", "Shared stories and counterintelligence indicators for both sources. AAVS does not pick an explanation."]],
+    say: "Checking one source at a time misses the biggest risk. These two reported the same story six separate times, some after the press and in near-identical words. That could be a shared sub-source, copying the press, or a hostile service feeding both. AAVS lays out the indicators; the judgment stays human." },
+  { who: "u.vo", go: "pkg-latest:3", title: "Rule on a flag", steps: [
+      [".sv-c.pvs-aavs", "The facts behind this flag, each tagged: contradicts, supports, or context."],
+      ["#ruling", "Does the claim hold up against the records? Draft from the evidence, edit it, record."]],
+    say: "A person makes every call. The validation officer answers one question: does the claim hold up against the records? Each answer shows how much evidence points to it. Dismissing a flag needs a second officer's agreement." },
+  { who: "u.vo", go: "pkg-latest:4", title: "Release", steps: [
+      ['[data-act="saverelease"]', "Release the rulings. The recommended recipients are already ticked."]],
     say: "The rulings go to the case officer, who acts on them, and to the collection management officer, who decides whether the intelligence goes to customers." },
-  { who: "u.cos", go: "home", title: "6 · The Chief of Station decides", hl: ".card.mdec",
-    do: ["Show both meetings: TINDERBOX on 20 Nov and AMBERLINE on 24 Nov.", "Go is locked while flags are open.", "Choose Postpone or Go with conditions and type the reason."],
+  { who: "u.cos", go: "home", title: "The Chief of Station decides", steps: [
+      [".card.mdec", "Decide each next meeting. Go stays locked while flags are open: postpone, or go with conditions."]],
     say: "This is what the whole system feeds: should we meet this asset again, and how? The rule from the Khost attack is built in: no high-risk meeting on unresolved validation flags." },
-  { who: "u.cmo", go: "home", title: "7 · The CMO releases or holds the report", hl: ".card.panel",
-    do: ["Show Before you disseminate.", "Hold the 17 Nov report, or disseminate an older one with a caveat."],
-    say: "And the intelligence itself: nothing goes to customers until validation is done. That closes the loop: one meeting in, a safer meeting decision and a cleaner report out." },
+  { who: "u.cmo", go: "home", title: "The CMO decides the reports", steps: [
+      [".card.dissem", "Disseminate, add a caveat, or hold each report. Nothing goes out before validation."]],
+    say: "And the intelligence itself: nothing goes to customers until validation is done. One meeting in; a safer meeting decision and a cleaner report out." },
 ];
-function guideState() { try { return JSON.parse(localStorage.getItem("aavsGuide") || "null"); } catch (_) { return null; } }
-function guideSave(g) { try { localStorage.setItem("aavsGuide", JSON.stringify(g)); } catch (_) {} S.guide = g; }
+const GSTEPS = GUIDE.flatMap((sc, si) => sc.steps.map(([sel, text], k) => ({ si, k, n: sc.steps.length, sel, text })));
+function guideState() { try { return JSON.parse(localStorage.getItem("aavsGuide2") || "null"); } catch (_) { return null; } }
+function guideSave(g) { try { localStorage.setItem("aavsGuide2", JSON.stringify(g)); } catch (_) {} S.guide = g; }
 S.guide = guideState();
+const gNow = () => GSTEPS[Math.max(0, Math.min(GSTEPS.length - 1, S.guide?.i || 0))];
+function guideTarget(st) { return st && [...document.querySelectorAll(st.sel)].find((e) => !e.closest("#guide") && e.offsetParent); }
 function guideRender() {
   document.querySelector("#guide")?.remove();
+  document.querySelectorAll(".guide-hl").forEach((e) => e.classList.remove("guide-hl"));
   if (!S.session) return;
   const g = S.guide;
-  if (!g || !g.open) { document.body.insertAdjacentHTML("beforeend", `<button id="guide" class="guide-fab" data-act="guide-open" title="Step-by-step guide for the class demo">${ic("play")} Demo guide</button>`); return; }
-  const sc = GUIDE[g.i], who = sc.who ? S.users?.find((u) => u.user_id === sc.who) : null, me = S.session.user.user_id;
-  const right = !sc.who || sc.who === me, notesOpen = !!(S.notesWin && !S.notesWin.closed);
-  const pos = g.x != null ? `left:${Math.max(8, Math.min(innerWidth - 120, g.x))}px;top:${Math.max(8, Math.min(innerHeight - 60, g.y))}px;right:auto;bottom:auto;` : "";
-  guideNotesRender();
-  if (g.min || notesOpen) {
-    document.body.insertAdjacentHTML("beforeend", `<aside id="guide" class="guide mini" style="${pos}" aria-label="Demo guide">
-      <span class="g-grip" title="Drag to move">⠿</span><b class="g-mt">${g.i + 1}/${GUIDE.length} · ${h(sc.title)}</b>
-      <button class="btn ghost icon sm" data-act="guide-to" data-i="${g.i - 1}" ${g.i ? "" : "disabled"} title="Previous scene">${ic("back")}</button>
-      <button class="btn sm" data-act="guide-go" title="${right ? "Open this scene's page" : "Sign in as the right person and open the page"}">${right ? "Open" : "Take me there"}</button>
-      <button class="btn primary icon sm" data-act="guide-to" data-i="${g.i + 1}" ${g.i < GUIDE.length - 1 ? "" : "disabled"} title="Next scene">${ic("right")}</button>
-      ${notesOpen ? `<span class="g-nb" title="Talking points are in the presenter window">Notes ↗</span>` : `<button class="btn ghost icon sm" data-act="guide-max" title="Expand">⤢</button>`}
-      <button class="btn ghost icon sm" data-act="guide-close" title="Hide the guide">✕</button></aside>`);
-    guideHighlight(); return;
-  }
-  document.body.insertAdjacentHTML("beforeend", `<aside id="guide" class="guide" style="${pos}" role="dialog" aria-label="Demo guide">
-    <div class="g-h"><span class="g-grip" title="Drag to move">⠿</span><b>Demo guide</b><span>Scene ${g.i + 1} of ${GUIDE.length}</span>
-      <button class="btn ghost icon sm" data-act="guide-notes" title="Open the talking points in a separate window, for your laptop screen while you share the AAVS window">Notes ↗</button>
-      <button class="btn ghost icon sm" data-act="guide-min" title="Shrink to a small bar">—</button><button class="btn ghost icon sm" data-act="guide-close" title="Hide the guide">✕</button></div>
-    <div class="g-dots">${GUIDE.map((_, i) => `<button class="g-dot ${i === g.i ? "on" : i < g.i ? "done" : ""}" data-act="guide-to" data-i="${i}" title="${h(GUIDE[i].title)}"></button>`).join("")}</div>
-    <h3>${h(sc.title)}</h3>
-    ${sc.who ? `<div class="g-who ${right ? "ok" : ""}">${right ? ic("check") : ic("user")} ${right ? "Signed in as" : "Be"}: <b>${h(who ? (ROLE_LABEL[who.role] || who.name) : sc.who)}</b>${who && DEMO_WHY[sc.who] ? ` <span>${h(DEMO_WHY[sc.who])}</span>` : ""}</div>` : ""}
-    <ol class="g-do">${sc.do.map((x) => `<li>${h(x)}</li>`).join("")}</ol>
-    ${g.hideSay ? "" : `<div class="g-say"><span>Say</span>${h(sc.say)}</div>`}
-    <div class="g-nav"><button class="btn sm" data-act="guide-to" data-i="${g.i - 1}" ${g.i ? "" : "disabled"}>${ic("back")} Back</button>
-      <button class="btn sm" data-act="guide-go">${right ? "Open this page" : "Take me there"}</button>
-      <button class="btn primary sm" data-act="guide-to" data-i="${g.i + 1}" ${g.i < GUIDE.length - 1 ? "" : "disabled"}>Next ${ic("right")}</button></div></div></aside>`);
-  guideHighlight();
+  if (!g || !g.open) { document.body.insertAdjacentHTML("beforeend", `<button id="guide" class="guide-fab" data-act="guide-open" title="Show the demo tips">${ic("play")} Demo tips</button>`); return; }
+  const st = gNow(), sc = GUIDE[st.si], me = S.session.user.user_id, el = guideTarget(st);
+  const who = sc.who ? S.users?.find((u) => u.user_id === sc.who) : null, wrongUser = sc.who && sc.who !== me;
+  const nav = `<div class="gt-nav"><button class="gt-b" data-act="guide-to" data-i="${g.i - 1}" ${g.i ? "" : "disabled"} title="Back">${ic("back")}</button>
+      <span class="gt-c">${g.i + 1}/${GSTEPS.length}</span><button class="gt-b pri" data-act="guide-to" data-i="${g.i + 1}" ${g.i < GSTEPS.length - 1 ? "" : "disabled"} title="Next">${ic("right")}</button>
+      <button class="gt-b" data-act="guide-notes" title="Talking points in a separate window (keep it off the shared screen)">${ic("book")}</button><button class="gt-b" data-act="guide-close" title="Hide tips">✕</button></div>`;
+  const body = wrongUser || !el
+    ? `<div class="gt-t"><b>${h(sc.title)}</b><span>${wrongUser ? `Sign in as <b>${h(who ? ROLE_LABEL[who.role] || who.name : sc.who)}</b> and open the page.` : "Open the page for this step."}</span></div>
+       <button class="btn primary sm" data-act="guide-go">Go ${ic("right")}</button>`
+    : `<div class="gt-t"><b>${h(sc.title)}${st.n > 1 ? ` · ${st.k + 1}/${st.n}` : ""}</b><span>${h(st.text)}</span></div>`;
+  document.body.insertAdjacentHTML("beforeend", `<div id="guide" class="gtip ${el && !wrongUser ? "anchored" : "floating"}" role="status">${body}${nav}<i class="gt-arrow"></i></div>`);
+  if (el && !wrongUser) { el.classList.add("guide-hl"); guidePlace(el); }
+}
+function guidePlace(el) {
+  const tip = document.getElementById("guide"); if (!tip || !el) return;
+  const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect(), pad = 12;
+  let top = r.bottom + pad, below = true;
+  if (top + t.height > innerHeight - 8) { top = r.top - t.height - pad; below = false; }
+  if (top < 8) { top = Math.min(innerHeight - t.height - 8, Math.max(8, r.top + 8)); }
+  const left = Math.max(8, Math.min(innerWidth - t.width - 8, r.left + Math.min(r.width, 360) / 2 - 40));
+  tip.style.top = `${top}px`; tip.style.left = `${left}px`; tip.classList.toggle("above", !below);
+  const ar = tip.querySelector(".gt-arrow"); if (ar) ar.style.left = `${Math.max(14, Math.min(t.width - 24, r.left + Math.min(r.width, 360) / 2 - left))}px`;
 }
 function guideHighlight() {
-  document.querySelectorAll(".guide-hl").forEach((e) => e.classList.remove("guide-hl"));
-  const g = S.guide; if (!g || !g.open) return;
-  const sel = GUIDE[g.i].hl; const el = sel && [...document.querySelectorAll(sel)].find((e) => !e.closest("#guide") && e.offsetParent);
-  if (el) el.classList.add("guide-hl");
+  const g = S.guide; if (!g || !g.open || !S.session) return;
+  const st = gNow(), sc = GUIDE[st.si], el = guideTarget(st), tip = document.getElementById("guide");
+  const wrongUser = sc.who && sc.who !== S.session.user.user_id, want = el && !wrongUser ? "anchored" : "floating";
+  if (!tip || !tip.classList.contains(want) || (el && !el.classList.contains("guide-hl") && !wrongUser)) return guideRender();
+  if (want === "anchored") guidePlace(el);
 }
-setInterval(() => { if (S.guide?.open) guideHighlight(); }, 900);
+setInterval(guideHighlight, 700);
+addEventListener("scroll", () => { const st = S.guide?.open && gNow(); const el = st && guideTarget(st); if (el && document.querySelector("#guide.anchored")) guidePlace(el); }, true);
+addEventListener("resize", () => guideHighlight());
 async function guideGo() {
-  const sc = GUIDE[S.guide.i];
+  const sc = GUIDE[gNow().si];
   if (sc.who && sc.who !== S.session.user.user_id) {
     try { await api("/api/session", { method: "POST", json: { user_id: sc.who, passphrase: "" } }); } catch (e) { return toast(e.message, true); }
     await signIn(sc.who);
@@ -3479,32 +3486,31 @@ async function guideGo() {
     const ps = (S.packages || []).filter((p) => p.asset_id === "A-017").sort((a, b) => String(b.meeting_date).localeCompare(String(a.meeting_date)));
     if (ps[0]) await openPackage(ps[0].package_id, +step || 1); else await go("packages");
   } else if (dest === "home") { S.view = "home"; render(); } else await go(dest);
-  window.scrollTo(0, 0);
-  guideRender();
+  guideFocus();
+}
+function guideFocus() {
+  setTimeout(() => { const el = guideTarget(gNow()); if (el) el.scrollIntoView({ block: "center", behavior: "smooth" }); guideRender(); }, 350);
 }
 document.addEventListener("click", async (e) => {
   const t = e.target.closest?.("[data-act^='guide-']"); if (!t) return;
   e.preventDefault(); e.stopPropagation();
   const a = t.dataset.act;
   if (a === "guide-open") guideSave({ ...S.guide, open: true, i: S.guide?.i || 0 });
-  else if (a === "guide-close") guideSave({ ...S.guide, open: false, i: S.guide?.i || 0 });
-  else if (a === "guide-to") guideSave({ ...S.guide, open: true, i: Math.max(0, Math.min(GUIDE.length - 1, +t.dataset.i)) });
+  else if (a === "guide-close") guideSave({ ...S.guide, open: false });
+  else if (a === "guide-to") {
+    const i = Math.max(0, Math.min(GSTEPS.length - 1, +t.dataset.i)), prev = gNow();
+    guideSave({ ...S.guide, open: true, i });
+    const st = gNow(), sc = GUIDE[st.si];
+    guideNotesRender();
+    // Moving into a new scene as the same person: go straight to its page.
+    if (st.si !== prev.si && (!sc.who || sc.who === S.session.user.user_id)) return guideGo();
+    return guideFocus();
+  }
   else if (a === "guide-go") return guideGo();
-  else if (a === "guide-min") guideSave({ ...S.guide, min: true });
-  else if (a === "guide-max") guideSave({ ...S.guide, min: false });
-  else if (a === "guide-notes") { guideNotesOpen(); }
-  guideRender();
+  else if (a === "guide-notes") guideNotesOpen();
+  guideNotesRender(); guideRender();
 }, true);
-// Drag the guide by its grip or title bar.
-document.addEventListener("pointerdown", (e) => {
-  const grip = e.target.closest?.("#guide .g-grip, #guide .g-h, #guide.mini .g-mt"); if (!grip || e.target.closest("button")) return;
-  const box = document.getElementById("guide"), r = box.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
-  e.preventDefault();
-  const move = (ev) => { box.style.left = `${ev.clientX - dx}px`; box.style.top = `${ev.clientY - dy}px`; box.style.right = "auto"; box.style.bottom = "auto"; };
-  const up = (ev) => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); guideSave({ ...S.guide, x: ev.clientX - dx, y: ev.clientY - dy }); };
-  addEventListener("pointermove", move); addEventListener("pointerup", up);
-});
-// Presenter notes: a separate window with the steps and the talking points (keep it off the shared screen).
+// Presenter notes: a separate window with the scene, the steps and the talking points.
 function guideNotesOpen() {
   if (!S.notesWin || S.notesWin.closed) S.notesWin = window.open("", "aavsPresenterNotes", "width=520,height=720");
   if (!S.notesWin) { toast("The browser blocked the notes window. Allow pop-ups for this page.", true); return; }
@@ -3512,25 +3518,26 @@ function guideNotesOpen() {
 }
 function guideNotesRender() {
   const w = S.notesWin; if (!w || w.closed) return;
-  const g = S.guide || { i: 0 }, sc = GUIDE[g.i], nx = GUIDE[g.i + 1];
+  const st = gNow(), sc = GUIDE[st.si], nx = GUIDE[st.si + 1];
   const who = sc.who ? S.users?.find((u) => u.user_id === sc.who) : null;
-  w.document.title = `AAVS presenter notes · scene ${g.i + 1}`;
+  w.document.title = `AAVS presenter notes · ${sc.title}`;
   w.document.body.innerHTML = `<style>body{font:15px/1.55 -apple-system,Segoe UI,sans-serif;background:#0b1220;color:#e6edf6;margin:0;padding:18px 20px}
     .k{font:700 11px/1 ui-monospace,monospace;letter-spacing:.14em;text-transform:uppercase;color:#38bdf8}h1{font-size:22px;margin:6px 0 10px}
     .who{background:#132036;border-radius:8px;padding:8px 10px;margin:8px 0;color:#9fb3c8}.say{border-left:4px solid #a78bfa;background:#1a1733;padding:12px 14px;border-radius:0 10px 10px 0;font-size:18px;line-height:1.6}
-    ol{padding-left:20px;color:#c9d6e4}.nav{display:flex;gap:8px;margin-top:16px}button{font:600 14px sans-serif;padding:9px 14px;border-radius:8px;border:1px solid #2b3d55;background:#132036;color:#e6edf6;cursor:pointer}
-    button.p{background:#38bdf8;color:#001018;border:0}.nx{margin-top:18px;color:#6b8199;font-size:13px}.dots{display:flex;gap:4px;margin:8px 0}.dots i{flex:1;height:4px;border-radius:2px;background:#22324a}.dots i.on{background:#38bdf8}</style>
-    <div class="k">AAVS demo · presenter notes · scene ${g.i + 1} of ${GUIDE.length}</div><div class="dots">${GUIDE.map((_, i) => `<i class="${i <= g.i ? "on" : ""}"></i>`).join("")}</div>
-    <h1>${h(sc.title)}</h1>${who ? `<div class="who">Be: <b>${h(ROLE_LABEL[who.role] || who.name)}</b></div>` : ""}
-    <div class="k" style="margin-top:12px">Do</div><ol>${sc.do.map((x) => `<li>${h(x)}</li>`).join("")}</ol>
+    ol{padding-left:20px;color:#c9d6e4}li.on{color:#fff;font-weight:600}.nav{display:flex;gap:8px;margin-top:16px}button{font:600 14px sans-serif;padding:9px 14px;border-radius:8px;border:1px solid #2b3d55;background:#132036;color:#e6edf6;cursor:pointer}
+    button.p{background:#38bdf8;color:#001018;border:0}.nx{margin-top:18px;color:#6b8199;font-size:13px}</style>
+    <div class="k">AAVS demo · presenter notes · scene ${st.si + 1} of ${GUIDE.length}</div>
+    <h1>${h(sc.title)}</h1>${who ? `<div class="who">Signed in as: <b>${h(ROLE_LABEL[who.role] || who.name)}</b></div>` : ""}
+    <div class="k" style="margin-top:12px">Steps</div><ol>${sc.steps.map(([, t], i) => `<li class="${i === st.k ? "on" : ""}">${h(t)}</li>`).join("")}</ol>
     <div class="k" style="margin:12px 0 6px">Say</div><div class="say">${h(sc.say)}</div>
-    <div class="nav"><button onclick="opener.postMessage({aavsGuide:'prev'},'*')">◀ Back</button><button onclick="opener.postMessage({aavsGuide:'go'},'*')">Take me there</button><button class="p" onclick="opener.postMessage({aavsGuide:'next'},'*')">Next ▶</button></div>
-    ${nx ? `<div class="nx">Next: ${h(nx.title)}</div>` : `<div class="nx">Last scene.</div>`}`;
+    <div class="nav"><button onclick="opener.postMessage({aavsGuide:'prev'},'*')">◀ Back</button><button onclick="opener.postMessage({aavsGuide:'go'},'*')">Go</button><button class="p" onclick="opener.postMessage({aavsGuide:'next'},'*')">Next ▶</button></div>
+    ${nx ? `<div class="nx">Next scene: ${h(nx.title)}</div>` : `<div class="nx">Last scene.</div>`}`;
 }
 addEventListener("message", (e) => {
   const m = e.data && e.data.aavsGuide; if (!m || !S.guide) return;
   if (m === "go") return guideGo();
-  guideSave({ ...S.guide, open: true, i: Math.max(0, Math.min(GUIDE.length - 1, S.guide.i + (m === "next" ? 1 : -1))) }); guideRender();
+  const btn = document.querySelector(`#guide [data-act="guide-to"][data-i="${(S.guide.i || 0) + (m === "next" ? 1 : -1)}"]`);
+  if (btn && !btn.disabled) btn.click();
 });
 
 $("#stage").innerHTML = loading;
