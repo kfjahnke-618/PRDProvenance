@@ -1198,7 +1198,7 @@ function relRow(r) {
 function followupsPage() {
   const real = S.threads || [], f = S.fuFilter || "mine", fx = S.fuFocus;
   // Released rulings the case officer has not answered yet start here too, so every conversation lives on this page.
-  const pending = isField() ? (S.released || []).filter((r) => !threadFor("finding", r.finding_id)).map((r) => ({ subject_type: "finding", subject_id: r.finding_id, asset_id: r.asset_id, claim_text: r.claim_text, status: "open", waiting_on: "field", fresh: true })) : [];
+  const pending = isField() ? (S.released || []).filter((r) => !threadFor("finding", r.finding_id) && isNewRuling(r.finding_id)).map((r) => ({ subject_type: "finding", subject_id: r.finding_id, asset_id: r.asset_id, claim_text: r.claim_text, status: "open", waiting_on: "field", fresh: true })) : [];
   if (fx && !real.some((t) => t.subject_type === fx.type && t.subject_id === fx.id) && !pending.some((t) => t.subject_id === fx.id))
     pending.unshift({ subject_type: fx.type, subject_id: fx.id, asset_id: fx.asset, claim_text: fx.label, status: "open", fresh: true });
   const th = [...pending, ...real];
@@ -1319,14 +1319,14 @@ function coReportingPanel() {
   const ms = S.myReporting || [];
   if (!ms.length) return "";
   const today = new Date().toISOString().slice(0, 10);
-  const pending = (m) => m.released_ids.filter((id) => { const t = threadFor("finding", id); return !t || (t.status === "open" && t.waiting_on === "field"); }).length;
+  const pending = (m) => m.released_ids.filter((id) => { const t = threadFor("finding", id); return !t ? isNewRuling(id) : (t.status === "open" && t.waiting_on === "field"); }).length;
   const waitingYou = ms.reduce((a, m) => a + pending(m), 0) + (S.threads || []).filter((t) => t.subject_type === "package" && t.status === "open" && t.waiting_on === "field").length;
   const released = ms.reduce((a, m) => a + m.released_total, 0), withStation = ms.filter((m) => !m.released_total).length;
   const last = ms[ms.length - 1], nx = last.next && last.next.date && last.next.date >= today ? last.next : null;
   const days = nx ? Math.round((Date.parse(nx.date) - Date.parse(today)) / DAY_MS) : null;
   const tile = (n, t, tone, act) => `<button class="co-tile ${tone}" ${act}><b>${n}</b><span>${t}</span></button>`;
   const steps = ms.map((m) => { const pend = pending(m), got = m.released_total;
-    const st = !got ? ["wait", "With the station"] : pend ? ["act", `${plural(got, "ruling")} · ${pend} to answer`] : ["done", `${plural(got, "ruling")} · answered`];
+    const st = !got ? ["wait", "With the station"] : pend ? ["act", `${plural(got, "ruling")} · ${pend} to answer`] : ["done", `${plural(got, "ruling")} · up to date`];
     return `<li class="co-step ${st[0]}" ${got ? `data-act="jump" data-to="feedback"` : ""}><span class="co-node">${st[0] === "done" ? ic("check") : st[0] === "act" ? ic("alert") : ic("minus")}</span>
       <b>${h(fmtDate(m.meeting_date).replace(/ \d{4}$/, ""))}</b><span class="co-chip">${h(st[1])}</span></li>`; }).join("");
   const nextStep = nx ? `<li class="co-step next"><span class="co-node">${ic("play")}</span><b>${h(fmtDate(nx.date).replace(/ \d{4}$/, ""))}</b>
@@ -1349,7 +1349,7 @@ function fieldHome() {
   const rel = S.released || [], th = S.threads || [], pk = S.packages || [];
   const assets = (S.myAssets && S.myAssets.length ? S.myAssets : myAssets().map((a) => ({ asset_id: a.id, cryptonym: a.name, cover_position: a.cover })));
   const waitingMe = th.filter((t) => t.status === "open" && t.waiting_on === "field").length;
-  const unanswered = rel.filter((r) => !threadFor("finding", r.finding_id)).length;
+  const unanswered = rel.filter((r) => !threadFor("finding", r.finding_id) && isNewRuling(r.finding_id)).length;
   const notes = notifications(), unread = notes.filter((n) => n.unread).length;
   const steps = stepStrip([
     { t: "Submit reporting", sub: "Upload the meeting package", act: `data-act="upload"` },
@@ -1360,7 +1360,7 @@ function fieldHome() {
   const cards = assets.map((a) => {
     const ap = pk.filter((p) => p.asset_id === a.asset_id).sort((x, y) => String(y.meeting_date).localeCompare(String(x.meeting_date)));
     const ar = rel.filter((r) => r.asset_id === a.asset_id), aw = th.filter((t) => t.asset_id === a.asset_id && t.status === "open" && t.waiting_on === "field").length;
-    const next = aw ? `${plural(aw, "message")} waiting on you` : ar.some((r) => !threadFor("finding", r.finding_id)) ? "New ruling to read and acknowledge" : ap.length ? "Waiting on station validation" : "Upload the first meeting package";
+    const next = aw ? `${plural(aw, "message")} waiting on you` : ar.some((r) => !threadFor("finding", r.finding_id) && isNewRuling(r.finding_id)) ? "New ruling to read and acknowledge" : ap.length ? "Waiting on station validation" : "Upload the first meeting package";
     return `<div class="card acard" style="border-top:5px solid ${(ASSET_STYLE[a.asset_id] || {}).color || "var(--line)"}"><div class="acard-h">${assetBadge(a.asset_id, 40)}<div><b>${h(a.cryptonym || a.asset_id)}</b><span class="mono faint">${h(a.asset_id)}</span></div>
         <span class="acard-next ${aw ? "hot" : ""}">${h(next)}</span></div>
       <dl class="acard-kv"><dt>Cover</dt><dd>${h(a.cover_position || "—")}</dd><dt>Station</dt><dd>${h(a.station || "—")}</dd><dt>Recruited</dt><dd>${h(a.recruited ? fmtDate(a.recruited) : "—")}</dd>
@@ -2915,6 +2915,8 @@ function assetFileCard(b) {
     <p class="hint">Background the Station holds on this asset. Ask AAVS can cite it; it is not evidence about any one meeting.</p></details>`;
 }
 
+// A released ruling asks for the case officer's attention while it is new (released in the last 7 days).
+function isNewRuling(fid) { const r = (S.released || []).find((x) => x.finding_id === fid); return !!r && Date.now() - utcMs(r.decided_at) < 7 * DAY_MS; }
 // ------------------------------------------------------------------ PROTOTYPE: help icons (one plain explanation per idea)
 const HELP = {
   assess: ["AAVS assessment", "The AI's summary of this read: what conflicts with the Station's records, what it could not verify, and the most important items first. The next steps are suggested by fixed rules; you decide."],
