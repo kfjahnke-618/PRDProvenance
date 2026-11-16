@@ -2184,7 +2184,7 @@ function uploadDrawer() {
         <label class="drop"><b>Drop the Ops Cable here</b>or click to choose a .txt file<div class="files" id="ops_file_names"></div><input type="file" name="ops_file" accept=".txt" hidden></label>
         <button type="button" class="linkbtn" data-act="pastetoggle" data-target="ops_text">Paste text instead</button>
         <textarea name="ops_text" id="ops_text" hidden placeholder="CABLE: …"></textarea></div>
-      <div class="field"><label>Field Intelligence Reports (FIRs)</label>
+      <div class="field"><label>Foreign Intelligence Reports (FIRs)</label>
         <label class="drop"><b>Drop one or more FIRs here</b>or click to choose files<div class="files" id="fir_files_names"></div><input type="file" name="fir_files" accept=".txt" multiple hidden></label>
         <button type="button" class="linkbtn" data-act="pastetoggle" data-target="fir_text">Paste an FIR instead</button>
         <textarea name="fir_text" id="fir_text" hidden placeholder="REPORT: …"></textarea></div>
@@ -2564,7 +2564,7 @@ const BRIEF_ROLE = {
   case_officer: { part: "You recruited and run your asset and write the Ops Cable after every meeting. You are closest to the asset, which is exactly why someone else validates the reporting. That is standard practice, not a judgment of you. Rulings the station releases to you appear on your home screen, and you can answer each one.",
     stake: "The station checks every claim against records you never see (phone location, countersurveillance, other sources). You see the station's ruling and reasoning once it is released to you.",
     todo: ["File your meeting package as soon as you can after each meeting.", "Read the station's released rulings and respond: add context, or say you will re-debrief.", "Prepare for your next meeting with the station's feedback in mind."] },
-  cmo: { part: "You hold the Field Intelligence Reports (FIRs) from each meeting and decide when they are disseminated to customers. Validation comes first: an FIR should not go out while the validation officer is still working on its package.",
+  cmo: { part: "You hold the Foreign Intelligence Reports (FIRs) from each meeting and decide when they are disseminated to customers. Validation comes first: an FIR should not go out while the validation officer is still working on its package.",
     stake: "Disseminating reporting from a fabricating or controlled source spreads the error to every customer who reads it (the Curveball lesson). Recalling a report later is far harder than holding it now.",
     todo: ["Check “Before you disseminate” on your home screen: it shows which FIRs are cleared.", "Read the rulings released to you before passing reporting on.", "Ask the station a question through Follow-ups if a ruling is unclear."] },
 };
@@ -3789,7 +3789,7 @@ function coIntro() {
 async function docPreview(pid) {
   let docs; try { docs = await api(`/api/packages/${pid}/documents`); } catch (e) { return toast(e.message, true); }
   const p = (S.packages || []).find((x) => x.package_id === pid) || {};
-  const col = (d) => `<div class="dp-doc"><div class="dp-h">${pv("filed")} <b>${d.doc_type === "OPS_CABLE" ? "Ops cable" : "Field Intelligence Report (FIR)"}</b><span class="mono">${h(d.doc_ref || d.filename)}</span></div>
+  const col = (d) => `<div class="dp-doc"><div class="dp-h">${pv("filed")} <b>${d.doc_type === "OPS_CABLE" ? "Ops cable" : "Foreign Intelligence Report (FIR)"}</b><span class="mono">${h(d.doc_ref || d.filename)}</span></div>
       <pre class="dp-body">${d.lines.map((l) => `<span class="dp-n">${String(l.line_no).padStart(2, " ")}</span>${h(l.text)}`).join("\n")}</pre></div>`;
   overlay(`<div class="modal dp-modal" role="dialog" aria-label="Filed documents"><div class="body">
     <div class="dp-top"><div><span class="eyebrow">${h(srcName(p.asset_id || ""))} · meeting ${h(fmtDate(p.meeting_date || ""))} · ${h(pid)}</span><h2>The meeting package, as filed</h2>

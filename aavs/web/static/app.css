@@ -2082,3 +2082,8 @@ body.focus .page.std > .card.panel:not(.premeet):not(.mdec):not(.cspanel):not(.d
 .dz-rul li { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; padding: 10px 12px; border-top: 1px solid var(--line-2); align-items: start; } .dz-rul li:first-child { border-top: 0; }
 .dz-rul li .pill { justify-self: start; } .dz-rul li b { font-size: 13.5px; font-weight: 600; line-height: 1.4; display: block; }
 .dz-src { font: 500 11px/1.6 var(--tech, var(--mono)); color: var(--faint); letter-spacing: .04em; } .dz-rul li p { margin: 4px 0 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.5; } .dz-rul li p .pv { font-size: 9px; padding: 2px 5px; }
+
+/* ================================================================== v3: the classification banner stays on top of the story overlay too */
+body .banner, body.pre .banner, body.cmd .banner { position: relative; z-index: 70; }
+.prestory { padding-top: 50px; }
+body.cmd .prestory h1 { font-family: var(--sans); letter-spacing: -.02em; font-weight: 700; }
