@@ -118,9 +118,25 @@ def api_users():
 def _demo_state():
     """PROTOTYPE: when a saved backup state is loaded (reset_demo.sh --with-sample), say so on every screen."""
     try:
-        return json.loads((config.INSTANCE_DIR / "demo_state.json").read_text())
+        ds = json.loads((config.INSTANCE_DIR / "demo_state.json").read_text())
     except (OSError, ValueError):
         return None
+    # If a live read of the sample has been run since, say that instead: the banner must never call a live read "recorded".
+    pkg = ds.get("package_id") or "PKG-2026-1118"
+    with app_tx() as c:
+        runs = c.execute("SELECT run_id, status, started_at FROM runs WHERE package_id=? AND mode IN ('claude', 'claude_code') "
+                         "ORDER BY started_at", (pkg,)).fetchall()
+    if len(runs) > 1:
+        last = runs[-1]
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+        try:
+            t = datetime.fromisoformat(last["started_at"][:19]).replace(tzinfo=timezone.utc).astimezone(ZoneInfo("America/New_York"))
+            when = t.strftime("%-I:%M %p ET").replace("AM", "am").replace("PM", "pm")
+        except ValueError:
+            when = "just now"
+        ds = dict(ds, live=True, short=f"17 Nov read {'running live' if last['status'] == 'running' else 'run live'} with Claude at {when} · other reads saved earlier")
+    return ds
 
 
 @app.get("/api/session")

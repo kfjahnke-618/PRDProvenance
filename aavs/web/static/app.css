@@ -1690,3 +1690,4 @@ body:has(.dp-modal) #guide { display: none; }
 .t-story svg { width: 22px; height: 22px; color: var(--accent); flex: none; } .t-story b { display: block; font-size: 15px; } .t-story span span { color: #9fc3d8; font-size: 12.5px; } .t-story i { margin-left: auto; font-style: normal; color: var(--accent); }
 .prestory { position: fixed; inset: 0; z-index: 60; overflow: auto; background: #050c16; padding: 28px 16px 60px; }
 .prestory .story { margin: 0 auto; }
+.ops-backup.live { background: rgba(62,227,154,.14) !important; border-color: rgba(62,227,154,.55) !important; color: #3ee39a !important; }

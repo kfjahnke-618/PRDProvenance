@@ -2680,7 +2680,7 @@ function renderOps() {
   const dl = deadlines().slice(0, 3), cnt = opsCounters();
   bar.hidden = false;
   const ds = S.session.demo_state;
-  bar.innerHTML = `${ds ? `<div class="ops-backup" title="${h(ds.note || "")}">${ic("alert")} BACKUP DEMO STATE · ${h(ds.short || "")}</div>` : ""}<div class="ops-l">${hlp("ops")}<span class="ops-live"><i></i>LIVE</span><span class="ops-st">STATION PRAGUE</span><span class="ops-clock" id="opsClock">${new Date().toISOString().slice(11, 19)} UTC</span></div>
+  bar.innerHTML = `${ds ? (ds.live ? `<div class="ops-backup live" title="${h(ds.note || "")}">${ic("bolt")} LIVE · ${h(ds.short || "")}</div>` : `<div class="ops-backup" title="${h(ds.note || "")}">${ic("alert")} BACKUP DEMO STATE · ${h(ds.short || "")}</div>`) : ""}<div class="ops-l">${hlp("ops")}<span class="ops-live"><i></i>LIVE</span><span class="ops-st">STATION PRAGUE</span><span class="ops-clock" id="opsClock">${new Date().toISOString().slice(11, 19)} UTC</span></div>
     <div class="ops-c">${cnt.map(([t, n, act]) => `<button class="ops-n ${n ? "hot" : ""}" ${act} title="${h(t)}"><b>${n}</b><span>${h(t)}</span><em class="ops-short">${h(opsShort(t))}</em></button>`).join("")}</div>
     <div class="ops-r">${dl.length ? `<span class="ops-lbl">Next meetings</span>` : ""}${dl.map((d) => `<button class="ops-d ${d.hold ? "hold" : ""}" ${d.act}><span>${h(d.t)}${d.hold ? ` · <em>HOLD</em>` : ""}</span>${countdown(d.at)}</button>`).join("")}${modeToggles()}</div>`;
 }
@@ -3458,7 +3458,7 @@ const GUIDE = [
 const GUIDE_BACKUP = {
   "The case officer files the meeting": { steps: [[".co-intro", "The case officer's asset: background, and their meetings so far. 17 Nov is the urgent one."],
     ['[data-act="docpreview"]', "Open the filed 17 Nov cable and FIR so everyone sees what the case officer wrote. It is already in intake."]] },
-  "AAVS reads it": { go: "pkg-latest:2", steps: [['[data-act="scan-replay"], .scan', "Press Replay the scan: AAVS's recorded read of 17 Nov plays back in about 15 seconds."]] },
+  "AAVS reads it": { go: "pkg-latest:2", steps: [['[data-act="scan-replay"], [data-act="liveread"], .scan', "Choose: Replay the scan (the recorded read, about 15 seconds), or Live read with Claude (a real new read, about 3 minutes: then go to the next tip while it runs)."]] },
   "What links the two sources": { steps: [[".card.ci", "Shared stories and counterintelligence indicators for both sources. AAVS does not pick an explanation."]] },
 };
 const guideScenes = () => GUIDE.map((sc) => (S.session?.demo_state && GUIDE_BACKUP[sc.title] ? { ...sc, ...GUIDE_BACKUP[sc.title] } : sc));
