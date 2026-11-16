@@ -1852,6 +1852,17 @@ function nextMeetingsPanel() {
   return `<div class="card panel premeet"><div class="panel-h"><b>${ic("checklist")} Before the next meeting ${hlp("checklist")}</b><span class="hint">PRD 3.1 · no high-risk meeting is authorized on unruled flags · dismissals need a second officer</span></div>${rows}</div>`;
 }
 // PRD 3.1 / 3.2: the CMO holds FIRs until validation is finished; shows status only, never what was flagged.
+// The rulings released to the CMO on one report, under its decision: the claim, the ruling and the station's reasoning.
+// Only what was released to this role; never a record.
+function reportRulings(d) {
+  const isFir = (r) => /FIR/i.test(r.doc_ref || "");
+  const rs = (S.released || []).filter((r) => r.package_id === d.package_id).sort((a, b) => isFir(b) - isFir(a) || (a.line_no || 0) - (b.line_no || 0));
+  if (!rs.length) return "";
+  const inFir = rs.filter(isFir).length;
+  return `<details class="dz-rul"><summary>${ic("down")} ${plural(rs.length, "ruling")} released to you on this meeting${inFir ? ` · ${inFir} on the report itself` : ""}</summary>
+    <ul>${rs.map((r) => `<li><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><div><b>${h(r.claim_text)}</b>
+      <span class="dz-src">${isFir(r) ? "In the report" : "In the ops cable"} · ${h(r.doc_ref || "")} line ${h(r.line_no ?? "")}</span><p>${pv("you", "Station")} “${h(r.rationale)}”</p></div></li>`).join("")}</ul></details>`;
+}
 function disseminationPanel() {
   // Reports still waiting on a decision first: that is the CMO's job today. Decided ones follow, newest first.
   const ds = (S.dissem || []).slice().sort((a, b) => (!!a.decision - !!b.decision) || String(b.meeting_date).localeCompare(String(a.meeting_date)));
@@ -1862,7 +1873,7 @@ function disseminationPanel() {
   const row = (d) => { const [tag, txt, tone] = lbl[d.state], rs = rsum(d);
       return `<div class="q-row ${d.state !== "complete" ? "urgent-soft" : ""}"><span class="q-ic">${assetBadge(d.asset_id, 30)}</span><div class="q-t"><b>${d.firs.map(h).join(", ")}</b>
         <span>${h(srcName(d.asset_id))} · meeting ${h(fmtDate(d.meeting_date))} · ${d.state === "complete" && rs ? `Validated · <b class="rs-sum">${h(rs)}</b>` : txt}</span></div>
-        ${reportDecision(d, tag, tone)}</div>`; };
+        ${reportDecision(d, tag, tone)}</div>${reportRulings(d)}`; };
   const todo = ds.filter((d) => !d.decision), done = ds.filter((d) => d.decision);
   return `<div class="card panel dissem"><div class="panel-h"><b>${ic("flag")} Reports to decide</b><span class="hint">Nothing goes to customers before validation (PRD 3.1)</span></div>
     ${todo.map(row).join("") || `<p class="hint" style="padding:8px 4px">Every report has a decision.</p>`}
