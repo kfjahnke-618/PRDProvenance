@@ -697,7 +697,7 @@ function stepReview() {
   const chip = (k, t, n) => `<button class="nf-chip ${F === k ? "on" : ""}" data-act="navfilter" data-k="${k}">${t} <span>${n}</span></button>`;
   const nUnc = its.filter((i) => ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(i.finding?.status)).length, nOk = its.filter((i) => i.finding?.status === "CORROBORATED").length;
   const nav = `<aside class="navlist">
-    <button class="btn sm back-assess" data-step="2">${ic("back")} AAVS assessment</button>
+    <button class="btn sm back-assess" data-step="2">${ic("back")} All findings</button>
     <div class="nf-chips">${chip("all", "All", its.length)}${chip("flags", "Flags", flags.length)}${chip("unc", "Unchecked", nUnc)}${chip("ok", "Supported", nOk)}</div>
     <div class="ng">Flags <span>${flags.length - openFlags().length}/${flags.length} ruled</span></div>${flags.filter(show).map(row).join("") || '<div class="nnone">None</div>'}
     <div class="ng">For awareness · no ruling needed <span>${rest.filter(show).length}</span></div>${rest.filter(show).map(row).join("")}</aside>`;
@@ -2961,7 +2961,7 @@ function lineClaims(doc, line) {
 try { history.scrollRestoration = "manual"; } catch (_) {}
 document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target?.id === "askq") { e.preventDefault(); document.querySelector('#sec-ask [data-act="ask"].btn')?.click(); } });
 function viewToggle() {
-  return `<div class="vt"><button class="btn sm vt-back" data-act="totriage">${ic("back")} All flags</button><span class="hint">View</span><button class="vt-b ${S.fullView ? "" : "on"}" data-act="fullview" data-v="0">Simple</button><button class="vt-b ${S.fullView ? "on" : ""}" data-act="fullview" data-v="1">All evidence</button></div>`;
+  return `<div class="vt"><button class="btn sm vt-back" data-step="2">${ic("back")} All findings</button><span class="hint">View</span><button class="vt-b ${S.fullView ? "" : "on"}" data-act="fullview" data-v="0">Simple</button><button class="vt-b ${S.fullView ? "on" : ""}" data-act="fullview" data-v="1">All evidence</button></div>`;
 }
 function simpleFocus(it, o) {
   const c = it.claim, f = it.finding || {}, cs = f.checks_selected || {}, checks = cs.checks || [];
@@ -3381,7 +3381,7 @@ function triageView() {
   return `<section class="triage"><div class="tr-head"><div><span class="eyebrow">${pv("aavs")} Review · ${plural(flags.length, "flag")}</span>
       <h2>${open ? `${plural(open, "flag")} to rule on` : "Every flag has a ruling"}</h2>
       <p>${open ? `AAVS recommends: ${sum}. Recommendations follow fixed rules on how strong the evidence is. You confirm each one, or choose otherwise.` : "Release the rulings to the case officer and the CMO."}</p></div>
-      <div class="tr-hact">${open ? "" : `<button class="btn primary" data-step="4">Go to release ${ic("right")}</button>`}<button class="btn sm ghost" data-step="2">${ic("back")} AAVS assessment</button></div></div>
+      <div class="tr-hact">${open ? "" : `<button class="btn primary" data-step="4">Go to release ${ic("right")}</button>`}<button class="btn sm ghost" data-step="2">${ic("back")} All findings</button></div></div>
     ${findingsWindow()}
     <div class="eyebrow tr-sec">${pv("you")} Rule on each flag</div>
     <div class="tr-list">${sorted.map(row).join("")}</div>
