@@ -1921,7 +1921,7 @@ function markShared(text, others) {
 function networkDiagram(n) {
   const ids = Object.keys(n.source_info || {}).sort();
   if (ids.length < 2) return "";
-  const W = 560, H = 250, cx = W / 2, cy = H / 2 + 18, R = Math.min(92, 40 + ids.length * 14);
+  const W = 560, H = 300, cx = W / 2, cy = H / 2 + 6, R = Math.min(92, 40 + ids.length * 14);      // taller: labels top and bottom no longer clip
   const pos = Object.fromEntries(ids.map((id, i) => {
     const a = -Math.PI / 2 + (2 * Math.PI * i) / ids.length;
     return [id, [cx + R * 1.7 * Math.cos(a), cy + R * Math.sin(a)]];
@@ -1943,7 +1943,7 @@ function networkDiagram(n) {
       <text x="${x}" y="${ly + 14}" text-anchor="middle" font-size="10.5" fill="var(--muted)">${h(id)}</text></g>`;
   }).join("");
   return `<div class="card netmap"><div class="hd"><b>How these sources connect</b><span class="hint">A line joins two sources that reported the same story; thicker and orange means repeated alignment. Click a source for its profile, or a line for the stories they share.</span></div>
-    <div class="netsvg"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sources linked by shared stories">${edges}${nodes}</svg></div></div>`;
+    <div class="netsvg"><svg viewBox="0 -14 ${W} ${H + 28}" role="img" aria-label="Sources linked by shared stories">${edges}${nodes}</svg></div></div>`;
 }
 function networkPage() {
   const n = S.network;
