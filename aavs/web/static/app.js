@@ -503,7 +503,7 @@ function renderTop() {
     ["home", "Home"], ["brief", "Briefing"], ["flow", "Operations"], can("view_packet") && ["packages", "Packages"],
     !can("view_packet") && !field && can("view_released") && ["released", "Released to you"],
     ["followups", `Follow-ups${waiting ? `<span class="tcount">${waiting}</span>` : ""}`],
-    can("view_network") && ["network", "Network view"], (can("view_packet") || can("view_network")) && ["sources", "Sources"], can("view_audit") && ["audit", "Audit log"], ["agent", "Agent controls"],
+    can("view_network") && ["network", "Network view"], (can("view_packet") || can("view_network")) && ["sources", "Sources"], can("view_audit") && ["audit", "Audit log"], ["agent", "Agent controls"], ["standards", "Guardrails and standards"],
   ].filter(Boolean);
   const active = S.view === "pkg" ? "packages" : S.view === "source" ? "network" : S.view;
   // v2: each role keeps its two or three working tabs; everything else sits under "More".
@@ -1371,12 +1371,12 @@ function followupsPage() {
 
 // ---- standards page (for reviewers; keeps the working screens uncluttered)
 const GUARDRAILS = [
-  ["No characterization of the asset; every ruling has a written reason", "No score appears anywhere. A ruling cannot be saved without at least 20 characters of reasoning.", "Review → ruling bar"],
-  ["Every flag traces to a source line and a record", "Each claim shows its cable line; each flag cites the records a check returned.", "Review → What the asset said / What the records show"],
-  ["Unchecked claims are reported as unchecked, never clean", "Failed, refused or empty checks leave the claim Unchecked.", "Review → status badges"],
-  ["Compartmented access; every query and ruling logged", "Each role sees only its compartments; every view, check, ruling, release, refusal and follow-up is in the append-only log.", "Audit log"],
+  ["No characterization of the asset; every ruling has a written reason", "No score appears anywhere. A ruling cannot be saved without at least 20 characters of reasoning.", "AAVS findings → Accept (the reason box); Agent controls → People decide"],
+  ["Every flag traces to a source line and a record", "Each claim shows its cable line; each flag cites the records a check returned.", "AAVS findings → open a row; Intake → the tag under each line"],
+  ["Unchecked claims are reported as unchecked, never clean", "Failed, refused or empty checks leave the claim Unchecked.", "AAVS findings → the grey \"can't be verified\" rows"],
+  ["Compartmented access; every query and ruling logged", "Each role sees only its compartments; every view, check, ruling, release, refusal and follow-up is in the append-only log.", "Audit log; Agent controls → Whose access"],
   ["Case officers get dispositioned findings only", "Case officers see the claim, ruling and reasoning, never location or CI records. Open questions are not released to them.", "Case officer home → Station feedback"],
-  ["Read-only holdings; no tasking, edits or contact", "Source records and original documents cannot be changed; AAVS only reads.", "Intake → original documents"],
+  ["Read-only holdings; no tasking, edits or contact", "Source records and original documents cannot be changed; AAVS only reads.", "Intake → original documents; Agent controls → Can reach / Cannot reach"],
   ["Location queries limited to the asset's devices and the claim window", "Pulls outside the window or on case officer devices are refused and logged as collection acts.", "Audit log → Location pulls"],
   ["Chief of Station is accountable", "The Chief of Station sees every source, all released rulings and the full audit log.", "Chief of Station home"],
 ];
@@ -1589,7 +1589,7 @@ function sourcesPage() {
   const prop = PROPOSED_SOURCES.map(([t, d, st, kind]) => `<div class="card src-card prop ${kind}"><div class="src-h"><span class="q-ic">${ic(kind === "out" ? "lock" : "database")}</span><div><b>${h(t)}</b>
       <span class="src-${kind === "out" ? "out" : "prop"}">${kind === "out" ? "Out of scope" : "Proposed"}</span></div></div><p>${h(d)}</p><p class="hint">${h(st)}</p></div>`).join("");
   return `<div class="page narrow"><div class="page-head"><div><h1>Validation sources</h1>
-      <p>Every claim can be tested against these sources. AAVS picks the ones that fit each claim and states why; Review shows which it used.</p></div></div>
+      <p>Every claim can be tested against these sources. AAVS picks the ones that fit each claim and states why; the AAVS findings page shows which it used.</p></div></div>
     ${c.error ? `<div class="callout">${ic("alert")}<span>${h(c.error)}</span></div>` : `<div class="src-grid">${cards}</div>`}
     <div class="eyebrow sec">Not connected yet</div><div class="src-grid">${prop}</div>${standardsLink()}</div>`;
 }
@@ -1871,10 +1871,10 @@ function disseminationPanel() {
 
 // ---- standards page additions
 const ODNI_Q = [
-  ["Who is the accountable human, and where do they enter?", "The Validation / CI Officer rules on every flag with a written reason; the Chief of Station is accountable for Station's use of the system.", "Review → ruling bar; Chief of Station home"],
-  ["How will users understand why the AI produced its output?", "Each claim shows its source line, the checks AAVS chose and why, and the records it cited.", "Review → Checked against, How AAVS checked"],
-  ["Could it cause undesired bias against a person?", "A flag reaches the officer as a question to weigh, never as a finding about the asset. No score or label is ever produced.", "Review status badges; profiles show breakdowns of claims only"],
-  ["Can it withstand adversarial attack?", "Access is split by asset; retrieved documents and web pages are treated as data, never instructions; AAVS can only read.", "Standards → Roles; Audit log"],
+  ["Who is the accountable human, and where do they enter?", "The Validation / CI Officer rules on every flag with a written reason; the Chief of Station is accountable for Station's use of the system.", "AAVS findings → Accept; Chief of Station home; Agent controls"],
+  ["How will users understand why the AI produced its output?", "Each claim shows its source line, the checks AAVS chose and why, and the records it cited.", "AAVS findings → open a row → How AAVS checked; How AAVS worked"],
+  ["Could it cause undesired bias against a person?", "A flag reaches the officer as a question to weigh, never as a finding about the asset. No score or label is ever produced.", "AAVS findings verdict badges; source profiles show breakdowns of claims only"],
+  ["Can it withstand adversarial attack?", "Access is split by asset; retrieved documents and web pages are treated as data, never instructions; AAVS can only read.", "Agent controls → What catches it, Cannot reach; Audit log"],
 ];
 const LEGAL = [
   ["EO 12333 · collection abroad", "built", "Every location pull is logged as a collection act and limited to the asset's own devices and the claim's time window (max 6 hours)."],
@@ -1882,8 +1882,8 @@ const LEGAL = [
   ["ODNI ICPM 504(01) · commercially available data", "policy", "Applies only if location data were purchased; the prototype uses synthetic SIGINT-style records. No code path buys data."],
   ["ODNI AI Ethics Framework (2020)", "built", "Answered below, question by question."],
   ["Dual-use limit (PRD 9.3)", "built", "Only assets already on the Station roster can be processed; attempts on other names are refused and logged."],
-  ["ICD 203 · Analytic Standards", "built", "Every flag lists other explanations to weigh (ICD 203's alternatives standard), cites its sources, states open questions, and keeps what the records show apart from AAVS's reading and the officer's judgment. Review → Other explanations to weigh."],
-  ["ICD 206 · Sourcing Requirements", "built", "Every finding carries a numbered Sources cited list: which record, from which holding or outlet, dated when, and how it was obtained. Review → Sources cited; also in the exported packet."],
+  ["ICD 203 · Analytic Standards", "built", "Every flag lists other explanations to weigh (ICD 203's alternatives standard), cites its sources, states open questions, and keeps what the records show apart from AAVS's reading and the officer's judgment. AAVS findings → open a row → How this could be wrong."],
+  ["ICD 206 · Sourcing Requirements", "built", "Every finding carries a numbered Sources cited list: which record, from which holding or outlet, dated when, and how it was obtained. AAVS findings → Open this claim on its own page → All evidence; also in the exported packet."],
   ["ICD 710 · Classification and control markings", "demo", "A banner at the top of every screen, (U) portion marks on everything AAVS writes and on every ruling, and a classification block in the exported packet. Demonstrates the mechanism on synthetic, unclassified data; a deployment needs a classification authority and a full marking engine."],
   ["ICD 503 · IT system security authorization", "missing", "Out of scope for a class prototype: no security assessment or authority to operate exists. A deployment would need both before handling real reporting."],
   ["Czech liaison question (PRD 9.1)", "open", "Left open, as in the PRD: pulling location data on someone in an allied country raises a liaison question the system cannot settle."],
@@ -2881,7 +2881,7 @@ function flowPage() {
     ${pipe}
     <div class="eyebrow sec">What this has produced</div><div class="ocs">${outcomes}</div>
     ${table}
-    <p class="hint">Counts come from the live records. ${F.view === "field" ? "You see your own meetings and the rulings released to you, never the station's records." : F.view === "cmo" ? "You see whether validation is finished, never what was flagged." : ""}</p></div>`;
+    <p class="hint">Counts come from the Station's own records. ${F.view === "field" ? "You see your own meetings and the rulings released to you, never the station's records." : F.view === "cmo" ? "You see whether validation is finished, never what was flagged." : ""}</p></div>`;
 }
 
 // ------------------------------------------------------------------ PROTOTYPE: AAVS assessment (determinations + next steps)

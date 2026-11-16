@@ -2054,3 +2054,6 @@ body.cmd .vk-n > i, body.cmd .vk-n > b { background: #0b1322; } body.cmd .vk-n.o
 @media (max-width: 1000px) { .mc-body { grid-template-columns: minmax(0, 1fr); } .mc-lane { grid-template-columns: 130px minmax(0, 1fr); } .mc-ll span { display: none; } }
 .mc-clock { padding-right: 24px; }
 .mc-row { grid-template-columns: 24px 84px minmax(0, 1fr); } .mc-row .mc-tone { grid-column: 3; margin-left: 22px; line-height: 1.4; } .mc-row code { margin-top: 1px; }
+
+/* ================================================================== v3: the briefing-view rule that trims home pages must not blank the reference pages */
+body.focus .page.std > .card.panel:not(.premeet):not(.mdec):not(.cspanel):not(.dissem):not(.co-rep) { display: block !important; }
