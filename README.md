@@ -40,6 +40,11 @@ Then open **http://127.0.0.1:5051**. **Every time after that:** `cd PRDProvenanc
 Run `./scripts/reset_demo.sh` again whenever you want the demo back to its clean starting state
 (`./scripts/reset_demo.sh --rules` rebuilds it with fast rules-only reads instead).
 
+**For the class demo, use `./scripts/reset_demo.sh --with-sample`.** The 17 Nov meeting is then already filed and read by
+Claude (recorded with this version), so the demo never waits 3 minutes: press **Replay the scan** on the 17 Nov package to
+play back the real recorded read in about 15 seconds. Every screen shows a "BACKUP DEMO STATE" banner saying when it was
+recorded, so nobody mistakes it for a live read. Click **Demo tips** (bottom right) for the step-by-step walkthrough.
+
 **To try the full flow live:** sign in as the Case Officer and upload the two files in `data/demo/sample_upload/`
 (asset A-017, meeting date 17 Nov 2026), then as the Validation / CI Officer click **Run AAVS** (needs a Claude
 login, below).
