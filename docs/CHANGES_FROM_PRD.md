@@ -85,6 +85,21 @@ Status key:
 
 ## 8. Risks and limitations (from the red team, `docs/RED_TEAM_LOG.md`)
 
+- **Independent review (16 Nov, v2):** a separate Claude Fable read-through of every screen and of the demo data found accuracy problems, all fixed:
+  - "already public" was shown as "contradicted"
+  - evidence strength counted unrelated records
+  - the key evidence line restated the claim
+  - a map contradicted its own finding
+  - the meeting-hold rule only looked at the latest package
+  - story dates and counts were inconsistent
+
+  It also found that the same findings appeared in eight forms; the validation officer now has one findings page.
+- **Reading changes from that review (v2):**
+  - other-source reports are read within 7 days of the claim (no later reports leak into a read)
+  - the Station's own filed reports from other assets the officer is cleared for are compared (two sources in the same words)
+  - countersurveillance sightings support movement claims
+- **Known limitation:** verdicts are uneven where evidence is partial (e.g. one transit tap marks a route claim "supported"). Left for after the blind test so the tested version is not tuned on test data.
+
 - **Open by design (RT-8):** "Corroborated" means consistent with records, not true. A staged professional deception was not certified clean, but was not caught either.
 - **Known limitation (RT-11):** the press check matches on a few generic words. It was deliberately not tuned on our own test data.
 - **Coverage gaps:** about half the claims in the demo are unverifiable. Most are route details: the asset leaves the phone at home by design, and countersurveillance covers only part of the route. The app now sorts unverifiable claims into intelligence to corroborate, movement details, and personal details. *(Branch)*
