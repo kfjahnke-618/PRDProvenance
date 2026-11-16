@@ -5,7 +5,7 @@ observations are invented; only the Prague street locations are real. The map's 
 satellite) are public reference geography; every ping and place plotted on them comes from the synthetic data.
 
 AAVS takes an asset meeting package (Ops Cable + FIRs), extracts discrete claims, lets a Claude planning agent
-choose read-only checks claim by claim across five sources, and compiles a line-traceable **evidence packet**
+choose read-only checks claim by claim across seven sources, and compiles a line-traceable **evidence packet**
 for an independent validation officer, who rules on every finding with a written rationale. It never scores or
 labels the asset.
 
@@ -106,7 +106,7 @@ reason · `⌘↵` record and move on · `o` open the source document.
 ### Claude without an API key (your Claude Code login)
 
 Sign the Claude Code CLI into your Claude account once, then run in `claude_code` mode. AAVS drives Claude
-through the Claude Agent SDK with every built-in tool switched off: the agent's only tools are the five read-only
+through the Claude Agent SDK with every built-in tool switched off: the agent's only tools are the seven read-only
 checks and `submit_finding`, and your personal Claude settings are not loaded. Usage counts against your Claude
 plan. This is for personal development and the class demo; a deployment for other users needs an API key.
 
@@ -206,7 +206,7 @@ only assets already on the Station roster can be processed, attempts on other na
 ## Layout
 
 ```
-aavs/config.py      settings          aavs/tools.py     five read-only checks + signals
+aavs/config.py      settings          aavs/tools.py     seven read-only checks + signals
 aavs/db.py          SQLite schemas    aavs/agent.py     Claude planner + offline planner
 aavs/ingest.py      documents/lines   aavs/packet.py    finding guardrails + packet assembly
 aavs/extract.py     claim extraction  aavs/review.py    dispositions + controlled release

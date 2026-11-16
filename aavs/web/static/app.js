@@ -472,6 +472,7 @@ function render() {
   const hash = S.view === "pkg" ? `#/pkg/${S.pkgId}/${S.step}` : S.view === "home" ? "#/" : S.view === "source" ? `#/source/${S.sourceId}` : `#/${S.view}`;
   if (location.hash !== hash) history.replaceState(null, "", hash);
   renderTop(); renderMain();
+  if (typeof guideRender === "function") guideRender();
 }
 function restoreFromHash() {
   const [, view, id, step] = location.hash.split("/");
@@ -2909,7 +2910,23 @@ async function loadAsks(runId) {
   if (!can("view_packet")) return;
   try { const rows = await api(`/api/runs/${runId}/asks`); S.asks = {}; rows.forEach((r) => (S.asks[r.claim_id] ||= []).push(r)); } catch (_) { S.asks = {}; }
 }
-function askSuggestions(f) {
+function askSuggestions(f, it, hist) {
+  const asked = new Set((hist || []).map((a) => a.question.toLowerCase()));
+  const last = hist && hist.length ? String(hist[hist.length - 1].answer || "") : "";
+  const nx = last.match(/Next:\s*(.+)\s*$/i);
+  if (nx) { const qs = nx[1].split("|").map((x) => x.trim().replace(/^["“]|["”]$/g, "")).filter((x) => x && !asked.has(x.toLowerCase())); if (qs.length) return qs.slice(0, 3); }
+  const t = String(it?.claim?.text || "").toLowerCase(), out = [];
+  if (/tram|metro|bus\b/.test(t)) out.push("Do the transit card records show this ride?");
+  if (/phone|mobile/.test(t)) out.push("Where else was the phone that evening?");
+  if (/surveillance|followed/.test(t)) out.push("What did countersurveillance see, and when?");
+  if (/promot|deputy|sign for|access|cable|security meeting/.test(t)) out.push("What did the asset say earlier about their position?");
+  if (/archive|consulate|reception|vehicle|photograph|loading/.test(t)) out.push("Does Station imagery show this happening?");
+  if (/expel|diplomat|ambassador|staff|recall|closure|close/.test(t)) out.push("When did the press first report this?");
+  if (/wife|family|son|flight|holiday|new year/.test(t)) out.push("What has the asset said before about their family's plans?");
+  const base = askSuggestionsBase(f);
+  return [...out, ...base].filter((q) => !asked.has(q.toLowerCase())).slice(0, 3);
+}
+function askSuggestionsBase(f) {
   if (["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status)) return ["What record would settle this?", "Is there anything in the asset's earlier reporting about this?", "Is there any record of this in the press?"];
   if (f.status === "DISCREPANCY" || f.status === "SIGNIFICANT_MATCH") return ["What exactly conflicts, and how strong is it?", "Could the records have an innocent explanation?", "Where else was the phone that evening?"];
   return ["How solid is the support for this?", "Which record supports it?"];
@@ -2917,7 +2934,7 @@ function askSuggestions(f) {
 function askBox(it) {
   if (!can("view_packet") || S.session.ai_reads === false) return "";
   const cid = it.claim.claim_id, hist = (S.asks || {})[cid] || [], busy = S.asking === cid;
-  const ans = (a) => { const t = String(a.answer || ""), i = t.lastIndexOf("Records:"); const body = i >= 0 ? t.slice(0, i).trim() : t, rec = i >= 0 ? t.slice(i + 8).trim() : "";
+  const ans = (a) => { const t = String(a.answer || "").replace(/\n?\s*Next:.*$/is, "").trim(), i = t.lastIndexOf("Records:"); const body = i >= 0 ? t.slice(0, i).trim() : t, rec = i >= 0 ? t.slice(i + 8).trim() : "";
     return `<div class="ask-x"><div class="ask-q"><span class="pv pv-you">You</span> ${h(a.question)}</div>
       <div class="ask-a"><span class="pv pv-aavs">AAVS</span><div><p>${h(body).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/^#+\s*/gm, "")}</p>
         ${a.checks.length ? `<p class="ask-c">${pv("record")} Ran ${a.checks.map((c) => `${h(SRC_NAME[c.check] || c.check)} (${plural(c.records, "record")})`).join(", ")}</p>` : ""}
@@ -2925,7 +2942,7 @@ function askBox(it) {
   return `<div class="section ask" id="sec-ask"><div class="eyebrow">${pv("aavs")} Ask AAVS about this claim ${hlp("ask")}</div>
     <div class="card ask-card">${hist.map(ans).join("")}
       ${busy ? `<div class="ask-busy"><span class="spin"></span> AAVS is checking the Station's records… this can take up to a minute.</div>` : `
-      <div class="ask-sugg">${askSuggestions(it.finding || {}).map((q) => `<button class="nf-chip" data-act="ask" data-cid="${h(cid)}" data-q="${h(q)}">${h(q)}</button>`).join("")}</div>
+      <div class="ask-sugg">${askSuggestions(it.finding || {}, it, hist).map((q) => `<button class="nf-chip" data-act="ask" data-cid="${h(cid)}" data-q="${h(q)}">${h(q)}</button>`).join("")}</div>
       <div class="ask-row"><input id="askq" class="ask-in" maxlength="500" placeholder="Ask anything about this claim, e.g. is there any record of the tram ride?">
         <button class="btn primary sm" data-act="ask" data-cid="${h(cid)}">Ask</button></div>`}
       <p class="hint">AAVS can only search the Station's seven sources, read-only. It says so when the Station does not hold a record. Every question and answer is logged.</p></div></div>`;
@@ -3103,6 +3120,87 @@ const HELP = {
 };
 const hlp = (k) => `<button class="hlp" type="button" data-act="help" data-k="${k}" aria-label="What is this?" title="What is this?">?</button>`;
 document.addEventListener("click", (e) => { if (!e.target.closest?.(".hlp, .hlp-pop")) document.querySelector(".hlp-pop")?.remove(); }, true);
+
+// ------------------------------------------------------------------ v2: Demo Guide (a coach panel for the live class demo)
+// Each scene says who to be, what to click, and one line to say. "Take me there" signs in as that person and opens the page.
+const GUIDE = [
+  { who: null, go: "brief", title: "The problem", hl: null,
+    do: ["Open the briefing (it's on screen now)."],
+    say: "Station Prague runs two assets. Their reporting has started to echo each other and the press. AAVS checks every claim an asset makes against the Station's records before anyone relies on it, or meets the asset again." },
+  { who: "u.co", go: "home", title: "1 · The case officer files the meeting", hl: '[data-act="upload"]',
+    do: ["Click Upload meeting package.", "Drop the two files from the Desktop folder AAVS-sample-packet (17 Nov meeting).", "Submit."],
+    say: "The case officer met AMBERLINE on 17 November at the asset's urgent request. They file the cable and the intelligence report. They never see the phone or surveillance records: validation is independent of the person running the asset." },
+  { who: "u.vo", go: "pkg-latest:1", title: "2 · AAVS reads it, live", hl: '[data-act="run"]',
+    do: ["Click Run AAVS (Claude).", "Point at the sources lighting up and the claims appearing.", "If short on time: use the backup state, or open the 10 Nov package, which is already read."],
+    say: "Now the AI works. Claude pulls out every claim, decides which of seven read-only sources can test each one, writes its reasons, and runs the queries. Every query is logged. It takes about three minutes." },
+  { who: "u.vo", go: "pkg-latest:2", title: "3 · The big picture", hl: ".card.bigpic",
+    do: ["Show The big picture: storylines, how claims bear on each other, questions for the next meeting.", "Then the AAVS assessment below it: conflicts first."],
+    say: "After checking claim by claim, AAVS reads its findings together. The phone, the route and the surveillance claims are one story; the promotion and the access claims are another. It never rates the asset; it shows what the records say." },
+  { who: "u.vo", go: "pkg-latest:3", title: "4 · Rule on a flag", hl: ".seg",
+    do: ["Pick the first flag. Show the source line and the records (and the map for a phone claim).", "Ask AAVS one question, e.g. a suggested chip.", "Click Draft from the evidence, edit a word, choose Concern stands, Record."],
+    say: "A person makes every call. AAVS raised the question and cites its records; the validation officer decides, with a written reason. Dismissing a flag needs a second officer's agreement, so nobody can wave concerns away." },
+  { who: "u.vo", go: "pkg-latest:4", title: "5 · Release", hl: '[data-act="saverelease"]',
+    do: ["Recommended recipients are pre-ticked.", "Click Release."],
+    say: "The rulings go to the case officer, who acts on them, and to the collection management officer, who decides whether the intelligence goes to customers." },
+  { who: "u.cos", go: "home", title: "6 · The Chief of Station decides", hl: ".card.mdec",
+    do: ["Show both meetings: TINDERBOX on 20 Nov and AMBERLINE on 24 Nov.", "Go is locked while flags are open.", "Choose Postpone or Go with conditions and type the reason."],
+    say: "This is what the whole system feeds: should we meet this asset again, and how? The rule from the Khost attack is built in: no high-risk meeting on unresolved validation flags." },
+  { who: "u.cmo", go: "home", title: "7 · The CMO releases or holds the report", hl: ".card.panel",
+    do: ["Show Before you disseminate.", "Hold the 17 Nov report, or disseminate an older one with a caveat."],
+    say: "And the intelligence itself: nothing goes to customers until validation is done. That closes the loop: one meeting in, a safer meeting decision and a cleaner report out." },
+];
+function guideState() { try { return JSON.parse(localStorage.getItem("aavsGuide") || "null"); } catch (_) { return null; } }
+function guideSave(g) { try { localStorage.setItem("aavsGuide", JSON.stringify(g)); } catch (_) {} S.guide = g; }
+S.guide = guideState();
+function guideRender() {
+  document.querySelector("#guide")?.remove();
+  if (!S.session) return;
+  const g = S.guide;
+  if (!g || !g.open) { document.body.insertAdjacentHTML("beforeend", `<button id="guide" class="guide-fab" data-act="guide-open" title="Step-by-step guide for the class demo">${ic("play")} Demo guide</button>`); return; }
+  const sc = GUIDE[g.i], who = sc.who ? S.users?.find((u) => u.user_id === sc.who) : null, me = S.session.user.user_id;
+  const right = !sc.who || sc.who === me;
+  document.body.insertAdjacentHTML("beforeend", `<aside id="guide" class="guide" role="dialog" aria-label="Demo guide">
+    <div class="g-h"><b>Demo guide</b><span>Scene ${g.i + 1} of ${GUIDE.length}</span><button class="btn ghost icon sm" data-act="guide-close" title="Hide the guide">✕</button></div>
+    <div class="g-dots">${GUIDE.map((_, i) => `<button class="g-dot ${i === g.i ? "on" : i < g.i ? "done" : ""}" data-act="guide-to" data-i="${i}" title="${h(GUIDE[i].title)}"></button>`).join("")}</div>
+    <h3>${h(sc.title)}</h3>
+    ${sc.who ? `<div class="g-who ${right ? "ok" : ""}">${right ? ic("check") : ic("user")} ${right ? "Signed in as" : "Be"}: <b>${h(who ? (ROLE_LABEL[who.role] || who.name) : sc.who)}</b>${who && DEMO_WHY[sc.who] ? ` <span>${h(DEMO_WHY[sc.who])}</span>` : ""}</div>` : ""}
+    <ol class="g-do">${sc.do.map((x) => `<li>${h(x)}</li>`).join("")}</ol>
+    <div class="g-say"><span>Say</span>${h(sc.say)}</div>
+    <div class="g-nav"><button class="btn sm" data-act="guide-to" data-i="${g.i - 1}" ${g.i ? "" : "disabled"}>${ic("back")} Back</button>
+      <button class="btn sm" data-act="guide-go">${right ? "Open this page" : "Take me there"}</button>
+      <button class="btn primary sm" data-act="guide-to" data-i="${g.i + 1}" ${g.i < GUIDE.length - 1 ? "" : "disabled"}>Next ${ic("right")}</button></div></div></aside>`);
+  guideHighlight();
+}
+function guideHighlight() {
+  document.querySelectorAll(".guide-hl").forEach((e) => e.classList.remove("guide-hl"));
+  const g = S.guide; if (!g || !g.open) return;
+  const sel = GUIDE[g.i].hl; const el = sel && [...document.querySelectorAll(sel)].find((e) => !e.closest("#guide") && e.offsetParent);
+  if (el) el.classList.add("guide-hl");
+}
+setInterval(() => { if (S.guide?.open) guideHighlight(); }, 900);
+async function guideGo() {
+  const sc = GUIDE[S.guide.i];
+  if (sc.who && sc.who !== S.session.user.user_id) {
+    try { await api("/api/session", { method: "POST", json: { user_id: sc.who, passphrase: "" } }); } catch (e) { return toast(e.message, true); }
+    await signIn(sc.who);
+  }
+  const [dest, step] = String(sc.go).split(":");
+  if (dest === "pkg-latest") {
+    const ps = (S.packages || []).filter((p) => p.asset_id === "A-017").sort((a, b) => String(b.meeting_date).localeCompare(String(a.meeting_date)));
+    if (ps[0]) await openPackage(ps[0].package_id, +step || 1); else await go("packages");
+  } else if (dest === "home") { S.view = "home"; render(); } else await go(dest);
+  guideRender();
+}
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest?.("[data-act^='guide-']"); if (!t) return;
+  e.preventDefault(); e.stopPropagation();
+  const a = t.dataset.act;
+  if (a === "guide-open") guideSave({ open: true, i: S.guide?.i || 0 });
+  else if (a === "guide-close") guideSave({ open: false, i: S.guide?.i || 0 });
+  else if (a === "guide-to") guideSave({ open: true, i: Math.max(0, Math.min(GUIDE.length - 1, +t.dataset.i)) });
+  else if (a === "guide-go") return guideGo();
+  guideRender();
+}, true);
 
 $("#stage").innerHTML = loading;
 boot().catch((e) => toast(e.message, true));
