@@ -2090,11 +2090,12 @@ function auditPage() {
   for (const r of all) {
     const cat = auditCat(r.action), w = (byWho[r.actor] ||= { name: r.actor_name, role: r.actor_role, n: 0, sens: 0, last: r.ts });
     w.n++; if (AUDIT_CATS[cat].sensitive) w.sens++; if (r.ts > w.last) w.last = r.ts;
+    if (["collection", "ci", "check"].includes(cat)) w.agent = (w.agent || 0) + 1;      // AAVS's own queries, logged under the officer who started the read
     if (r.asset_id) { const s = (bySrc[r.asset_id] ||= { name: r.asset_name, views: 0, checks: 0, coll: 0 });
       if (cat === "view") s.views++; else if (cat === "collection" || cat === "ci") s.coll++; else if (cat === "check") s.checks++; }
   }
   const whoRows = Object.entries(byWho).sort((a, b) => b[1].sens - a[1].sens || b[1].n - a[1].n).map(([id, w]) => `
-    <tr class="${f.who === id ? "on" : ""}" data-act="af" data-k="who" data-v="${f.who === id ? "" : h(id)}"><td>${avatarFor(userById(id), "xs")}${h(w.name)}</td>
+    <tr class="${f.who === id ? "on" : ""}" data-act="af" data-k="who" data-v="${f.who === id ? "" : h(id)}"><td>${avatarFor(userById(id), "xs")}${h(w.name)}${w.agent ? `<span class="aw-agent" title="AAVS has no account of its own: its queries run under, and are logged to, the officer who started the read.">${pv("aavs")} ${w.agent} of these are AAVS's queries, run under this officer's access</span>` : ""}</td>
       <td class="num">${w.n}</td><td class="num ${w.sens ? "t-match" : "faint"}">${w.sens}</td><td class="faint">${h(fmtDate(w.last).replace(/ \d{4}$/, ""))} ${h(String(w.last).slice(11, 16))}</td></tr>`).join("");
   const srcRows = Object.entries(bySrc).map(([id, s]) => `
     <tr class="${f.asset === id ? "on" : ""}" data-act="af" data-k="asset" data-v="${f.asset === id ? "" : h(id)}"><td><b>${h(s.name || id)}</b> <span class="mono faint">${h(id)}</span></td>
@@ -2120,7 +2121,7 @@ function auditPage() {
       <button class="btn" data-act="auditcsv">${ic("file")} Export CSV</button></div>
     <div class="atiles">${tiles}</div>
     <div class="acols"><div class="card atable"><div class="hd"><b>By person</b><span class="hint">Click to filter</span></div>
-        <table><thead><tr><th>Person</th><th class="num">Actions</th><th class="num">Sensitive</th><th>Last active (UTC)</th></tr></thead><tbody>${whoRows}</tbody></table></div>
+        <table><thead><tr><th>Person</th><th class="num">Actions</th><th class="num">Sensitive</th><th>Last active, UTC</th></tr></thead><tbody>${whoRows}</tbody></table></div>
       <div class="card atable"><div class="hd"><b>By source</b><span class="hint">Click to filter</span></div>
         <table><thead><tr><th>Source</th><th class="num">Views</th><th class="num">AAVS checks</th><th class="num">Location / CI</th></tr></thead><tbody>${srcRows}</tbody></table></div></div>
     <div class="card afilters"><div class="fchips">${cats}</div>
