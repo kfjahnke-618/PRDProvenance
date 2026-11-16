@@ -2902,7 +2902,7 @@ function behaviorPanel(assetId) {
 // ------------------------------------------------------------------ PROTOTYPE: asset file on the source profile
 function assetFileCard(b) {
   const f = b.file; if (!f) return "";
-  const kv = [["Born", f.born], ["Family", f.family], ["Recruitment", f.recruitment], ["Motivation", f.motivation], ["Payments", f.compensation],
+  const kv = [["Born", f.born], ["Family", f.family], ["Temperament", f.temperament], ["Recruitment", f.recruitment], ["Motivation", f.motivation], ["Payments", f.compensation],
     ["Access", f.access], ["Routine", f.routine], ["Devices", f.devices], ["Tradecraft", f.tradecraft], ["Meetings", f.meetings]].filter(([, v]) => v);
   return `<details class="card afile" open><summary><b>${ic("file")} Asset file</b><span>${h(f.summary || "")}</span></summary>
     <div class="af-grid"><dl class="af-kv">${kv.map(([k, v]) => `<dt>${h(k)}</dt><dd>${h(v)}</dd>`).join("")}</dl>
