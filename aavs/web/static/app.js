@@ -539,6 +539,7 @@ function renderMain() {
   initLeafletMap();
   initProfileMap();
   initCoMap();
+  initMeetMap();
 }
 
 // ------------------------------------------------------------------ home
@@ -908,7 +909,7 @@ function initLeafletMap() {
   ]);
   let baseName = "Dark"; try { baseName = localStorage.getItem("aavsMapBase") || "Dark"; } catch (_) {}
   const bases = { Dark: dark, Street: street, Satellite: satellite };
-  const map = L.map(container, { layers: [bases[baseName] || dark], scrollWheelZoom: true });
+  const map = L.map(container, { layers: [bases[baseName] || dark], scrollWheelZoom: true, keyboard: false });
   container.classList.toggle("map-dark", (bases[baseName] ? baseName : "Dark") === "Dark");
   map.on("baselayerchange", (ev) => { try { localStorage.setItem("aavsMapBase", ev.name); } catch (_) {} container.classList.toggle("map-dark", ev.name === "Dark"); });
   S.leafletMap = map;
@@ -965,7 +966,7 @@ function initLeafletMap() {
     const icon = L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -16],
       html: `<div class="ping-dot" style="background:${KCOL[p.kind]}">${i + 1}</div>` });
     const body = `<b>Ping ${i + 1} of ${n}</b> · ${h(fmt(p.ts))}${p.place ? "<br>Near " + h(p.place) : ""}<br><span style="color:${KCOL[p.kind]};font-weight:600">${h(verdict(p))}</span><br><small>${h(p.id)} · synthetic location record</small>`;
-    return L.marker([p.lat, p.lon], { icon, title: `Ping ${i + 1} · ${fmt(p.ts)}` }).bindPopup(body)
+    return L.marker([p.lat, p.lon], { icon, keyboard: false, title: `Ping ${i + 1} · ${fmt(p.ts)}` }).bindPopup(body)
       .bindTooltip(`${i + 1} · ${hm(p.ts)} · ${KTXT[p.kind].split(",")[0]}`, { direction: "top", offset: [0, -14] });
   });
 
@@ -3435,6 +3436,7 @@ function findingsPage(p, r) {
       <div class="fp-hact">${!open && flags.length ? `<button class="btn primary" data-step="4">Go to release ${ic("right")}</button>` : ""}</div></div>
     ${scanReplayBar(r)}
     ${bigPictureStrip()}
+    ${meetingClock()}
     <div class="fl-list">${sorted.filter(fpMatch).map(findingRow).join("") || `<p class="hint">No claim in this group.</p>`}</div>
     ${S.fFilter && S.fFilter !== "all" ? `<p class="fl-shown">Showing ${sorted.filter(fpMatch).length} of ${its.length} claims. <button class="linkbtn" data-ff="all">Show all</button></p>` : ""}
     <details class="more-fold"><summary>${ic("down")} How AAVS worked: its decisions, every query, the work log</summary>
@@ -3834,6 +3836,7 @@ const GUIDE_V2 = [
     say: "This is the AI at work. Claude pulls out every claim, decides which of seven read-only sources can test each one, writes its reason, and runs the queries. Every query is logged, and code checks every record it cites." },
   { who: "u.vo", go: "pkg-latest:2", title: "What AAVS found", steps: [
       [".fp-head", "Every finding on one page. The bar shows how many conflict, are supported or can't be verified; click a part to filter."],
+      [".card.mc", "The meeting on the clock: every timed record AAVS pulled (phone, transit card, countersurveillance) against the asset's account. Click the red marker, then open the map."],
       [".fl-row.todo .fpd-row", "What is behind each finding: the timeline or map, the records, innocent explanations, how AAVS checked. Click one to open the row there."],
       ['.fl-row.todo [data-act="tropen"]', "Accept a recommendation: the reason is drafted from the records; edit it and record. Do two; the rest work the same way."]],
     say: "Each row is one claim: AAVS's verdict, how strong the evidence is, and its recommendation by fixed rules. Strong evidence against a claim means it doesn't hold up; one record means can't tell yet. Open any row to see why. A person confirms every ruling with a reason, and dismissing a flag needs a second officer." },
@@ -4111,6 +4114,86 @@ document.addEventListener("click", (e) => {
   S._keepScroll = true; renderMain();
   setTimeout(() => { const row = document.getElementById(`fl-${cid}`); (row?.querySelector(`.acc[data-acc="${key}"]`) || row?.querySelector(".fl-body") || row)?.scrollIntoView({ block: key === "recs" ? "nearest" : "center", behavior: "smooth" }); }, 60);
 });
+
+// ------------------------------------------------------------------ v3: the meeting on the clock and the map
+// Every timed record AAVS pulled for this meeting (phone pings, transit taps, countersurveillance sightings, imagery), on one
+// clock against the window the asset's account covers, and on a map. Built only from the read's own evidence records.
+const MC_LANE = { location_records: ["Phone", "where the asset's phone was"], transit_records: ["Transit card", "where the asset's card was tapped"], ci_surveillance: ["Countersurveillance", "what the Station's team saw"], imagery: ["Imagery", "what a camera or image showed"] };
+const MC_TONE = { against: ["conflicts with the account", "var(--disc)", "#ff5a5f"], concern: ["matches, but is a concern", "var(--match)", "#ffb547"], for: ["supports the account", "var(--ok)", "#3ee39a"], context: ["context", "#7c8aa5", "#9fb0d4"] };
+function meetingEvents() {
+  const tone = {}, rank = { against: 0, concern: 1, for: 2, context: 3 }, out = [], seen = new Set(), places = S.run?.places || [];
+  const fold = (x) => String(x || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  for (const it of items()) for (const fx of factsOf(it)) for (const id of fx.ids) if (!tone[id] || rank[fx.tone] < rank[tone[id].tone]) tone[id] = { tone: fx.tone, cid: it.claim.claim_id, claim: it.claim.text };
+  for (const it of items()) for (const e of it.finding?.evidence || []) {
+    const r = e.record || {}; if (!MC_LANE[e.check] || seen.has(e.record_id)) continue;
+    const t0 = r.ts || r.start; if (!t0 || String(t0).length < 16) continue;
+    seen.add(e.record_id);
+    const where = r.nearest_place || r.stop || r.location || r.site || "";
+    let lat = r.lat, lon = r.lon;
+    if (lat == null && where) { const w = fold(where), pl = places.find((p) => fold(p.name).includes(w) || w.includes(fold(p.name))); if (pl) { lat = pl.lat; lon = pl.lon; } }
+    const what = e.check === "location_records" ? `Phone ping${r.device ? ` · ${r.device}` : ""}` : e.check === "transit_records" ? `Card tapped${r.line ? ` · ${r.line}` : ""}` : (r.observation || e.excerpt || "");
+    const tn = tone[e.record_id] || { tone: "context", cid: it.claim.claim_id, claim: it.claim.text };
+    out.push({ id: e.record_id, check: e.check, t0: String(t0), t1: r.end && e.check === "ci_surveillance" ? String(r.end) : null, where, what, lat: lat == null ? null : +lat, lon: lon == null ? null : +lon, ...tn });
+  }
+  return out.sort((a, b) => a.t0.localeCompare(b.t0));
+}
+function meetingClock() {
+  const evs = meetingEvents(); if (!evs.length) return "";
+  const wins = items().filter((i) => i.claim.window_start && i.claim.window_end).map((i) => [i.claim.window_start, i.claim.window_end]);
+  const ms = (t) => Date.parse(String(t).slice(0, 19) + "Z"), hm = (t) => String(t).slice(11, 16);
+  const w0 = wins.length ? Math.min(...wins.map((w) => ms(w[0]))) : null, w1 = wins.length ? Math.max(...wins.map((w) => ms(w[1]))) : null;
+  const q = 15 * 60000;
+  const lo = Math.floor((Math.min(w0 ?? Infinity, ...evs.map((e) => ms(e.t0))) - q) / q / 2) * q * 2, hi = Math.ceil((Math.max(w1 ?? -Infinity, ...evs.map((e) => ms(e.t1 || e.t0))) + q) / q / 2) * q * 2;
+  const X = (t) => ((t - lo) / (hi - lo)) * 100, ticks = [];
+  for (let t = lo; t <= hi; t += 2 * q) ticks.push(t);
+  const sel = evs.find((e) => e.id === S.mcSel) || null;
+  const lanes = Object.keys(MC_LANE).filter((k) => evs.some((e) => e.check === k));
+  const mark = (e, n) => { const a = X(ms(e.t0)), b = e.t1 ? X(ms(e.t1)) : null;
+    return `<button class="mc-m t-${e.tone} ${b != null ? "span" : ""} ${sel?.id === e.id ? "on" : ""}" style="left:${a.toFixed(2)}%;${b != null ? `width:${Math.max(1.5, b - a).toFixed(2)}%` : ""}" data-mc="${h(e.id)}" title="${h(`${hm(e.t0)}${e.t1 ? "–" + hm(e.t1) : ""} · ${e.where} · ${MC_TONE[e.tone][0]}`)}"><i>${n}</i></button>`; };
+  const num = new Map(evs.map((e, i) => [e.id, i + 1]));
+  const laneHtml = lanes.map((k) => `<div class="mc-lane"><div class="mc-ll">${ic(k)}<b>${h(MC_LANE[k][0])}</b><span>${h(MC_LANE[k][1])}</span></div>
+      <div class="mc-track">${evs.filter((e) => e.check === k).map((e) => mark(e, num.get(e.id))).join("")}</div></div>`).join("");
+  const row = (e) => `<button class="mc-row t-${e.tone} ${sel?.id === e.id ? "on" : ""}" data-mc="${h(e.id)}"><i class="mc-n">${num.get(e.id)}</i><span class="mc-t">${hm(e.t0)}${e.t1 ? `–${hm(e.t1)}` : ""}</span>
+      <span class="mc-w">${ic(e.check)}<b>${h(e.where || MC_LANE[e.check][0])}</b><em>${h(e.what)}</em></span><span class="mc-tone">${h(MC_TONE[e.tone][0])}</span><code>${h(e.id)}</code></button>`;
+  const geo = evs.filter((e) => e.lat != null && e.lon != null);
+  const date = fmtDate(evs[0].t0), counts = ["against", "concern", "for", "context"].map((t) => [t, evs.filter((e) => e.tone === t).length]).filter((x) => x[1]);
+  return `<div class="card mc"><div class="mc-h"><div>${pv("record")} <b>The meeting on the clock</b><span>${h(date)} · ${plural(evs.length, "timed record")} from ${plural(lanes.length, "source")}, against the window the asset's account covers</span></div>
+      <div class="mc-key">${counts.map(([t, n]) => `<span><i style="background:${MC_TONE[t][1]}"></i>${n} ${h(MC_TONE[t][0])}</span>`).join("")}</div></div>
+    <div class="mc-clock"><div class="mc-lane mc-axis"><div class="mc-ll"></div><div class="mc-track">${w0 != null ? `<div class="mc-win" style="left:${X(w0).toFixed(2)}%;width:${(X(w1) - X(w0)).toFixed(2)}%"><span>the asset's account: ${hm(new Date(w0).toISOString())}–${hm(new Date(w1).toISOString())}</span></div>` : ""}
+        ${ticks.map((t) => `<span class="mc-tick" style="left:${X(t).toFixed(2)}%">${hm(new Date(t).toISOString())}</span>`).join("")}</div></div>${laneHtml}</div>
+    ${sel ? `<div class="mc-sel t-${sel.tone}"><div><b>${hm(sel.t0)}${sel.t1 ? `–${hm(sel.t1)}` : ""} · ${h(sel.where)}</b> <span class="mc-tone">${h(MC_TONE[sel.tone][0])}</span><p>${h(sel.what)}</p>
+        <p class="mc-cl">Bears on the claim: “${h(sel.claim)}”</p></div><button class="btn sm" data-fd="recs" data-cid="${h(sel.cid)}">Open that finding ${ic("right")}</button></div>` : `<p class="mc-hint">Click a marker for the record behind it. A record shows where a phone, a card or an observer was: it does not show who carried the phone or why.</p>`}
+    <details class="mc-more" ${S.mcOpen ? "open" : ""}><summary>${ic("location_records")} <b>Map and the ${plural(evs.length, "record")} in order</b><span>${geo.length ? `${geo.length} with a location` : "none with a location"}</span>${ic("down")}</summary>
+      <div class="mc-body ${geo.length ? "" : "nomap"}">${geo.length ? `<div class="mc-mapw"><div id="meet-map" data-pts="${h(JSON.stringify(geo.map((e) => ({ id: e.id, n: num.get(e.id), lat: e.lat, lon: e.lon, tone: e.tone, label: `${hm(e.t0)} · ${e.where}`, lane: MC_LANE[e.check][0] }))))}" data-sel="${h(sel?.id || "")}"></div><p class="mc-cap">Basemap is real public geography · all plotted records are synthetic</p></div>` : ""}
+        <div class="mc-list">${evs.map(row).join("")}</div></div></details></div>`;
+}
+let meetMap = null;
+function initMeetMap() {
+  if (meetMap) { meetMap.remove(); meetMap = null; }
+  const el = $("#meet-map"); if (!el || typeof L === "undefined" || !el.offsetParent) return;
+  let pts; try { pts = JSON.parse(el.dataset.pts); } catch (_) { return; }
+  const esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+  meetMap = L.map(el, { scrollWheelZoom: false, keyboard: false });      // keyboard:false: a click focused the map, the page scrolled it into view, and the click missed its pin
+  meetMap.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
+  L.tileLayer(esri + "Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", { attribution: "Tiles &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors", maxZoom: 19, maxNativeZoom: 16 }).addTo(meetMap);
+  L.tileLayer(esri + "Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 16 }).addTo(meetMap);
+  el.classList.add("map-dark");
+  // Records at the same spot fan out slightly so each number stays clickable.
+  const at = {};
+  pts.forEach((p) => { const k = `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`, i = (at[k] = (at[k] || 0) + 1) - 1; p._lat = p.lat + i * 0.00045; p._lon = p.lon + i * 0.0007; });
+  pts.forEach((p) => {
+    const m = L.marker([p._lat, p._lon], { title: p.label, keyboard: false, icon: L.divIcon({ className: "", iconSize: [28, 28], iconAnchor: [14, 14],
+      html: `<div class="ping-dot mc-pin ${p.id === el.dataset.sel ? "on" : ""}" style="background:${MC_TONE[p.tone][2]}">${p.n}</div>` }) }).addTo(meetMap);
+    m.bindTooltip(`${h(p.lane)} · ${h(p.label)} · ${h(MC_TONE[p.tone][0])}`, { direction: "top", offset: [0, -12] });
+    m.on("click", () => { S.mcSel = p.id; S.mcOpen = true; S._keepScroll = true; renderMain(); });
+  });
+  meetMap.fitBounds(pts.map((p) => [p._lat, p._lon]), { padding: [40, 40], maxZoom: 15 });
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest?.("[data-mc]"); if (!t) return;
+  S.mcSel = S.mcSel === t.dataset.mc ? null : t.dataset.mc; S._keepScroll = true; renderMain();
+});
+document.addEventListener("toggle", (e) => { if (e.target.classList?.contains("mc-more")) { S.mcOpen = e.target.open; if (e.target.open) setTimeout(initMeetMap, 30); } }, true);
 
 $("#stage").innerHTML = loading;
 boot().catch((e) => toast(e.message, true));
