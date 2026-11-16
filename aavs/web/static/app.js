@@ -1698,7 +1698,9 @@ function initProfileMap() {
   const esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
   profileMap = L.map(el, { scrollWheelZoom: false, attributionControl: true });
   profileMap.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
-  L.tileLayer(esri + "World_Street_Map/MapServer/tile/{z}/{y}/{x}", { attribution: "Tiles &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors", maxZoom: 19 }).addTo(profileMap);
+  L.tileLayer(esri + "Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", { attribution: "Tiles &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors", maxZoom: 19, maxNativeZoom: 16 }).addTo(profileMap);
+  L.tileLayer(esri + "Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 16 }).addTo(profileMap);
+  profileMap.getContainer().classList.add("map-dark");
   pts.forEach((pl) => { const cs = byPlace[pl.name], w = worst(cs.map((c) => c.status));
     L.circleMarker([pl.lat, pl.lon], { radius: 7 + Math.min(10, cs.length * 2), color: "#fff", weight: 2, fillColor: STATUS_COLOR[w], fillOpacity: 0.9 })
       .addTo(profileMap).bindTooltip(`${h(pl.name.replace(/\s*\(.*\)/, ""))} · ${plural(cs.length, "claim")}`)
@@ -2301,7 +2303,7 @@ document.addEventListener("click", async (e) => {
     case "rule": return submitRuling();
     case "moremenu": { const m = t.parentElement.querySelector(".more-menu"); if (m) m.hidden = !m.hidden; return; }
     case "totriage": S.triage = true; S.trOpen = null; return renderMain();
-    case "trdetail": S.triage = false; S.fullView = false; return selectClaim(t.dataset.cid);
+    case "trdetail": S.triage = false; S.fullView = false; S.claimId = t.dataset.cid; return setStep(3);      // the claim's own page lives on step 3
     case "tropen": S.trOpen = S.trOpen?.cid === t.dataset.cid && S.trOpen?.dec === t.dataset.tdec ? null : { cid: t.dataset.cid, dec: t.dataset.tdec }; S._keepScroll = true; renderMain(); return setTimeout(() => $(`#trr-${t.dataset.cid}`)?.focus(), 30);
     case "trrecord": return triageRecord(t.dataset.cid);
     case "fopen": S.fOpen = S.fOpen === t.dataset.cid ? null : t.dataset.cid; S.trOpen = null; S._keepScroll = true; renderMain(); return setTimeout(() => document.getElementById(`fl-${t.dataset.cid}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 40);
