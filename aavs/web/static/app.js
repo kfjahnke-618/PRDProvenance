@@ -2926,36 +2926,69 @@ function viewToggle() {
 }
 function simpleFocus(it, o) {
   const c = it.claim, f = it.finding || {}, cs = f.checks_selected || {}, checks = cs.checks || [];
-  const recs = checks.length ? checks.map((x) => `${x.status === "ok" ? plural(x.records_returned, "record") : x.status === "no_records" ? "no records" : "not completed"} from ${SRC_PHRASE[x.check] || x.check}`).join("; ") : "";
-  const unc = ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status);
-  const found = unc ? `<p><b>No Station record settles this.</b> ${h(checks.length ? `AAVS searched ${[...new Set(checks.map((x) => SRC_PHRASE[x.check] || x.check))].join(" and ")} and found nothing that bears on it.` : "None of the Station's sources can test this kind of claim.")} It stays an open question, never treated as true.</p>`
-    : (factList(it) || `<p>${h(firstSentence(f.summary) || "")}</p>`) + (f.summary ? `<details class="full-r"><summary>Read AAVS's full reasoning</summary><p>${h(f.summary)}</p></details>` : "");
-  const alts = (f.alternatives || []).slice(0, 3), opens = (f.uncertainties || []).slice(0, 2);
+  const unc = ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status), flag = isFlag(it);
+  const facts = factsOf(it), w = weigh(it);
+  const pro = facts.filter((x) => x.tone === "for"), alts = f.alternatives || [], opens = f.uncertainties || [];
+  const acc = (key, title, sub, body, openDefault) => body ? `<details class="acc" data-acc="${key}" ${(S.acc || {})[key] ?? openDefault ? "open" : ""}><summary><b>${title}</b>${sub ? `<span>${sub}</span>` : ""}${ic("down")}</summary><div class="acc-b">${body}</div></details>` : "";
+  const li = (x) => `<li>${h(x.text)}${x.ids.length ? ` <span class="fact-ids">${ic(x.check)}${x.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</li>`;
+  const vis = keyVisual(it);
   return `<div class="ins simple">
     ${viewToggle()}
     ${o.allDone ? `<div class="callout good">${ic("check")}<span>Every flag in this read has a ruling.</span><button class="btn primary sm" data-step="4">Go to release ${ic("right")}</button></div>` : ""}
     <div class="ins-head"><span class="pos">${o.fi >= 0 ? `Flag ${o.fi + 1} of ${o.flags.length}` : `Claim ${o.idx + 1} of ${o.its.length}`}</span>
       <span class="nav2"><button class="btn ghost icon sm" data-act="prev" title="Previous (k)" ${o.idx <= 0 ? "disabled" : ""}>${ic("up")}</button>
         <button class="btn ghost icon sm" data-act="next" title="Next (j)" ${o.idx >= o.its.length - 1 ? "disabled" : ""}>${ic("down")}</button></span></div>
-    <div class="sv">
-      <div class="sv-c pvs-filed"><div class="sv-k">${pv("filed")} The asset said</div><h2>${h(c.text)}</h2>
-        <span class="faint small">${h(o.doc?.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR")} ${h(o.doc?.doc_ref || "")} · line ${c.line_no} · <button class="linkbtn" data-act="doc" data-doc="${h(c.doc_id)}" data-line="${c.line_no}">see it in the document</button></span></div>
-      ${!unc && isFlag(it) ? debateCard(it) : ""}
-      <div class="sv-c pvs-aavs ${!unc && isFlag(it) ? "sv-sub" : ""}"><div class="sv-k">${pv("aavs")} ${!unc && isFlag(it) ? "Strength and sources" : "What the records show"} <span class="badge s-${o.s}">${h(label(o.s))}</span></div>${!unc && isFlag(it) ? (f.summary ? `<details class="full-r"><summary>Read AAVS's full reasoning</summary><p>${h(f.summary)}</p></details>` : "") : found}
-        ${recs ? `<p class="sv-recs">${pv("record")} <span>${h(recs)}</span></p>` : ""}
-        <div class="sv-str">${meter(strength(it), true)}${hlp("strength")}<span class="imp imp-${importance(it).lvl}">${h(importance(it).why)}</span></div>
-        ${relyNote(it)}
-        ${unc ? `<div class="unc-act"><button class="btn sm" data-act="askco" data-cid="${h(c.claim_id)}">${ic("chat")} Ask the case officer</button>${can("dispose") ? `<button class="btn sm" data-act="morevalid">Rule: more validation</button>` : ""}</div>` : ""}</div>
-      ${!unc && keyVisual(it)}
-      ${false ? `<div class="sv-c pvs-aavs"><div class="sv-k">${pv("aavs")} Why might this be? <span class="hint">weigh these before you rule</span></div>
-        <div class="why2col">${alts.length ? `<div><b class="t-ok">Innocent explanations to rule out</b><ul class="sv-alts">${alts.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}
-          ${opens.length ? `<div><b class="t-match">What would settle it</b><ul class="sv-alts">${opens.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}</div></div>` : ""}
+    ${flagStage(it, o)}
+    <div class="accs">
+      ${acc("vis", pingsOf(it).length ? "Where the phone actually was" : "The evidence at a glance", "map and timeline", vis.replace(/^<div class="sv-c sv-vis"><div class="sv-k">[\s\S]*?<\/div>/, "<div>"), true)}
+      ${!unc && flag ? acc("for", "The case for the claim", pro.length ? plural(new Set(pro.flatMap((x) => x.ids)).size, "record") : "no record supports it",
+        pro.length ? `<ul class="acc-l">${pro.map(li).join("")}</ul>` : `<p class="hint">No Station record supports this claim. See "How this could be wrong" for innocent explanations.</p>`, false) : ""}
+      ${acc("wrong", "How this could be wrong", [alts.length && plural(alts.length, "innocent explanation"), opens.length && plural(opens.length, "open question")].filter(Boolean).join(" · "),
+        alts.length || opens.length ? `<div class="why2col">${alts.length ? `<div><b class="t-ok">Innocent explanations to rule out</b><ul class="acc-l">${alts.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}${opens.length ? `<div><b class="t-match">What would settle it</b><ul class="acc-l">${opens.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}</div>` : "", false)}
+      ${f.summary ? `<details class="acc" id="sec-reason" data-acc="reason" ${(S.acc || {}).reason ? "open" : ""}><summary><b>AAVS's full reasoning</b><span>its own words</span>${ic("down")}</summary><div class="acc-b"><p class="acc-p">${h(f.summary)}</p></div></details>` : ""}
+      ${acc("how", "How AAVS checked this", plural(checks.length, "query", "queries"), checks.length ? analysisList(it) : `<p class="hint">No Station source can test this kind of claim, so AAVS ran no query.</p>`, false)}
+      ${acc("sources", "How far to rely on these sources", "", relyNote(it).replace(/<\/?details[^>]*>|<summary>[\s\S]*?<\/summary>/g, ""), false)}
     </div>
     ${askBox(it)}
-    <p class="sv-more"><button class="linkbtn" data-act="fullview" data-v="1">Show all evidence: map, records, citations, how AAVS checked ${ic("right")}</button></p>
+    <p class="sv-more"><button class="linkbtn" data-act="fullview" data-v="1">Analyst view of this claim: every record, citation and step ${ic("right")}</button></p>
     ${composer(it)}
     ${reviewFollowup(it)}
   </div>`;
+}
+// The staged area: the verdict in one line, how strong it is, and the reasons as bullets you can open.
+function flagStage(it, o) {
+  const c = it.claim, f = it.finding || {}, st = strength(it), facts = factsOf(it), unc = ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status);
+  const tier = unc ? "" : ["", "WEAK", "MODERATE", "STRONG"][st.lvl] || "";
+  const head = {
+    DISCREPANCY: [`${tier} FLAG`, st.lvl >= 3 ? "The records clearly contradict this claim" : st.lvl === 2 ? "The records contradict this claim" : "One record contradicts this claim; an innocent explanation is plausible", "disc"],
+    SIGNIFICANT_MATCH: [`${tier} FLAG`, "The records match the claim, but the match itself is a concern", "match"],
+    CORROBORATED: ["SUPPORTED", "An outside record supports this claim", "ok"],
+    UNCHECKED: ["CAN'T VERIFY", "No Station record can settle this claim", "unc"],
+    NEEDS_CLARIFICATION: ["NEEDS CLARIFYING", "Too ambiguous to check as written: ask the case officer", "unc"],
+  }[f.status] || ["", "", "unc"];
+  const reasons = facts.filter((x) => (f.status === "CORROBORATED" ? x.tone === "for" : x.tone === "against" || x.tone === "concern"));
+  const evById = Object.fromEntries((f.evidence || []).map((e) => [e.record_id, e]));
+  const bullet = (x, i) => `<details class="rs" ${i === 0 && (S.acc || {}).r0 ? "open" : ""}><summary><span class="rs-dot"></span><span class="rs-t">${h(_short(x.text, 150))}</span>${x.ids.length ? `<span class="fact-ids">${ic(x.check)}${x.ids.slice(0, 3).map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}${ic("down")}</summary>
+      <div class="rs-b"><p>${h(x.text)}</p>${x.ids.map((id) => evById[id] ? evCard(evById[id]) : "").join("")}
+        <button class="linkbtn" data-act="toreason">Read AAVS's detailed reasoning ${ic("down")}</button></div></details>`;
+  const why = unc ? `<p class="stg-none">${h(f.status === "NEEDS_CLARIFICATION" ? "AAVS held this claim back because it is ambiguous." : `AAVS searched ${[...new Set((f.checks_selected?.checks || []).map((x) => SRC_PHRASE[x.check] || x.check))].join(" and ") || "no source"} and found nothing that bears on it. It stays an open question, never treated as true.`)}</p>
+      <div class="unc-act"><button class="btn sm" data-act="askco" data-cid="${h(c.claim_id)}">${ic("chat")} Ask the case officer</button>${can("dispose") ? `<button class="btn sm" data-act="morevalid">Rule: can't tell yet</button>` : ""}</div>`
+    : reasons.length ? `<div class="stg-k">Why AAVS ${f.status === "CORROBORATED" ? "considers it supported" : "flagged it"} · click a reason for the record</div><div class="stg-rs">${reasons.slice(0, 4).map(bullet).join("")}</div>`
+    : `<p class="stg-none">${h(firstSentence(f.summary) || "")}</p>`;
+  return `<div class="stage-c t-${head[2]}">
+    <div class="stg-claim"><span class="stg-said">${pv("filed")} The asset said</span><b>“${h(c.text)}”</b>
+      <button class="linkbtn" data-act="doc" data-doc="${h(c.doc_id)}" data-line="${c.line_no}">${h(o.doc?.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR")} line ${c.line_no}</button></div>
+    <div class="stg-verdict"><span class="stg-tag">${h(head[0])}</span><h2>${h(head[1])}</h2>
+      ${unc ? "" : `<div class="stg-meter">${meter(st, false)}<span>${h(st.why)}</span>${hlp("strength")}</div>`}
+      <span class="imp imp-${importance(it).lvl}">${h(importance(it).why)}</span></div>
+    ${why}</div>`;
+}
+function analysisList(it) {
+  const checks = it.finding?.checks_selected?.checks || [], sevCls = { discrepancy: "disc", match: "match", support: "ok", info: "unc" };
+  return `${it.finding?.checks_selected?.why ? `<div class="an-plan">${pv("aavs")} <span><b>AAVS's plan:</b> ${h(it.finding.checks_selected.why)}</span></div>` : ""}
+    <ol class="an-steps">${checks.map((c, i) => `<li><span class="an-n">${i + 1}</span><div><div class="an-t">${ic(c.check)} <b>${h(SRC_NAME[c.check] || c.check)}</b> <span class="faint">· ${c.status === "ok" ? plural(c.records_returned || 0, "record") + " returned" : h(String(c.status).replace("_", " "))}</span></div>
+      <div class="an-why">${pv("aavs")} <span>${h(c.reason || "")}</span></div>
+      ${(c.signals || []).length ? `<div class="an-sig"><span>${pv("rule")} What the tool computed (code, not AI)</span>${c.signals.map((sg) => `<p class="t-${sevCls[sg.severity] || "unc"}">${h(sg.text)}</p>`).join("")}</div>` : ""}</div></li>`).join("")}</ol>`;
 }
 async function loadAsks(runId) {
   if (!can("view_packet")) return;
@@ -3226,7 +3259,17 @@ function sinceReadNote(it, w) {
     ${lastCo ? `<div class="since-f t-unc"><b>From the case officer</b> · ${h(_short(lastCo.body, 220))} <span class="hint">(a person's account: weigh it yourself; not counted as a record)</span></div>` : ""}</div>`;
 }
 // ------------------------------------------------------------------ v2: briefing view (one answer, one visual, details folded)
-document.addEventListener("toggle", (e) => { if (e.target.classList?.contains("more-fold")) { S.openDetails = e.target.open; if (e.target.open) setTimeout(() => { initLeafletMap(); }, 30); } }, true);
+document.addEventListener("toggle", (e) => {
+  const t = e.target;
+  if (t.classList?.contains("more-fold")) { S.openDetails = t.open; if (t.open) setTimeout(() => initLeafletMap(), 30); }
+  if (t.classList?.contains("acc")) { (S.acc ||= {})[t.dataset.acc] = t.open; if (t.open && t.querySelector("#ping-map")) setTimeout(() => { if (S.leafletMap) S.leafletMap.invalidateSize(); else initLeafletMap(); }, 40); }
+}, true);
+document.addEventListener("click", (e) => {
+  const t = e.target.closest?.('[data-act="toreason"]'); if (!t) return;
+  e.preventDefault(); e.stopPropagation();
+  const r = document.getElementById("sec-reason"); if (!r) return; r.open = true; (S.acc ||= {}).reason = true;
+  r.scrollIntoView({ behavior: "smooth", block: "start" }); r.classList.add("flash"); setTimeout(() => r.classList.remove("flash"), 1600);
+}, true);
 function topMapItem() {
   const its = items().filter((i) => (i.finding?.evidence || []).some((e) => e.check === "location_records"));
   return its.sort((a, b) => (isFlag(b) - isFlag(a)) || importance(b).lvl - importance(a).lvl)[0];
@@ -3513,7 +3556,7 @@ const GUIDE = [
       [".card.fboard", "Findings, grouped. Open one row to show the evidence and how AAVS reached it."]],
     say: "After checking claim by claim, AAVS reads its findings together. The phone, route and surveillance claims are one story; the promotion and access claims another. It never rates the asset; it shows what the records say, and you can open any finding to see exactly how it got there." },
   { who: "u.vo", go: "pkg-latest:3", title: "Rule on a flag", steps: [
-      [".sv-c.pvs-aavs", "The facts behind this flag, each tagged: contradicts, supports, or context."],
+      [".stage-c", "The verdict at the top: how strong the flag is, and the reasons as bullets. Click a reason to see its record."],
       ["#ruling", "Does the claim hold up against the records? Draft from the evidence, edit it, record."]],
     say: "A person makes every call. The validation officer answers one question: does the claim hold up against the records? Each answer shows how much evidence points to it. Dismissing a flag needs a second officer's agreement." },
   { who: "u.vo", go: "pkg-latest:4", title: "Release", steps: [
