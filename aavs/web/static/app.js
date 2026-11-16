@@ -401,6 +401,7 @@ async function go(view) {
     if (view === "standards" && !S.standards) S.standards = await api("/api/standards");
     if (view === "standards" && can("view_audit")) S.metrics = await api("/api/metrics").catch(() => null);
     if (view === "sources") await loadCatalog();
+    if (view === "agent") { S.agentCard = await api("/api/agent-controls"); if (!S.packages?.length) await loadPackages().catch(() => {}); }
   } catch (e) { toast(e.message, true); }
   render();
 }
@@ -489,7 +490,7 @@ function restoreFromHash() {
   const [, view, id, step] = location.hash.split("/");
   if (view === "pkg" && can("view_packet") && S.packages.some((p) => p.package_id === id)) return openPackage(id, +step || undefined);
   if (["released", "network", "audit"].includes(view) && can(`view_${view}`)) return go(view);
-  if (["packages", "followups", "standards", "sources", "brief", "flow", "story"].includes(view)) return go(view);
+  if (["packages", "followups", "standards", "sources", "brief", "flow", "story", "agent"].includes(view)) return go(view);
   if (view === "source" && id && can("view_network")) return openSource(decodeURIComponent(id));
   render();
 }
@@ -500,12 +501,12 @@ function renderTop() {
     ["home", "Home"], ["brief", "Briefing"], ["flow", "Operations"], can("view_packet") && ["packages", "Packages"],
     !can("view_packet") && !field && can("view_released") && ["released", "Released to you"],
     ["followups", `Follow-ups${waiting ? `<span class="tcount">${waiting}</span>` : ""}`],
-    can("view_network") && ["network", "Network view"], (can("view_packet") || can("view_network")) && ["sources", "Sources"], can("view_audit") && ["audit", "Audit log"],
+    can("view_network") && ["network", "Network view"], (can("view_packet") || can("view_network")) && ["sources", "Sources"], can("view_audit") && ["audit", "Audit log"], ["agent", "Agent controls"],
   ].filter(Boolean);
   const active = S.view === "pkg" ? "packages" : S.view === "source" ? "network" : S.view;
   // v2: each role keeps its two or three working tabs; everything else sits under "More".
   const role = S.session.user.role;
-  const main = { validation_officer: ["home", "packages", "network"], case_officer: ["home", "followups"], chief_of_station: ["home", "network", "audit"], cmo: ["home", "released"] }[role] || ["home"];
+  const main = { validation_officer: ["home", "packages", "network", "agent"], case_officer: ["home", "followups", "agent"], chief_of_station: ["home", "network", "audit", "agent"], cmo: ["home", "released", "agent"] }[role] || ["home"];
   const prim = tabs.filter(([v]) => main.includes(v)), more = tabs.filter(([v]) => !main.includes(v));
   const moreOn = more.some(([v]) => v === active);
   $("#nav").innerHTML = prim.map(([v, t]) => `<button class="tab ${active === v ? "on" : ""}" data-view="${v}">${t}</button>`).join("")
@@ -532,7 +533,7 @@ function renderMain() {
     if ($(".navlist")) $(".navlist").scrollTop = keepNav;
     S._keepScroll = false;
     $(".nrow.on")?.scrollIntoView({ block: "nearest" });
-  } else st.innerHTML = { released: releasedPage, network: networkPage, audit: auditPage, source: sourcePage, packages: packagesPage, followups: followupsPage, brief: briefPage, story: storyPage, flow: flowPage, standards: standardsPage, sources: sourcesPage }[S.view]();
+  } else st.innerHTML = { released: releasedPage, network: networkPage, audit: auditPage, source: sourcePage, packages: packagesPage, followups: followupsPage, brief: briefPage, story: storyPage, flow: flowPage, standards: standardsPage, sources: sourcesPage, agent: agentPage }[S.view]();
   initLeafletMap();
   initProfileMap();
   initCoMap();
@@ -2722,6 +2723,7 @@ function renderOps() {
   // v2: short status tag (full wording on hover), one counter set and the meeting countdowns; nothing else.
   bar.innerHTML = `${ds ? (ds.live ? `<div class="ops-backup live" title="${h(ds.short || "")}. ${h(ds.note || "")}">${ic("bolt")} LIVE READ</div>` : `<div class="ops-backup" title="BACKUP DEMO STATE: ${h(ds.short || "")}. ${h(ds.note || "")}">${ic("alert")} BACKUP · recorded read</div>`) : ""}
     <div class="ops-c">${cnt.map(([t, n, act]) => `<button class="ops-n ${n ? "hot" : ""}" ${act} title="${h(t)}"><b>${n}</b><span>${h(t)}</span><em class="ops-short">${h(opsShort(t))}</em></button>`).join("")}</div>
+    <button class="ops-ag" data-ag="open" title="AAVS has no access of its own: a read runs read-only, inside the compartments of the officer who starts it, and every query is logged. Click for what the agent decides, what catches it and what it can reach.">${ic("lock")}<span>AAVS agent · read-only</span></button>
     <div class="ops-r">${dl.map((d) => `<button class="ops-d ${d.hold ? "hold" : ""}" ${d.act}><span>${h(d.t)}${d.hold ? ` · <em>HOLD</em>` : ""}</span>${countdown(d.at)}</button>`).join("")}</div>`;
 }
 
@@ -3531,7 +3533,7 @@ function _short(t, n) { t = String(t || ""); return t.length > n ? t.slice(0, n 
 function scanReplayBar(r) {
   if (!S.trace || !isAI(r.mode)) return "";
   if (S.replay) return scanConsole(pkg(), null, { events: S.trace.events.map((e, i) => ({ ...e, _shown: i < S.replay.k })) }, true);
-  return `<div class="scan-bar"><span>${ic("bolt")} This read was done by AAVS with Claude in ${dur(r.duration_s)}. Every step it took is saved and can be replayed.</span>
+  return `<div class="scan-bar"><span>${ic("bolt")} This read was done by AAVS with Claude in ${dur(r.duration_s)}. Every step it took is saved and can be replayed. It ran read-only, under the access of the officer who started it. <button class="linkbtn" data-ag="open">Agent controls ${ic("right")}</button></span>
     <button class="btn sm" data-act="scan-replay">${ic("play")} Replay the scan</button></div>`;
 }
 function scanReplayStart() {
@@ -3782,6 +3784,11 @@ const GUIDE_V2 = [
   { who: "u.vo", go: "network", title: "What links the two sources", steps: [
       [".card.ci", "One package is not the whole picture: stories both sources reported, and the counterintelligence indicators for each."]],
     say: "Checking one source at a time misses the biggest risk. These two reported the same story six separate times, some after the press and in near-identical words. That could be a shared sub-source, copying the press, or a hostile service feeding both. AAVS lays out the indicators; the judgment stays human." },
+  { who: "u.vo", go: "agent", title: "Three questions about the agent", steps: [
+      ["#ag-q1", "What the agent decides: how to test a claim. Every decision about a person, a meeting or a report stays with an officer."],
+      ["#ag-q2", "What catches it when it is confidently wrong: two layers of code, three of people, with this Station's counts. And what they do not catch."],
+      ["#ag-q3", "Whose credentials: the officer who starts the read. The model identity is declared, and its reach is seven read-only sources."]],
+    say: "Three questions every agent on a sensitive system has to answer. One: what does it decide? Only how to test a claim: which sources, which window, a proposed verdict. Two: what catches it when it is confidently wrong? Code refused every citation the checks did not return, and no flag stands without a person's written ruling. We also say what this does not catch: a wrong 'supported'. Three: whose credentials? It has none. A read borrows the access of the officer who starts it, read-only, and every query is in the audit log under that officer's name. Our demo runs through a personal Claude login, the same pattern as the WIRED story, so the screen says so, and it reaches only synthetic data." },
   { who: "u.cos", go: "home", title: "The Chief of Station decides", steps: [
       [".card.mdec", "Decide each next meeting. Go stays locked while any of the asset's flags are open: postpone, or stand down."]],
     say: "This is what the whole system feeds: should we meet this asset again? The rule from the Khost attack is built in: no high-risk meeting on unresolved validation flags. AMBERLINE's earlier package still has open flags, so that meeting stays on hold." },
@@ -3941,6 +3948,85 @@ addEventListener("message", (e) => {
   if (m === "go") return guideGo();
   const btn = document.querySelector(`#guide [data-act="guide-to"][data-i="${(S.guide.i || 0) + (m === "next" ? 1 : -1)}"]`);
   if (btn && !btn.disabled) btn.click();
+});
+
+// ------------------------------------------------------------------ v3: agent authority and controls (three questions, answered from the code and the records)
+// The fixed text describes the agent as built (server: aavs/agent_card.py). Every number is counted from this deployment's own rows.
+const AG_SRC_ICON = { location_records: "location_records", transit_records: "transit_records", ci_surveillance: "ci_surveillance", imagery: "imagery", prior_reporting: "prior_reporting", cross_source: "cross_source", open_source: "open_source" };
+const agNum = (n) => Number(n || 0).toLocaleString("en-US");
+function agentPage() {
+  const A = S.agentCard; if (!A) return loading;
+  const M = A.measured, role = S.session.user.role, vo = can("view_packet");
+  const built = `<span class="ag-tag">As built</span>`, counted = `<span class="ag-tag m">Counted from the Station's records</span>`;
+  const node = (prov, t, n, sub) => `<li class="ag-n pvn-${prov}">${pv(prov)}<b>${h(t)}</b>${n != null ? `<strong>${n}</strong>` : ""}<span>${sub}</span></li>`;
+  const empty = M ? Object.values(M.by_source).reduce((a, b) => a + b.empty, 0) : 0;
+  const chain = `<ol class="ag-chain">
+    ${node("filed", "Cable and report", M ? agNum(M.reads.ai || M.reads.rules_only) : null, M ? (M.basis === "ai" ? "reads of meeting packages by AAVS with Claude" : "reads of meeting packages (rules only, no AI)") : "the case officer files each meeting")}
+    ${node("aavs", "Claims pulled out", M ? agNum(M.claims) : null, "separate, testable statements, each tied to its line")}
+    ${node("aavs", "Checks chosen", M ? agNum(M.checks_chosen) : null, M ? `of ${agNum(M.possible_checks)} possible; ${agNum(M.checks_skipped)} skipped with a written reason` : "only the sources that can test each claim")}
+    ${node("record", "Records returned", M ? agNum(M.checks_chosen - empty) : null, M ? `queries that found records; ${agNum(empty)} found none and say so` : "read-only queries, each one logged")}
+    ${node("rule", "Citations refused", M ? agNum(M.caught.dropped_citations) : null, M ? `by code, plus ${agNum(M.caught.downgraded_flags)} proposed ${M.caught.downgraded_flags === 1 ? "flag" : "flags"} with no record behind ${M.caught.downgraded_flags === 1 ? "it" : "them"} turned to Unchecked` : "code drops any citation the check did not return")}
+    ${node("you", "Flags to a person", M ? agNum(M.flags.raised) : null, M ? `${agNum(M.flags.ruled)} ruled with a written reason · ${agNum(M.flags.open)} open` : "a person rules on every flag, with a written reason")}</ol>`;
+  // 1. What the agent decides
+  const q1 = `<section class="card ag-q" id="ag-q1"><header><span class="ag-no">1</span><div><h2>What does the agent actually decide?</h2>
+      <p>Four things, all about how to test a claim. Every decision about a person, a meeting or a report stays with a named officer.</p></div>${built}</header>
+    <div class="ag-two"><div class="ag-col c-aavs"><h3>${pv("aavs")} AAVS decides</h3><ul class="ag-l">${A.decides.map((x) => `<li>${ic("check")}<span>${h(x)}</span></li>`).join("")}</ul>
+        ${M ? `<div class="ag-stats"><div><b>${agNum(M.claims)}</b><span>claims pulled out</span></div><div><b>${agNum(M.checks_chosen)}<i>/${agNum(M.possible_checks)}</i></b><span>checks chosen of those possible</span></div><div><b>${agNum(M.checks_skipped)}</b><span>skipped, each with a reason</span></div></div>` : ""}</div>
+      <div class="ag-col c-you"><h3>${pv("you", "People")} People decide</h3><table class="ag-t"><tbody>${A.never_decides.map((x) => `<tr><td>${h(x.what)}</td><td>${h(x.who)}</td></tr>`).join("")}</tbody></table></div></div>
+    ${vo ? `<footer>See it on one package: <button class="linkbtn" data-ag="worked">every choice AAVS made on the latest read, and why ${ic("right")}</button></footer>` : ""}</section>`;
+  // 2. What catches it
+  const F = M?.flags, sr = M?.second_review || {};
+  const layer = (prov, t, body, stat) => `<li class="ag-layer pvn-${prov}"><div class="ag-lh">${pv(prov, prov === "you" ? "Person" : undefined)}<b>${h(t)}</b></div><p>${body}</p>${stat ? `<div class="ag-ls">${stat}</div>` : ""}</li>`;
+  const q2 = `<section class="card ag-q" id="ag-q2"><header><span class="ag-no">2</span><div><h2>What catches it when it is confidently wrong?</h2>
+      <p>Five layers, in order. The first two are code and run on every read; the rest are people, and the system will not move without them.</p></div>${M ? counted : built}</header>
+    <ol class="ag-layers ${M ? "" : "nom"}">
+      ${layer("rule", "Code checks every citation", "A record counts only if a check AAVS ran for that claim returned it. Anything else is dropped, and a flag left with no record behind it becomes Unchecked, never a flag.",
+        M ? `<b>${agNum(M.caught.dropped_citations)}</b> citations refused · <b>${agNum(M.caught.downgraded_flags)}</b> flags turned to Unchecked` : "")}
+      ${layer("rule", "Code checks every claim against its line", "Each claim must match the line of the cable or report it came from. If AAVS's quote is not word for word, the original line is used instead.",
+        M ? `<b>${agNum(M.caught.extraction_notes)}</b> ${M.caught.extraction_notes === 1 ? "quote" : "quotes"} corrected to the original line` : "")}
+      ${layer("you", "A person rules on every flag", "The validation officer reads the evidence, the innocent explanations and what would settle it, then rules with a written reason. AAVS's recommendation is a fixed rule on evidence strength, shown as a recommendation.",
+        M ? `<b>${agNum(F.ruled)}</b> of ${agNum(F.raised)} flags ruled · in <b>${agNum(F.not_upheld)}</b> the officer did not uphold the flag (${agNum(F.by_decision.dismissed || 0)} holds up, ${agNum(F.by_decision.further_validation || 0)} can't tell yet)` : "")}
+      ${layer("you", "A second officer on every dismissal", "When the validation officer rules that a flagged claim holds up after all, the Chief of Station must agree before the next meeting can go ahead.",
+        M ? `<b>${agNum(sr.agree || 0)}</b> agreed · <b>${agNum(sr.return || 0)}</b> returned` : "")}
+      ${layer("you", "The hold rule", "No next meeting gets a Go while any flag on the asset is open or a dismissal awaits its second review. No report is disseminated until every flag on its package is ruled.",
+        M ? `<b>${agNum(F.open)}</b> ${F.open === 1 ? "flag" : "flags"} open now${F.open ? ": those meetings and reports are on hold" : ""}` : "")}</ol>
+    <div class="ag-limit">${ic("alert")}<div><b>What these layers do not catch</b>
+      <p>A claim wrongly marked <em>supported</em>. Supported claims need no ruling, and “supported” means consistent with the Station's records, not true: a well-staged deception that matches the records passes (red team finding RT-8, open by design). The press check matches on few words and can raise a false “already public” flag (RT-11). Both are stated limits, not solved problems.</p></div></div></section>`;
+  // 3. Whose credentials, what reach
+  const I = A.identity, R = A.runs_as, L = M?.logged;
+  const srcs = A.sources.map((s) => { const b = M?.by_source?.[s.key];
+    return `<div class="ag-src k-${s.kind}"><div class="ag-sh">${ic(AG_SRC_ICON[s.key] || "database")}<b>${h(s.label)}</b><span class="ag-ro">${ic("lock")} read-only</span></div>
+      <p>${h(s.scope)}</p>${b ? `<div class="ag-sn"><b>${agNum(b.queries)}</b> ${b.queries === 1 ? "query" : "queries"}${b.empty ? ` · ${agNum(b.empty)} found nothing` : ""}${b.refused ? ` · <em>${agNum(b.refused)} refused or failed</em>` : ""}${s.kind === "collection" ? ` <span class="ag-col-tag">logged as collection</span>` : ""}</div>` : (s.kind === "collection" ? `<div class="ag-sn"><span class="ag-col-tag">logged as collection</span></div>` : "")}</div>`; }).join("");
+  const q3 = `<section class="card ag-q" id="ag-q3"><header><span class="ag-no">3</span><div><h2>Whose credentials does it run under, and what can it reach?</h2>
+      <p>AAVS has no access of its own. A read borrows the access of the officer who starts it, for the length of that read.</p></div>${built}</header>
+    <div class="ag-id"><div class="ag-idc"><span class="ag-k">Reads run as</span><b>The officer who starts the read</b>
+        <p>${R.can_start ? `If you start a read now it runs as <strong>${h(R.name)}</strong>, limited to ${h(R.compartments.join(", "))}. Every query is written to the audit log under your name.` : `Your role cannot start a read. Only a validation officer can, and it then runs inside that officer's compartments, under that officer's name in the audit log.`}</p>
+        ${L ? `<div class="ag-sn"><b>${agNum(L.queries)}</b> queries in the audit log across every read, AI and rules-only (${agNum(L.collection)} as collection acts) · ${L.actors.map((a) => `${agNum(a.n)} as ${h(a.name)}`).join(", ") || "none yet"} · <b>${agNum(L.denied)}</b> refused ${L.denied === 1 ? "request" : "requests"}${can("view_audit") ? ` · <button class="linkbtn" data-view="audit">Open the audit log ${ic("right")}</button>` : ""}</div>` : ""}</div>
+      <div class="ag-idc ${I.personal_login ? "warn" : ""}"><span class="ag-k">The model</span><b>${h(I.now)}</b>
+        <p>${I.personal_login ? `A personal login on a work system is the pattern WIRED reported on 29 October 2026. Here it is declared on screen, reaches synthetic data only, and is locked down: no shell, no files, no web, no personal settings, nothing but the seven checks. Fielding would use the organisation's own account.`
+          : I.mode === "offline" ? `No AI is configured on this instance: reads follow fixed rules. Reads already stored keep the identity that made them.` : `The organisation's own account. The model is called with the seven checks and nothing else.`}</p>
+        ${M ? `<div class="ag-sn">Stored reads: ${Object.entries(M.reads.by_mode).map(([m, n]) => `<b>${agNum(n)}</b> ${h(m === "offline" ? "rules only" : m === "claude_code" ? "Claude, personal login" : "Claude, organisation key")}`).join(" · ")}</div>` : ""}</div></div>
+    <div class="ag-two reach"><div><h3 class="t-ok">${ic("check")} Can reach: seven sources, read-only</h3><div class="ag-srcs">${srcs}</div>
+        <p class="ag-note">Location and transit queries run only inside the claim's own time window, and a location query wider than ${h(String(I.max_location_window_h))} hours is refused. A read stops after ${h(String(I.max_turns))} model turns.</p></div>
+      <div><h3 class="t-disc">${ic("lock")} Cannot reach</h3><ul class="ag-l no">${A.cannot_reach.map((x) => `<li>${ic("lock")}<span>${h(x)}</span></li>`).join("")}</ul></div></div></section>`;
+  return `<div class="page ag">
+    <div class="ag-head"><span class="eyebrow">AAVS agent · authority and controls</span><h1>What the agent may do, and what stops it</h1>
+      <p>Three questions any AI agent on a sensitive system has to answer. The descriptions state what the code does; the numbers are counted from this Station's stored reads, rulings and audit log${M ? "" : " and are shown to validation officers and the Chief of Station"}.</p>
+      <nav class="ag-jump"><button data-ag="jump" data-to="ag-q1"><i>1</i>What it decides</button><button data-ag="jump" data-to="ag-q2"><i>2</i>What catches it</button><button data-ag="jump" data-to="ag-q3"><i>3</i>Whose access, what reach</button></nav></div>
+    <div class="card ag-flow"><div class="ag-fh"><b>One read, start to finish</b><span>who acts at each step${M ? ` · totals across ${agNum(M.reads.ai || M.reads.rules_only)} ${M.basis === "ai" ? "reads by AAVS with Claude" : "rules-only reads"}` : ""}</span></div>${chain}
+      ${M && M.basis !== "ai" ? `<p class="ag-note">No AI read is stored on this instance, so these totals come from rules-only reads.</p>` : ""}</div>
+    ${q1}${q2}${q3}
+    <p class="ag-foot">All assets, records and reports are synthetic. AAVS gives no score or label to any asset: it tests claims against records and hands every flag to a person.</p></div>`;
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest?.("[data-ag]"); if (!t) return;
+  if (t.dataset.ag === "jump") return document.getElementById(t.dataset.to)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (t.dataset.ag === "open") return go("agent");
+  if (t.dataset.ag === "worked") {
+    const p = (S.packages || []).filter((x) => x.latest).sort((a, b) => String(b.meeting_date).localeCompare(String(a.meeting_date)))[0];
+    if (!p) return toast("No package has been read yet.", true);
+    return openPackage(p.package_id, 2).then(() => { const d = $(".more-fold"); if (d) { d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); } });
+  }
 });
 
 $("#stage").innerHTML = loading;
