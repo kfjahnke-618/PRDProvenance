@@ -1303,6 +1303,7 @@ function chiefHome() {
   return `<div class="page">${hello()}
     ${meetingDecisionPanel()}
     ${countersignPanel()}
+    ${oversightStrip()}
     <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
     <div class="atiles">${tile(myAssets().length, "sources", "", `data-act="jump" data-to="master"`)}${tile(pk.length, "meeting packages", "", `data-act="jump" data-to="master"`)}
       ${tile(rel.length, "rulings released to you", "", `data-view="released"`)}${tile(pairs.length, "repeated alignments", "match", `data-view="network"`)}
@@ -3187,12 +3188,36 @@ function meetingDecisionPanel() {
     return `<div class="md-row ${hold ? "md-hold" : "md-ready"}">
       <div class="pm-who">${assetBadge(m.asset_id, 34)}<div><b>${h(srcName(m.asset_id))}</b><span>${when}</span></div>${countdown(meetingAt(m), hold ? null : "ok")}</div>
       <div class="md-state"><span class="md-tag ${hold ? "t-disc" : "t-ok"}">${hold ? "HOLD" : "Validation complete"}</span><span>${hold ? h(why) : "Every flag ruled and every dismissal reviewed. The decision is yours."}</span>
-        ${rulingLine(m)}
         ${d ? `<span class="md-last">${ic("check")} Your decision: <b>${h(d.label)}</b>${d.note ? ` · “${h(d.note)}”` : ""} <span class="faint">${h(fmtDate(d.decided_at))}</span></span>` : ""}</div>
       <div class="md-act"><input id="cmdnote-${h(m.package_id)}" class="md-note" placeholder="Conditions or reason (e.g. new site, extra countersurveillance)">
-        <div class="md-btns">${b("go", "primary", hold, hold ? "Not while validation is open (PRD 3.1)" : "Authorize the meeting as planned")}${b("go_conditions", "", hold, hold ? "Not while validation is open (PRD 3.1)" : "Authorize with conditions you write")}${b("postpone", "", false, "Delay until validation is finished")}${b("stand_down", "danger", false, "Cancel the meeting")}</div></div></div>`;
+        <div class="md-btns">${b("go", "primary", hold, hold ? "Not while validation is open (PRD 3.1)" : "Authorize the meeting as planned")}${b("go_conditions", "", hold, hold ? "Not while validation is open (PRD 3.1)" : "Authorize with conditions you write")}${b("postpone", "", false, "Delay until validation is finished")}${b("stand_down", "danger", false, "Cancel the meeting")}</div>
+        ${hold ? `<span class="md-lock">${ic("lock")} Go unlocks when every flag is ruled and every dismissal has its second review.</span>` : ""}</div>
+      ${validationTrack(m, hold)}</div>`;
   }).join("");
   return `<div class="card panel mdec"><div class="panel-h"><b>${ic("shield")} Your decision: the next meetings ${hlp("meetdec")}</b><span class="hint">Everything AAVS and the validation officer did leads here</span></div>${rows}</div>`;
+}
+// The asset's meetings in order: which are validated (with the rulings), which still have open flags, then the meeting to decide.
+function validationTrack(m, hold) {
+  const r = m.ruled || {}, open = new Set(m.packages_open || []), dates = [...new Set([...Object.keys(r), ...open])].sort();
+  if (!dates.length) return "";
+  const d2 = (x) => fmtDate(x).replace(/ 2026$/, "");
+  const node = (x) => { const c = r[x] || {}, isOpen = open.has(x);
+    const parts = [c.confirmed && `${c.confirmed} doesn't hold up`, c.further_validation && `${c.further_validation} can't tell yet`, c.dismissed && `${c.dismissed} holds up`].filter(Boolean);
+    return `<li class="vk-n ${isOpen ? "open" : "done"}"><i>${isOpen ? "" : ic("check")}</i><b>${h(d2(x))}</b><span>${isOpen ? `Flags still open${parts.length ? ` · ruled so far: ${h(parts.join(" · "))}` : ""}` : h(parts.join(" · ") || "Validated")}</span></li>`; };
+  return `<div class="vk"><span class="vk-k">Validation of this asset's meetings</span><ol class="vk-l">${dates.map(node).join("")}
+      <li class="vk-n vk-next ${hold ? "vk-hold" : "vk-ready"}"><i>${ic(hold ? "lock" : "right")}</i><b>${h(d2(m.date))}</b><span>Next meeting · ${hold ? "on hold" : "validation complete"}</span></li></ol></div>`;
+}
+// Chief of Station: the oversight that sits behind the decisions, each one click from its page.
+function oversightStrip() {
+  const pairs = (S.network?.pairs || []).filter((p) => p.count >= 2), audit = S.audit || [];
+  const pulls = audit.filter((x) => x.action.startsWith("collection:")).length, denials = audit.filter((x) => x.outcome === "denied" || x.action.startsWith("denied")).length;
+  const top = pairs.slice().sort((a, b) => b.count - a.count)[0];
+  const t = (n, title, sub, attr, tone) => `<button class="ov-t ${tone || ""}" ${attr}><b>${n}</b><span class="ov-tt">${title}</span><span class="ov-s">${sub}</span><em>${ic("right")}</em></button>`;
+  return `<div class="cos-over"><div class="eyebrow">Behind these decisions</div><div class="ov-g">
+    ${t(top ? top.count : 0, top ? `stories reported by both ${top.sources.map((x) => h(srcName(x))).join(" and ")}` : "stories reported by two sources", "Shared stories, near-identical wording and the counterintelligence indicators", `data-view="network"`, top ? "warn" : "")}
+    ${t(pulls, "location and transit pulls", "Each one logged as a collection act, with the claim and the reason", `data-view="audit"`)}
+    ${t(denials, denials === 1 ? "refused request" : "refused requests", "Attempts outside a role or a compartment, all recorded", `data-view="audit"`, denials ? "warn" : "")}
+    ${t(ic("lock"), "AAVS agent: read-only", "What it decides, what catches it, whose access it runs under", `data-ag="open"`, "ag")}</div></div>`;
 }
 // One line on what the validation officer ruled at the most recent meeting, so the decision visibly follows from it.
 function rulingLine(m) {

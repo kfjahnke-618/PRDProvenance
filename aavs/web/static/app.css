@@ -1977,3 +1977,28 @@ body.cmd .fl-alt .btn { text-transform: none; letter-spacing: 0; font: 500 12px/
 /* map on the dark basemap: brighter claimed-place rings and readable labels */
 .map-dark { background: #1b1d21; } .map-dark .leaflet-tile-pane { filter: brightness(1.15); }
 .map-dark path.leaflet-interactive[stroke="#2f54eb"] { stroke: #6ea8ff; }
+
+/* ================================================================== v3: Chief of Station: validation track on each meeting, oversight tiles */
+.md-lock { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; } .md-lock svg { width: 12px; height: 12px; flex: none; }
+.vk { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 8px; }
+.vk-k { font: 700 10.5px/1 var(--tech, var(--mono)); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.vk-l { list-style: none; margin: 0; padding: 0; display: flex; gap: 0; align-items: stretch; flex-wrap: wrap; row-gap: 8px; }
+.vk-n { position: relative; flex: 1 1 150px; min-width: 0; display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 8px; row-gap: 1px; padding-right: 18px; align-content: start; }
+.vk-n::before { content: ""; position: absolute; left: 22px; right: 0; top: 10px; height: 1px; background: var(--line); }
+.vk-n:last-child::before { display: none; }
+.vk-n > i { grid-row: 1 / 3; width: 21px; height: 21px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--ok); color: var(--ok); background: var(--bg); position: relative; z-index: 1; }
+.vk-n > i svg { width: 12px; height: 12px; }
+.vk-n.open > i { border-color: var(--disc); background: radial-gradient(circle, var(--disc) 0 4px, var(--bg) 4.5px); }
+.vk-n.vk-next > i { border-color: var(--accent); color: var(--accent); } .vk-n.vk-next.vk-hold > i { border-color: var(--disc); color: var(--disc); }
+.vk-n > b { font-size: 13px; background: var(--bg); justify-self: start; padding-right: 8px; position: relative; z-index: 1; line-height: 21px; }
+.vk-n > span { grid-column: 2; font-size: 12px; color: var(--muted); line-height: 1.4; } .vk-n.open > span { color: var(--disc); } .vk-n.vk-next.vk-hold > span { color: var(--disc); font-weight: 600; }
+body.cmd .vk-n > i, body.cmd .vk-n > b { background: #0b1322; } body.cmd .vk-n.open > i { background: radial-gradient(circle, var(--disc) 0 4px, #0b1322 4.5px); }
+.cos-over { display: grid; gap: 8px; margin-top: 6px; }
+.ov-g { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.ov-t { position: relative; text-align: left; display: grid; gap: 3px; align-content: start; padding: 14px 34px 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); cursor: pointer; font-family: var(--sans); }
+.ov-t:hover { border-color: var(--accent); background: var(--accent-soft); }
+.ov-t > b { font: 700 26px/1 var(--sans); letter-spacing: -.02em; font-variant-numeric: tabular-nums; } .ov-t > b svg { width: 24px; height: 24px; }
+.ov-t.warn > b { color: var(--match); } .ov-t.ag > b { color: var(--pv-aavs); }
+.ov-tt { font-size: 13.5px; font-weight: 600; line-height: 1.3; margin-top: 4px; } .ov-s { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.ov-t > em { position: absolute; right: 12px; top: 14px; color: var(--faint); } .ov-t > em svg { width: 14px; height: 14px; } .ov-t:hover > em { color: var(--accent); }
+@media (max-width: 1000px) { .ov-g { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
