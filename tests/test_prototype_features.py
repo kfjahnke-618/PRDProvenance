@@ -291,3 +291,15 @@ def test_agent_controls_answer_the_three_questions_and_keep_counts_from_field_ro
         assert f["measured"] is None and len(f["sources"]) == 7 and f["runs_as"]["can_start"] is False
     client.delete("/api/session")
     assert client.get("/api/agent-controls").status_code == 401
+
+
+def test_audit_log_keeps_collection_acts_however_many_views_follow(client):
+    """Oversight counts must not fall as routine views pile up: the log is returned whole, never just its newest rows."""
+    from aavs import audit
+    as_user(client, "u.cos")
+    before = sum(1 for r in client.get("/api/audit").get_json() if r["action"].startswith("collection:"))
+    assert before > 0
+    for _ in range(1600):
+        audit.log("u.cos", "view_released", {}, asset_id="A-017")
+    after = sum(1 for r in client.get("/api/audit").get_json() if r["action"].startswith("collection:"))
+    assert after == before

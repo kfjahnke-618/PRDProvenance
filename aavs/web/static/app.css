@@ -2087,3 +2087,4 @@ body.focus .page.std > .card.panel:not(.premeet):not(.mdec):not(.cspanel):not(.d
 body .banner, body.pre .banner, body.cmd .banner { position: relative; z-index: 70; }
 .prestory { padding-top: 50px; }
 body.cmd .prestory h1 { font-family: var(--sans); letter-spacing: -.02em; font-weight: 700; }
+body.cmd .pm-state { font-family: var(--tech); letter-spacing: .16em; font-weight: 700; }

@@ -621,7 +621,9 @@ def api_source(user, source_id):
 @api
 def api_audit(user):
     access.require(user, "view_audit")
-    rows = [r for r in audit.entries(1500) if r["asset_id"] is None or r["asset_id"] in user["compartments"]]
+    # The whole log, not the newest 1,500 rows: page views alone pushed the reads' location pulls out of the window,
+    # and the oversight counts (location pulls, refusals) then dropped to zero.
+    rows = [r for r in audit.entries(100000) if r["asset_id"] is None or r["asset_id"] in user["compartments"]]
     # PROTOTYPE: add readable names and package links so the log can be shown in plain language.
     with app_tx() as c:
         users = {u["user_id"]: u for u in c.execute("SELECT user_id, name, role FROM users").fetchall()}

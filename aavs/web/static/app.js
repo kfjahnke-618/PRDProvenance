@@ -1281,6 +1281,7 @@ function officerHome(ci) {
     <div class="dash-cols"><div class="card panel"><div class="panel-h"><b>Your queue</b><span class="hint">Most urgent first</span></div>
         ${q.length ? q.join("") : `<div class="empty">${ic("check")}<b>Nothing waiting on you.</b><span>New packages, flags to rule on and replies from the field appear here.</span></div>`}</div>
       <div class="dash-side">${ciPanel}<div class="card panel"><div class="panel-h"><b>Sources you cover</b></div>${assets}</div></div></div>
+    ${oversightStrip("Beyond the single package")}
     ${standardsLink()}</div>`;
 }
 function chiefHome() {
@@ -3225,12 +3226,12 @@ function validationTrack(m, hold) {
       <li class="vk-n vk-next ${hold ? "vk-hold" : "vk-ready"}"><i>${ic(hold ? "lock" : "right")}</i><b>${h(d2(m.date))}</b><span>Next meeting · ${hold ? "on hold" : "validation complete"}</span></li></ol></div>`;
 }
 // Chief of Station: the oversight that sits behind the decisions, each one click from its page.
-function oversightStrip() {
+function oversightStrip(title) {
   const pairs = (S.network?.pairs || []).filter((p) => p.count >= 2), audit = S.audit || [];
   const pulls = audit.filter((x) => x.action.startsWith("collection:")).length, denials = audit.filter((x) => x.outcome === "denied" || x.action.startsWith("denied")).length;
   const top = pairs.slice().sort((a, b) => b.count - a.count)[0];
   const t = (n, title, sub, attr, tone) => `<button class="ov-t ${tone || ""}" ${attr}><b>${n}</b><span class="ov-tt">${title}</span><span class="ov-s">${sub}</span><em>${ic("right")}</em></button>`;
-  return `<div class="cos-over"><div class="eyebrow">Behind these decisions</div><div class="ov-g">
+  return `<div class="cos-over"><div class="eyebrow">${h(title || "Behind these decisions")}</div><div class="ov-g">
     ${t(top ? top.count : 0, top ? `stories reported by both ${top.sources.map((x) => h(srcName(x))).join(" and ")}` : "stories reported by two sources", "Shared stories, near-identical wording and the counterintelligence indicators", `data-view="network"`, top ? "warn" : "")}
     ${t(pulls, "location and transit pulls", "Each one logged as a collection act, with the claim and the reason", `data-view="audit"`)}
     ${t(denials, denials === 1 ? "refused request" : "refused requests", "Attempts outside a role or a compartment, all recorded", `data-view="audit"`, denials ? "warn" : "")}
