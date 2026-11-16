@@ -96,11 +96,17 @@ def next_meetings(user):
                         "read": bool(r["run_id"]), "open_flags": open_flags, "discrepancies": disc,
                         "awaiting_second_review": awaiting, "returned_by_chief": returned,
                         "decision": command_latest(c, "meeting", r["package_id"])})
-    # Only the latest cable's plan for each asset is current.
+    # Only the latest cable's plan for each asset is current; open work counts across ALL of that asset's packages.
     latest = {}
     for m in out:
         if m["asset_id"] not in latest or m["from_meeting"] > latest[m["asset_id"]]["from_meeting"]:
             latest[m["asset_id"]] = m
+    from .command import asset_open_state
+    with app_tx() as c:
+        for m in latest.values():
+            t = asset_open_state(c, m["asset_id"])
+            m.update(open_flags=t["open_flags"], awaiting_second_review=t["awaiting"], returned_by_chief=t["returned"],
+                     read=m["read"] and t["read"], packages_open=t["packages_open"])
     return sorted(latest.values(), key=lambda m: (m["date"] or "9999"))
 
 

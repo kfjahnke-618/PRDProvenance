@@ -41,7 +41,34 @@ def latest(c, kind, package_id):
     return r
 
 
+def asset_open_state(c, asset_id):
+    """Open validation work across ALL of an asset's packages (latest read of each): a meeting stays on HOLD while any
+    earlier package still has an unruled flag or a dismissal awaiting second review, not only the newest one."""
+    tot = {"read": True, "open_flags": 0, "awaiting": 0, "returned": 0, "packages_open": []}
+    from .review import second_review_state
+    for p in c.execute("SELECT package_id, meeting_date FROM packages WHERE asset_id=? ORDER BY meeting_date", (asset_id,)).fetchall():
+        run = c.execute("SELECT run_id FROM runs WHERE package_id=? AND status='complete' ORDER BY started_at DESC, rowid DESC LIMIT 1",
+                        (p["package_id"],)).fetchone()
+        if not run:
+            tot["read"] = False
+            tot["packages_open"].append(p["meeting_date"])
+            continue
+        ids = [x["finding_id"] for x in c.execute("SELECT finding_id FROM findings WHERE run_id=? AND is_flag=1", (run["run_id"],))]
+        o = sum(1 for i in ids if not c.execute("SELECT 1 FROM dispositions WHERE finding_id=?", (i,)).fetchone())
+        states = [second_review_state(c, i) for i in ids]
+        tot["open_flags"] += o
+        tot["awaiting"] += states.count("pending")
+        tot["returned"] += states.count("returned")
+        if o or states.count("pending") or states.count("returned"):
+            tot["packages_open"].append(p["meeting_date"])
+    return tot
+
+
 def _open_state(c, package_id):
+    p = c.execute("SELECT asset_id FROM packages WHERE package_id=?", (package_id,)).fetchone()
+    if p:
+        t = asset_open_state(c, p["asset_id"])
+        return {"read": t["read"], "open_flags": t["open_flags"], "awaiting": t["awaiting"] + t["returned"]}
     run = c.execute("SELECT run_id FROM runs WHERE package_id=? AND status='complete' ORDER BY started_at DESC, rowid DESC LIMIT 1",
                     (package_id,)).fetchone()
     if not run:

@@ -66,6 +66,11 @@ def test_RT5_junk_and_copied_reasons_are_refused(c):
 
 def test_RT5_dismissed_flag_holds_the_meeting_until_a_second_officer_agrees(c):
     login(c, "u.vo")
+    # v2: a meeting is held while ANY of the asset's packages has unruled flags, so rule TINDERBOX's earlier packages first.
+    for older in ("PKG-2026-1002", "PKG-2026-1023"):
+        for f in flags(c, older):
+            assert c.post(f"/api/findings/{f['finding_id']}/disposition", json={"decision": "confirmed", "release_to": ["case_officer"],
+                          "rationale": f"Earlier package {older[-4:]}, claim {f['finding_id'][-4:]}: the records contradict this account."}).status_code == 200
     fs = flags(c, "PKG-2026-1106")                                           # TINDERBOX, next meeting 20 Nov
     disc = next(f for f in fs if f["status"] == "DISCREPANCY")
     for f in fs:

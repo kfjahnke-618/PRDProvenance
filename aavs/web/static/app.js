@@ -13,10 +13,11 @@ const S = {
 };
 const ORDER = ["DISCREPANCY", "SIGNIFICANT_MATCH", "NEEDS_CLARIFICATION", "UNCHECKED", "CORROBORATED"];
 const FLAGS = new Set(["DISCREPANCY", "SIGNIFICANT_MATCH"]);
-const STEPS = ["Intake", "AAVS assessment", "Review", "Release"];
+const STEPS = ["Intake", "AAVS findings", "Review", "Release"];
 const DECISION_SHORT = { confirmed: "Doesn't hold up", dismissed: "Holds up", further_validation: "Can't tell yet" };
 // The ruling answers one question about the CLAIM (never "is the asset lying"). For a match that is itself a worry, the question is whether it is a real concern.
-const rulingLabel = (dec, status) => status === "SIGNIFICANT_MATCH" ? ({ confirmed: "Real concern", dismissed: "Not a concern", further_validation: "Can't tell yet" })[dec] || dec
+const rulingLabel = (dec, status, kind) => kind === "public" ? ({ confirmed: "Not unique reporting", dismissed: "Unique after all", further_validation: "Can't tell yet" })[dec] || dec
+  : status === "SIGNIFICANT_MATCH" ? ({ confirmed: "Real concern", dismissed: "Not a concern", further_validation: "Can't tell yet" })[dec] || dec
   : ({ confirmed: "Claim doesn't hold up", dismissed: "Claim holds up", further_validation: "Can't tell yet" })[dec] || dec;
 const CHECK_LABEL = { location_records: "Location records", open_source: "Open-source press", prior_reporting: "Asset's prior reporting",
   cross_source: "Other sources", ci_surveillance: "CI surveillance", transit_records: "Transit card records", imagery: "Station imagery" };
@@ -587,10 +588,13 @@ function packageView() {
   ];
   const done = [true, !!run && !p.running, !!run && !open.length, !!run && !open.length && released.length > 0];
   const avail = [true, !!run || !!p.running, !!run, !!run];
-  const stepper = STEPS.map((t, i) => `
-    <button class="step ${S.step === i + 1 ? "on" : ""} ${done[i] ? "done" : ""}" data-step="${i + 1}" ${avail[i] ? "" : "disabled"}>
-      <span class="num">${done[i] ? ic("check") : i + 1}</span><span class="st-t"><b>${t}</b><span>${h(subs[i])}</span></span></button>`).join('<span class="conn"></span>');
-  const body = S.step === 1 ? stepIntake(p) : S.step === 2 ? stepRead(p) : S.step === 3 ? stepReview() : stepRelease();
+  subs[1] = p.running ? "Reading…" : !run ? "Not started" : flags.length ? `${plural(its.length, "claim")} · ${flags.length - open.length} of ${flags.length} flags ruled` : `${plural(its.length, "claim")} · no flags`;
+  done[1] = !!run && !p.running && !open.length;
+  const onFind = S.step === 2 || (S.step === 3 && S.triage !== false);
+  const stepper = STEPS.map((t, i) => i === 2 ? null : `
+    <button class="step ${(i === 1 ? S.step === 2 || S.step === 3 : S.step === i + 1) ? "on" : ""} ${done[i] ? "done" : ""}" data-step="${i + 1}" ${avail[i] ? "" : "disabled"}>
+      <span class="num">${done[i] ? ic("check") : i === 3 ? 3 : i + 1}</span><span class="st-t"><b>${t}</b><span>${h(subs[i])}</span></span></button>`).filter(Boolean).join('<span class="conn"></span>');
+  const body = S.step === 1 ? stepIntake(p) : S.step === 2 || (S.step === 3 && S.triage !== false) ? stepRead(p) : S.step === 3 ? stepReview() : stepRelease();
   return `<div class="pkgview">
     <div class="pkg-head"><div class="ph-row"><button class="crumb" data-view="packages">${ic("back")} Packages</button>
         <h1>${h(p.cryptonym || p.asset_id)} · ${h(fmtDate(p.meeting_date))}</h1><span class="mono ph-id hide-sm">${h(p.package_id)}</span>
@@ -640,6 +644,7 @@ function stepRead(p) {
   }
   if (!S.run) return `<div class="col-wrap slim"><div class="card emptycard"><h3>No validation read yet</h3><p>Start one from Intake.</p><button class="btn" data-step="1">Go to Intake</button></div></div>`;
   const r = S.run.run, its = items();
+  if (!S.replay || true) return findingsPage(p, r);
   const counts = {}; its.forEach((i) => (counts[i.finding?.status] = (counts[i.finding?.status] || 0) + 1));
   const checks = its.reduce((a, i) => a + (i.finding?.checks_selected?.checks?.length || 0), 0);
   const flags = its.filter(isFlag).length, open = openFlags().length;
@@ -825,7 +830,8 @@ function pingMap(pings, it) {
   const claimedNames = it.claim.places || [];
   const norm = (x) => String(x).toLowerCase().split(" (")[0].trim();
   const match = (pl, c) => { const a = norm(pl.name), b = norm(c); return a.includes(b) || b.includes(a); };
-  const isClaimed = (pl) => claimedNames.some((c) => match(pl, c));
+  const atHome = /\b(home|residence)\b/i.test(it.claim.text || "");
+  const isClaimed = (pl) => claimedNames.some((c) => match(pl, c)) || (atHome && /residence/i.test(pl.name));
   const named = new Set(pings.map((p) => p.record.nearest_place));
   const show = places.filter((pl) => named.has(pl.name) || isClaimed(pl));
   const route = claimedNames.map((c) => places.find((pl) => match(pl, c))).filter(Boolean)
@@ -1456,7 +1462,7 @@ function coReportingPanel() {
   const nextStep = nx ? `<li class="co-step next"><span class="co-node">${ic("play")}</span><b>${h(fmtDate(nx.date).replace(/ \d{4}$/, ""))}</b>
       <span class="co-chip">Next meeting · in ${days} day${days === 1 ? "" : "s"}</span></li>` : "";
   const tot = {}; ms.forEach((m) => Object.entries(m.released).forEach(([k, v]) => (tot[k] = (tot[k] || 0) + v)));
-  const all = Object.values(tot).reduce((a, b) => a + b, 0), DCOL = { confirmed: "#067647", dismissed: "#64748b" };
+  const all = Object.values(tot).reduce((a, b) => a + b, 0), DCOL = { confirmed: "#e5484d", dismissed: "#2fb37a", further_validation: "#e6a23c" };
   return `<div class="card panel co-rep"><div class="panel-h"><b>${ic("checklist")} My reporting</b><span class="hint">From your own cables and the rulings released to you</span></div>
     <div class="co-tiles">${tile(waitingYou, "waiting on you", waitingYou ? "hot" : "", `data-view="followups"`)}${tile(released, "rulings released to you", "", `data-act="jump" data-to="feedback"`)}
       ${tile(withStation, `meeting${withStation === 1 ? "" : "s"} with the station`, "", "")}${tile(nx ? fmtDate(nx.date).replace(/ \d{4}$/, "") : "—", nx ? `next meeting · in ${days} day${days === 1 ? "" : "s"}${nx.site ? " · " + h(nx.site) : ""}` : "no next meeting set", nx && days <= 3 ? "soon" : "", "")}</div>
@@ -2276,6 +2282,7 @@ document.addEventListener("click", async (e) => {
     case "trdetail": S.triage = false; S.fullView = false; return selectClaim(t.dataset.cid);
     case "tropen": S.trOpen = S.trOpen?.cid === t.dataset.cid && S.trOpen?.dec === t.dataset.tdec ? null : { cid: t.dataset.cid, dec: t.dataset.tdec }; S._keepScroll = true; renderMain(); return setTimeout(() => $(`#trr-${t.dataset.cid}`)?.focus(), 30);
     case "trrecord": return triageRecord(t.dataset.cid);
+    case "fopen": S.fOpen = S.fOpen === t.dataset.cid ? null : t.dataset.cid; S.trOpen = null; S._keepScroll = true; renderMain(); return setTimeout(() => document.getElementById(`fl-${t.dataset.cid}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 40);
     case "prestory": return preStory();
     case "docpreview": return docPreview(t.dataset.pid);
     case "dpclose": return closeOverlays();
@@ -2380,7 +2387,7 @@ function modeChip(m) {
     : `<span class="mode-chip rules" title="Rules-only backup read: no AI was used">Rules-only read</span>`;
 }
 function readStamp(r, nClaims, nChecks) {
-  if (isAI(r.mode)) return `<div class="stamp ai">${ic("bolt")}<div><b>Read by AAVS using Claude · ${h(fmtDate(r.started_at))}, ${fmtTime(r.started_at)}</b>
+  if (isAI(r.mode)) return `<div class="stamp ai">${ic("bolt")}<div><b>Read by AAVS using Claude</b>
       <span>${dur(r.duration_s)} · pulled out ${plural(nClaims, "claim")} · chose and ran ${plural(nChecks, "check")} · wrote a finding for every claim. The work log below shows each decision it made.</span></div></div>`;
   return `<div class="stamp rules">${ic("info")}<div><b>Rules-only read: no AI was used</b>
       <span>AAVS's backup mode for when Claude is unavailable: fixed rules, no reasoning, done in under a second.${can("run_validation") ? " Open “Run again” at the bottom of this page and pick Claude to watch AAVS plan, check and decide." : ""}</span></div></div>`;
@@ -2462,7 +2469,7 @@ function handoff(it) {
 // Role-aware and compartment-aware. Case Officers and the CMO get the setting, their own part, and only what they
 // already know from documents they filed or hold. Other sources' reporting and doubts about the assets go to the
 // Validation / CI Officer and the Chief of Station, and only for assets in their compartments.
-const BRIEF_DATE = "17 November 2026";
+const BRIEF_DATE = "18 November 2026";
 const BRIEF_ASSETS = {
   "A-017": { name: "GS/AMBERLINE", job: "Clerk in the consular registry, Embassy of the Russian Federation, Prague", recruited: "4 November 2025",
     meets: "About every two weeks at the safe house SH-VINOHRADY (Mánesova street), after a walking and tram route.",
@@ -2484,6 +2491,7 @@ const BRIEF_TIMELINE = [
   { d: "2 Oct", a: ["A-022"], t: "TINDERBOX reports Gromov staying and a cut of twelve diplomatic positions." },
   { d: "2–3 Oct", a: [], t: "Czech and English press report that the embassy is to shed twelve diplomats." },
   { d: "9–11 Oct", a: [], t: "GS/HALYARD (a third Station asset) reports the consular archive is moving to Karlovy Vary. Czech liaison reports Gromov has been recalled to Moscow." },
+  { d: "10 Oct", a: ["A-022"], t: "TINDERBOX passes word of the archive move between meetings." },
   { d: "13 Oct", a: ["A-017"], t: "AMBERLINE says they were promoted to deputy head of the registry and now sign the classified cable log. Reports the twelve-position cut, the archive move, Gromov staying and two cyber specialists arriving. Asks for a pay rise." },
   { d: "21 Oct", a: [], t: "The archive move appears in the Czech press as unconfirmed." },
   { d: "23 Oct", a: ["A-022"], t: "TINDERBOX reports the archive move and brings a list of mission vehicle plates without being asked." },
@@ -2853,7 +2861,7 @@ function flowPage() {
 // The sentence that says what the records show, skipping a restatement of the asset's own words.
 const firstSentence = (t) => {
   const ss = String(t || "").replace(/\s+/g, " ").match(/[^.!?]+(?:[.!?](?=\s|$)|$)/g) || [];
-  const restates = /^\s*(the )?(asset|source)( now)? (says|said|stated|reported|named|claims|attributes|describes)\b/i;
+  const restates = /^\s*((the )?(asset|source)( now)? (says|said|stated|reported|named|claims|attributes|describes)\b|(the )?(current |this )?(report|cable|fir|claim|document)s? (says|said|states|stated|reports|claims)\b)/i;
   return (ss.find((x) => !restates.test(x) && x.trim().length > 25) || ss[0] || "").trim();
 };
 function assessmentPanel(r) {
@@ -2961,11 +2969,18 @@ function simpleFocus(it, o) {
   </div>`;
 }
 // The staged area: the verdict in one line, how strong it is, and the reasons as bullets you can open.
+// What kind of flag: already public (press/other source first), a real contradiction, or a worrying match.
+function flagKind(it) {
+  const f = it.finding || {}, sig = (f.checks_selected?.checks || []).flatMap((c) => c.signals || []).filter((s) => s.severity !== "info").map((s) => s.type);
+  if (f.status === "DISCREPANCY" && sig.includes("published_before_report") && !sig.some((t) => /device_away|surveillance_observed|card_used_elsewhere|imagery_shows_no/.test(t))) return "public";
+  return f.status === "SIGNIFICANT_MATCH" ? "concern" : "contra";
+}
 function flagStage(it, o) {
   const c = it.claim, f = it.finding || {}, st = strength(it), facts = factsOf(it), unc = ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status);
   const tier = unc ? "" : ["", "WEAK", "MODERATE", "STRONG"][st.lvl] || "";
   const head = {
-    DISCREPANCY: [`${tier} FLAG`, st.lvl >= 3 ? "The records clearly contradict this claim" : st.lvl === 2 ? "The records contradict this claim" : "One record contradicts this claim; an innocent explanation is plausible", "disc"],
+    DISCREPANCY: flagKind(it) === "public" ? [`${tier} FLAG`, "This was already public before the asset reported it", "disc"]
+      : [`${tier} FLAG`, st.lvl >= 3 ? "The records clearly contradict this claim" : st.lvl === 2 ? "The records contradict this claim" : "One record contradicts this claim; an innocent explanation is plausible", "disc"],
     SIGNIFICANT_MATCH: [`${tier} FLAG`, "The records match the claim, but the match itself is a concern", "match"],
     CORROBORATED: ["SUPPORTED", "An outside record supports this claim", "ok"],
     UNCHECKED: ["CAN'T VERIFY", "No Station record can settle this claim", "unc"],
@@ -3050,7 +3065,13 @@ const SOURCE_RELY = {
   imagery: ["High for what is pictured", "Shows what was at a site at that moment. Says nothing about the times it was not imaged."],
 };
 function strength(it) {
-  const f = it.finding || {}, seen = new Set(), ev = (f.evidence || []).filter((e) => !seen.has(e.record_id) && seen.add(e.record_id));
+  const f = it.finding || {}, seen = new Set(), all = (f.evidence || []).filter((e) => !seen.has(e.record_id) && seen.add(e.record_id));
+  // Count only the records that back the verdict (contradicting ones for a flag, supporting ones for "supported").
+  const want = f.status === "CORROBORATED" ? ["for"] : ["against", "concern"];
+  const backing = new Set(factsOf(it).filter((x) => want.includes(x.tone)).flatMap((x) => x.ids));
+  const ev = backing.size ? all.filter((e) => backing.has(e.record_id)) : all;
+  if (f.status === "DISCREPANCY" && ev.length && ev.every((e) => e.check === "prior_reporting"))
+    return { lvl: 2, t: "Moderate", why: `${plural(ev.length, "earlier statement")} by the asset contradict${ev.length === 1 ? "s" : ""} it: the account has changed.` };
   const types = [...new Set(ev.map((e) => e.check))], out = types.filter((t) => OUTSIDE.includes(t)), n = ev.length;
   if (["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status) || !n) return { lvl: 0, t: "No evidence", why: "No record settles this claim." };
   const desc = `${plural(n, "record")} from ${plural(types.length, "source")}${out.length < types.length ? " (one is the asset's own earlier reporting)" : ""}`;
@@ -3070,6 +3091,7 @@ function importance(it) {
   if (cable && (used.has("ci_surveillance") || /surveillance|phone|followed|tail/.test(t))) return { lvl: 3, why: "Meeting safety" };
   if (!cable && c.claim_type === "informational") return { lvl: 3, why: "Goes to customers" };
   if (/access|deputy|promot|sign for|cable log|ambassador's .*meeting|secure communications|registry files/.test(t)) return { lvl: 2, why: "Asset's access" };
+  if (/wife|husband|family|son|daughter|flight|holiday|new year|parents/.test(t)) return { lvl: 1, why: "Personal or family" };
   if (cable && c.claim_type === "behavioral") return { lvl: 1, why: "Route detail" };
   return { lvl: 1, why: cable ? "Personal or opinion" : "Background" };
 }
@@ -3248,7 +3270,7 @@ function weigh(it) {
 }
 function factList(it, max = 4) {
   const facts = factsOf(it); if (!facts.length) return "";
-  const li = (x) => `<li class="fact t-${FACT_TAG[x.tone][1]}"><span class="fact-tag">${FACT_TAG[x.tone][0]}</span><span class="fact-t">${h(_short(x.text, 220))}</span>
+  const li = (x) => `<li class="fact t-${FACT_TAG[x.tone][1]}"><span class="fact-tag">${FACT_TAG[x.tone][0]}</span><span class="fact-t">${h(x.text)}</span>
       ${x.ids.length ? `<span class="fact-ids">${ic(x.check)}${x.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</li>`;
   return `<ul class="facts">${facts.slice(0, max).map(li).join("")}</ul>${facts.length > max ? `<details class="facts-more"><summary>${plural(facts.length - max, "more fact")}</summary><ul class="facts">${facts.slice(max).map(li).join("")}</ul></details>` : ""}`;
 }
@@ -3337,6 +3359,77 @@ async function triageRecord(cid) {
   } catch (e) { toast(e.message, true); }
 }
 
+// ------------------------------------------------------------------ v2: ONE findings page (what AAVS found, how sure, what it recommends; open a row for how it decided)
+function findingsPage(p, r) {
+  const its = items(), flags = its.filter(isFlag), open = openFlags().length;
+  const rank = { DISCREPANCY: 0, SIGNIFICANT_MATCH: 1, CORROBORATED: 2, NEEDS_CLARIFICATION: 3, UNCHECKED: 4 };
+  const sorted = its.slice().sort((a, b) => (isFlag(b) && !lastRuling(b)) - (isFlag(a) && !lastRuling(a)) || (rank[a.finding?.status] ?? 9) - (rank[b.finding?.status] ?? 9) || strength(b).lvl - strength(a).lvl);
+  const n = (k) => its.filter((i) => (k === "U" ? ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(i.finding?.status) : i.finding?.status === k)).length;
+  const recCount = {}; flags.filter((i) => !lastRuling(i)).forEach((i) => { const k = recOf(i).dec; recCount[k] = (recCount[k] || 0) + 1; });
+  const short = { confirmed: "doesn't hold up", dismissed: "holds up", further_validation: "can't tell yet" };
+  const runs = (p.runs || []).filter((x) => x.status === "complete");
+  return `<div class="fp">
+    <div class="fp-head"><div><span class="eyebrow">${pv("aavs")} AAVS findings · ${plural(its.length, "claim")} checked in ${dur(r.duration_s)}</span>
+        <h2>${open ? `${plural(open, "flag")} to rule on` : flags.length ? "Every flag has a ruling" : "AAVS raised no flags"}</h2>
+        <div class="fp-count"><span><i class="s-DISCREPANCY"></i>${n("DISCREPANCY")} conflict with records</span><span><i class="s-SIGNIFICANT_MATCH"></i>${n("SIGNIFICANT_MATCH")} concern</span><span><i class="s-CORROBORATED"></i>${n("CORROBORATED")} supported</span><span><i class="s-UNCHECKED"></i>${n("U")} can't be verified</span></div>
+        ${open ? `<p>AAVS recommends: ${Object.entries(recCount).map(([k, v]) => `<b class="r-${k}">${v} ${short[k]}</b>`).join(" · ")}. Recommendations follow fixed rules on how strong the evidence is; you confirm each one or choose otherwise.</p>` : ""}</div>
+      <div class="fp-hact">${!open && flags.length ? `<button class="btn primary" data-step="4">Go to release ${ic("right")}</button>` : ""}</div></div>
+    ${scanReplayBar(r)}
+    ${bigPictureStrip()}
+    <div class="fl-list">${sorted.map(findingRow).join("")}</div>
+    <details class="more-fold"><summary>${ic("down")} How AAVS worked: its decisions, every query, the work log</summary>
+      ${decisionsPanel(r)}${workLogCard(r)}${coverageGrid()}</details>
+    <details class="more"><summary>Run again or open an earlier read</summary><div class="more-b">
+      ${runs.length > 1 ? `<label>Earlier reads <select class="select" data-act="runsel">${runs.map((x) => `<option value="${x.run_id}" ${x.run_id === r.run_id ? "selected" : ""}>${h(fmtDate(x.started_at))} ${fmtTime(x.started_at)} · ${h(modeLabel(x.mode))}</option>`).join("")}</select></label>` : ""}
+      ${can("run_validation") ? `<label>New read ${modeSelect()}</label><button class="btn" data-act="run">${ic("play")} Run again</button>` : ""}</div></details></div>`;
+}
+function bigPictureStrip() {
+  const P = S.picture; if (!P || !(P.storylines || []).length) return "";
+  const stories = P.storylines.filter((x) => x.title !== "Other claims");
+  return `<div class="card fp-big"><div class="fpb-h">${pv("aavs")} <b>The big picture</b> ${hlp("bigpic")}</div><p class="fpb-hl">${h(wholeSentences(P.headline || ""))}</p>
+    <div class="fpb-st">${stories.map((st) => `<span class="fpb-chip">${h(st.title)} <em>${plural(st.claim_ids.length, "claim")}</em></span>`).join("")}</div>
+    <details class="fpb-more"><summary>Storylines in full, how claims bear on each other, and questions for the next meeting</summary>${picturePanel()}</details></div>`;
+}
+function findingRow(it) {
+  const f = it.finding || {}, cid = it.claim.claim_id, st = strength(it), flag = isFlag(it), d = lastRuling(it), kind = flagKind(it);
+  const unc = ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status), isOpen = S.fOpen === cid;
+  const fx = factsOf(it), key = f.status === "CORROBORATED" ? fx.find((x) => x.tone === "for") : fx.find((x) => x.tone === "against" || x.tone === "concern");
+  const keyText = key ? key.text : firstSentence(f.summary) || "No Station record bears on this claim.";
+  const rec = flag ? recOf(it) : null, o = S.trOpen?.cid === cid ? S.trOpen : null;
+  const other = rec ? ["confirmed", "dismissed", "further_validation"].filter((k) => k !== rec.dec) : [];
+  const verdictLine = kind === "public" ? "Already public before the asset reported it" : { DISCREPANCY: "The records contradict this claim", SIGNIFICANT_MATCH: "The records match, but the match is a concern", CORROBORATED: "An outside record supports this claim", UNCHECKED: "No Station record can settle this", NEEDS_CLARIFICATION: "Too ambiguous to check as written" }[f.status] || "";
+  const right = !flag ? `<span class="fl-none">No ruling needed</span>`
+    : d ? `<span class="pill ${d.decision}">${ic("check")} ${h(rulingLabel(d.decision, f.status, kind))}</span><button class="btn sm ghost" data-act="trdetail" data-cid="${h(cid)}">Change</button>`
+    : `<span class="fl-rec"><span class="tr-k">AAVS recommends</span><b class="r-${rec.dec}">${h(rulingLabel(rec.dec, f.status, kind))}</b></span>
+       <span class="fl-btns"><button class="btn primary sm" data-act="tropen" data-cid="${h(cid)}" data-tdec="${rec.dec}">${ic("check")} Accept</button>
+         ${other.map((k) => `<button class="btn sm ghost" data-act="tropen" data-cid="${h(cid)}" data-tdec="${k}">${h(rulingLabel(k, f.status, kind))}</button>`).join("")}</span>`;
+  return `<div class="fl-row s-${f.status} ${flag && !d ? "todo" : ""} ${isOpen ? "open" : ""}" id="fl-${h(cid)}">
+    <div class="fl-top">
+      <button class="fl-toggle" data-act="fopen" data-cid="${h(cid)}" aria-expanded="${isOpen}" title="${isOpen ? "Hide" : "Show"} the evidence and how AAVS decided">${ic(isOpen ? "up" : "down")}</button>
+      <div class="fl-v"><span class="badge s-${f.status}">${h(label(f.status))}</span>${unc ? "" : meter(st, false)}</div>
+      <div class="fl-c"><b>${h(it.claim.text)}</b><span class="fl-vl t-${f.status}">${h(verdictLine)}${rec && !d ? ` · ${h(rec.why)}` : ""}</span><span class="fl-key">${h(keyText)}${key?.ids?.length ? ` <span class="fact-ids">${key.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</span></div>
+      <div class="fl-r">${right}</div></div>
+    ${o && !d ? `<div class="tr-confirm"><label>Your ruling: <b>${h(rulingLabel(o.dec, f.status, kind))}</b>${o.dec === "dismissed" && f.status === "DISCREPANCY" ? ` <span class="hint">(a dismissal goes to the Chief of Station for a second review)</span>` : ""}</label>
+        <textarea id="trr-${h(cid)}" rows="2">${h(draftReason(it, o.dec).trim())}</textarea>
+        <div class="tr-cact"><span class="hint">Drafted from the records. Edit it: the reason is yours.</span><button class="btn sm" data-act="tropen" data-cid="${h(cid)}" data-tdec="${o.dec}">Cancel</button><button class="btn primary sm" data-act="trrecord" data-cid="${h(cid)}">Record ruling</button></div></div>` : ""}
+    ${isOpen ? `<div class="fl-body">${findingDetail(it)}</div>` : ""}</div>`;
+}
+function findingDetail(it) {
+  const f = it.finding || {}, checks = f.checks_selected?.checks || [], alts = f.alternatives || [], opens = f.uncertainties || [];
+  const unc = ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status), vis = keyVisual(it);
+  const acc = (key, title, sub, body, openDefault) => body ? `<details class="acc" data-acc="${key}" ${(S.acc || {})[key] ?? openDefault ? "open" : ""}><summary><b>${title}</b>${sub ? `<span>${sub}</span>` : ""}${ic("down")}</summary><div class="acc-b">${body}</div></details>` : "";
+  return `${!unc && isFlag(it) ? debateCard(it, { alts: false }) : factList(it, 6) || ""}
+    <div class="accs">
+      ${vis ? acc("vis", pingsOf(it).length ? "Where the phone actually was" : "The evidence at a glance", "map and timeline", vis.replace(/^<div class="sv-c sv-vis"><div class="sv-k">[\s\S]*?<\/div>/, "<div>"), true) : ""}
+      ${acc("wrong", "How this could be wrong", [alts.length && plural(alts.length, "innocent explanation"), opens.length && plural(opens.length, "open question")].filter(Boolean).join(" · "),
+        alts.length || opens.length ? `<div class="why2col">${alts.length ? `<div><b class="t-ok">Innocent explanations to rule out</b><ul class="acc-l">${alts.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}${opens.length ? `<div><b class="t-match">What would settle it</b><ul class="acc-l">${opens.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}</div>` : "", false)}
+      ${f.summary ? acc("reason", "AAVS's full reasoning", "its own words", `<p class="acc-p">${h(f.summary)}</p>`, false) : ""}
+      ${acc("how", "How AAVS checked this", plural(checks.length, "query", "queries"), checks.length ? analysisList(it) : `<p class="hint">No Station source can test this kind of claim, so AAVS ran no query.</p>`, false)}
+      ${acc("ask", "Ask AAVS about this claim", "a follow-up question; it can run new checks", askBox(it), false)}
+    </div>
+    <p class="fl-full"><button class="linkbtn" data-act="trdetail" data-cid="${h(it.claim.claim_id)}">Open this claim on its own page: the source document, every record and citation ${ic("right")}</button></p>`;
+}
+
 // ------------------------------------------------------------------ v2: briefing view (one answer, one visual, details folded)
 document.addEventListener("toggle", (e) => {
   const t = e.target;
@@ -3373,12 +3466,12 @@ function debateCard(it, opt = {}) {
   const f = it.finding || {}, facts = factsOf(it), match = f.status === "SIGNIFICANT_MATCH";
   const against = facts.filter((x) => x.tone === "against" || x.tone === "concern"), pro = facts.filter((x) => x.tone === "for"), ctx = facts.filter((x) => x.tone === "context");
   const alts = opt.alts === false ? [] : f.alternatives || [], opens = opt.alts === false ? [] : f.uncertainties || [];
-  const li = (x) => `<li><span>${h(_short(x.text, 200))}</span>${x.ids.length ? `<span class="fact-ids">${ic(x.check)}${x.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</li>`;
+  const li = (x) => `<li><span>${h(x.text)}</span>${x.ids.length ? `<span class="fact-ids">${ic(x.check)}${x.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</li>`;
   return `<div class="debate"><div class="db-side db-against"><div class="db-h"><b>${match ? "Why it's a concern" : "The case against the claim"}</b><span>${plural(new Set(against.flatMap((x) => x.ids)).size || against.length, "record")}</span></div>
       <ul>${against.map(li).join("") || "<li><span>No record contradicts it.</span></li>"}</ul></div>
     <div class="db-side db-for"><div class="db-h"><b>${match ? "Why it may be fine" : "The case for the claim"}</b><span>${opt.alts === false ? (pro.length ? plural(new Set(pro.flatMap((x) => x.ids)).size, "record") : "") : (pro.length ? plural(new Set(pro.flatMap((x) => x.ids)).size, "record") + " · " : "") + plural(alts.length, "explanation")}</span></div>
       <ul>${pro.map(li).join("")}${alts.slice(0, 3).map((a) => `<li class="db-alt"><span><em>Possible innocent explanation:</em> ${h(a)}</span></li>`).join("") || (pro.length ? "" : `<li><span>No record supports it.${opt.alts === false && (f.alternatives || []).length ? ` Innocent explanations are weighed below, under <button class="linkbtn" data-act="jump" data-to="sec-alts">How this could be wrong</button>.` : ""}</span></li>`)}</ul></div>
-    ${opens.length || ctx.length ? `<div class="db-open"><b>Still open</b> ${[...opens.slice(0, 2), ...ctx.slice(0, 1).map((x) => x.text)].map((x) => `<span>· ${h(_short(x, 160))}</span>`).join(" ")}</div>` : ""}</div>`;
+    ${opens.length || ctx.length ? `<div class="db-open"><b>Still open</b> ${[...opens.slice(0, 2), ...ctx.slice(0, 1).map((x) => x.text)].map((x) => `<span>· ${h(x)}</span>`).join(" ")}</div>` : ""}</div>`;
 }
 function keyVisual(it) {
   const pings = pingsOf(it);
@@ -3419,7 +3512,7 @@ function _short(t, n) { t = String(t || ""); return t.length > n ? t.slice(0, n 
 function scanReplayBar(r) {
   if (!S.trace || !isAI(r.mode)) return "";
   if (S.replay) return scanConsole(pkg(), null, { events: S.trace.events.map((e, i) => ({ ...e, _shown: i < S.replay.k })) }, true);
-  return `<div class="scan-bar"><span>${ic("bolt")} This read was done by AAVS with Claude on ${h(fmtDate(r.started_at))} in ${dur(r.duration_s)}.</span>
+  return `<div class="scan-bar"><span>${ic("bolt")} This read was done by AAVS with Claude in ${dur(r.duration_s)}. Every step it took is saved and can be replayed.</span>
     <button class="btn sm" data-act="scan-replay">${ic("play")} Replay the scan</button></div>`;
 }
 function scanReplayStart() {
@@ -3537,7 +3630,7 @@ const STORY_BEATS = [
   { d: "Oct – Nov", a: ["A-017", "A-022"], tone: "match", t: "Both sources start reporting the same stories: staff cuts, the archive move, expulsions. Some were already in the Czech press." },
   { d: "23 Oct · 6 Nov", a: ["A-022"], tone: "match", t: "TINDERBOX volunteers a list of mission vehicle plates nobody asked for, then asks whether the Station has other sources inside the embassy." },
   { d: "10 Nov", a: ["A-017"], tone: "disc", t: "AMBERLINE is tense and asks twice about resettlement." },
-  { d: "16 – 17 Nov", a: ["A-017"], tone: "disc", t: "AMBERLINE uses the emergency signal. At the urgent meeting on 17 November they are visibly anxious and want resettlement within a month. The case officer is filing the report now." },
+  { d: "16 – 17 Nov", a: ["A-017"], tone: "disc", t: "AMBERLINE uses the emergency signal. At the urgent meeting on 17 November they are visibly anxious and want resettlement within a month. The case officer filed the report on 18 November." },
 ];
 function storyPage(all) {
   const mine = all ? Object.keys(BRIEF_ASSETS) : myComps(), see = (a) => a.every((x) => mine.includes(x));      // need-to-know: a beat about another asset never shows
@@ -3545,7 +3638,7 @@ function storyPage(all) {
   const meets = assets.map(([, a]) => `<b>${h(a.name)}</b> on <b>${h(a.nextShort)}</b>`).join(" and ");
   return `<div class="page story">
     <div class="st-hero"><span class="eyebrow">Fictional training scenario · Station Prague · ${h(BRIEF_DATE)}</span>
-      <h1>Two sources. One question.</h1><p>The Station runs ${assets.length === 2 ? "two sources" : "a source"} inside the Russian presence in Prague. This autumn, something changed.</p></div>
+      <h1>Two sources. One question.</h1><p>${assets.length === 2 ? "Two of the Station's sources work" : "One of the Station's sources works"} inside the Russian presence in Prague. This autumn, something changed.</p></div>
     <div class="st-assets">${assets.map(([id, a]) => `<div class="st-a">${assetBadge(id, 44)}<div><b>${h(a.name)}</b><span>${h(a.job)}</span><em>Source since ${h(a.recruited)} · next meeting ${h(a.nextShort)}</em>
         <p>${h(a.access)}</p></div></div>`).join("")}</div>
     <div class="eyebrow sec">What changed</div>
@@ -3576,7 +3669,7 @@ function ciPanel() {
   const rows = CI_ROWS.map(([k, t, why]) => `<tr><th><b>${h(t)}</b><span>${h(why)}</span></th>${cell(d.per_asset[a][k] || [])}${cell(d.per_asset[b][k] || [])}</tr>`).join("");
   const first = (x) => d.first_reported[x] || 0;
   return `<div class="card ci"><div class="as-h"><span class="pv pv-rule">CI</span><div><b>What links the two sources ${hlp("ci")}</b>
-      <p><b>${d.shared_stories}</b> separate stories reported by both. ${h(srcName(b))} reported first on <b>${first(b)}</b>, ${h(srcName(a))} on <b>${first(a)}</b>. Below: the counterintelligence indicators AAVS's records show for each, counted by meeting.</p></div></div>
+      <p><b>${d.shared_stories}</b> separate stories reported by both. ${h(srcName(b))} reported first on <b>${first(b)}</b>, ${h(srcName(a))} on <b>${first(a)}</b>${d.shared_stories - first(a) - first(b) > 0 ? `, another source on <b>${d.shared_stories - first(a) - first(b)}</b>` : ""}. Below: the counterintelligence indicators AAVS's records show for each, counted by meeting.</p></div></div>
     <div class="tblwrap"><table class="ci-t"><thead><tr><th>Indicator</th><th>${assetBadge(a, 18)} ${h(srcName(a))}</th><th>${assetBadge(b, 18)} ${h(srcName(b))}</th></tr></thead><tbody>${rows}</tbody></table></div>
     <div class="eyebrow" style="margin-top:12px">Possible readings: weigh them, AAVS does not pick one</div>
     <div class="ci-r">${d.readings.map((r, i) => `<div class="ci-ri r${i}"><b>${h(r.title)}</b><span>${h(r.text)}</span></div>`).join("")}</div>
@@ -3584,7 +3677,7 @@ function ciPanel() {
 }
 
 // ------------------------------------------------------------------ v2: the case officer's intro (their asset, their meetings, their part)
-const CO_NOW = { "A-017": ["17 Nov", "Urgent meeting at the asset's request, after the emergency signal on 16 Nov. File the package now so the station can read it before the 24 Nov meeting."] };
+const CO_NOW = { "A-017": ["17 Nov", "Urgent meeting at the asset's request, after the emergency signal on 16 Nov. File the package so the station can read it before the 24 Nov meeting."] };
 function coIntro() {
   const mine = myComps(), R = BRIEF_ROLE.case_officer;
   return mine.filter((a) => BRIEF_ASSETS[a]).map((id) => { const a = BRIEF_ASSETS[id], tl = [...(BRIEF_CO_TIMELINE[id] || []), ...(CO_NOW[id] ? [CO_NOW[id]] : [])];
@@ -3619,7 +3712,7 @@ const GUIDE = [
       [".st-assets", "Two sources inside the Russian presence in Prague."],
       [".st-beats", "What changed this autumn, from routine to alarming."],
       [".st-q", "The question AAVS helps the Station answer."]],
-    say: "Station Prague runs two sources inside the Russian presence. Until October their reporting was steady. Then AMBERLINE claimed a promotion and new access they had always denied, both sources began reporting the same stories, some already in the press, and on 16 November AMBERLINE used the emergency signal asking about resettlement. Two meetings are coming up. Is this reporting real, and is it safe to meet them again? AAVS is how we answer that." },
+    say: "Two of Station Prague's sources work inside the Russian presence. Until October their reporting was steady. Then AMBERLINE claimed a promotion and new access they had always denied, both sources began reporting the same stories, some already in the press, and on 16 November AMBERLINE used the emergency signal to ask for an urgent meeting, where they asked about resettlement. Two meetings are coming up. Is this reporting real, and is it safe to meet them again? AAVS is how we answer that." },
   { who: "u.co", go: "home", title: "The case officer files the meeting", steps: [
       [".co-intro", "The case officer's asset: background, and their meetings so far. 17 Nov is the urgent one."],
       ['[data-act="upload"]', "Upload the 17 Nov package: both files from Desktop › AAVS-sample-packet, then submit."]],
