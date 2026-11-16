@@ -568,6 +568,14 @@ def api_dissemination(user):
     return jsonify(dissemination(user))
 
 
+@app.get("/api/agent-controls")
+@api
+def api_agent_controls(user):
+    """PROTOTYPE - what the agent decides, what catches it, whose access it runs under. Counts only for audit-log roles."""
+    from ..agent_card import agent_card
+    return jsonify(agent_card(user))
+
+
 @app.get("/api/standards")
 @api
 def api_standards(user):
