@@ -62,6 +62,9 @@ def run_validation(user: dict, package_id: str, mode: str | None = None, run_id:
         proposals = planner.run()
         for k in claims:
             finalize(run_id, k, proposals.get(k["claim_id"]), mode)
+        # v2: the big picture across claims. Stored separately; never changes a finding (see synthesis.py).
+        from .synthesis import build as build_picture
+        build_picture(run_id, user["user_id"], mode)
         status, err = "complete", None
     except llm.LLMError as e:
         status, err = "failed", str(e)

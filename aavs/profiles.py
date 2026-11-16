@@ -107,7 +107,7 @@ def profile(user: dict, source_id: str) -> dict:
     order = {"recruited": 0, "report": 1, "alignment": 2, "package": 3, "flag": 4}
     events.sort(key=lambda e: (str(e["date"])[:10], order[e["kind"]]))
 
-    external = {"location_records", "open_source", "cross_source", "ci_surveillance"}
+    external = {"location_records", "open_source", "cross_source", "ci_surveillance", "transit_records", "imagery"}
     independently_checked = sum(1 for c in claims if external & set(c["checks_run"]))
     status_counts, decision_counts = {}, {}
     for cl in claims:

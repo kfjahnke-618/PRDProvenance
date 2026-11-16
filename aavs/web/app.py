@@ -324,6 +324,19 @@ def api_run_decisions(user, run_id):
     return jsonify(d)
 
 
+@app.get("/api/runs/<run_id>/picture")
+@api
+def api_run_picture(user, run_id):
+    """PROTOTYPE (v2) - the big picture across claims. Packet roles only."""
+    from ..synthesis import latest
+    with app_tx() as c:
+        r = c.execute("SELECT p.asset_id FROM runs r JOIN packages p ON p.package_id=r.package_id WHERE r.run_id=?", (run_id,)).fetchone()
+    if not r:
+        return jsonify({"error": "not found"}), 404
+    access.require(user, "view_packet", r["asset_id"])
+    return jsonify(latest(run_id))
+
+
 @app.get("/api/runs/<run_id>/trace")
 @api
 def api_run_trace(user, run_id):
@@ -464,6 +477,8 @@ def api_sources_catalog(user):
             "prior_reporting": {"records": n("prior_reporting"), "span": span("prior_reporting", "date")},
             "cross_source": {"records": n("cross_source_reporting"), "span": span("cross_source_reporting", "date")},
             "ci_surveillance": {"records": n("ci_surveillance"), "span": span("ci_surveillance", "date")},
+            "transit_records": {"records": n("transit_taps"), "span": span("transit_taps", "ts")},
+            "imagery": {"records": n("imagery"), "span": span("imagery", "date")},
         }
     with app_tx() as c:
         for k in out:

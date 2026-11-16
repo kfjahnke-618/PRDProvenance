@@ -56,6 +56,8 @@ ALTERNATIVES = {
                                 "A hostile service may have leaked it to the press to make the asset look copied (PRD 8)."],
     "names_differ": ["The press may have the names wrong, or the list may have changed after the asset heard it."],
     "possible_common_sourcing": ["Both sources may have heard the same genuine rumor inside the embassy."],
+    "card_used_elsewhere": ["Someone else may have used the asset's transit card.", "The asset may have misremembered the stop."],
+    "imagery_shows_no_activity": ["The activity may have happened outside the imagery's time or field of view."],
 }
 CHECK_ALTERNATIVES = {
     "prior_reporting": ["The asset's position may really have changed (a promotion is plausible); confirm through another source.",
@@ -95,6 +97,10 @@ def cite(e):
         return f"Asset's prior report {r.get('record_id')}, {r.get('doc_ref')}, dated {r.get('date')}. Station holdings."
     if k == "cross_source":
         return f"{r.get('source_desc') or r.get('source_id')}, report {r.get('report_ref')} ({r.get('record_id')}), dated {r.get('date')}. Station or liaison holdings."
+    if k == "transit_records":
+        return f"Transit card record {r.get('record_id')} (synthetic): card {r.get('card_id')}, {str(r.get('ts', ''))[:16].replace('T', ' ')}, {r.get('stop')}, line {r.get('line')}. Obtained by a query inside the claim window; logged as a collection act."
+    if k == "imagery":
+        return f"Station imagery {r.get('record_id')} (synthetic), {r.get('sensor')}, {r.get('date')} {str(r.get('ts') or '')[11:16]}, {r.get('site')}. Station holdings."
     if k == "open_source":
         return f"{r.get('outlet')}, \u201c{r.get('title')}\u201d, published {r.get('published') or 'undated'}, {r.get('url') or ''}. Open source."
     return f"Record {e.get('record_id')} ({k})."

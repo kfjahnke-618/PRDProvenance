@@ -1,7 +1,7 @@
 """PROTOTYPE - "Ask AAVS": a validation officer's follow-up question about one claim.
 
 Separate from the validation read (which is frozen for the blind test): the same locked-down Claude session and the same
-five read-only checks, but its checks are stored under their own run id (ASK-<run>) so the read's packet, metrics and
+the read-only checks, but its checks are stored under their own run id (ASK-<run>) so the read's packet, metrics and
 blind-test scoring never change. Every question, every check and every answer is audit-logged; answers are append-only.
 Validation officers only (the answer can describe location and CI records)."""
 import asyncio
@@ -18,8 +18,8 @@ SOURCES = ("phone location records for the asset's own devices (within a claim's
 ASK_SYSTEM = f"""You are AAVS, answering a validation officer's follow-up question about ONE claim from an asset's meeting package.
 You already produced a finding for this claim; the officer wants more detail.
 
-The Station holds ONLY these sources: {SOURCES}. It holds NO transit or ticketing records, travel bookings, bank or payment
-records, phone call or message content, social media, or CCTV. If the question needs a source the Station does not hold, say so
+The Station holds ONLY these sources: {SOURCES}. It holds NO travel bookings, flight or train ticket records, bank or payment
+records, phone call or message content, social media, or street CCTV. (Transit card taps and site imagery ARE held.) If the question needs a source the Station does not hold, say so
 plainly in the first sentence and name what could settle it instead (for example: ask the case officer to re-debrief, or task
 another source).
 

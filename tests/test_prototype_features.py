@@ -157,7 +157,7 @@ def test_what_aavs_decided_is_for_validation_officers_and_honest_about_mode(clie
     run = next(p for p in client.get("/api/packages").get_json() if p["package_id"] == "PKG-2026-1110")["latest"]["run_id"]
     d = client.get(f"/api/runs/{run}/decisions").get_json()
     assert d["ai"] is False and d["compare"] is None          # a rules-only read never claims AI decisions
-    assert d["chosen"] > 0 and d["possible"] == d["claims"] * 5
+    assert d["chosen"] > 0 and d["possible"] == d["claims"] * 7          # seven sources (v2: transit, imagery)
     kinds = {e["kind"]: e.get("who") for e in client.get(f"/api/runs/{run}/trace").get_json()["events"]}
     assert kinds["check"] == "rules" and kinds["end"] == "human"
     as_user(client, "u.co")

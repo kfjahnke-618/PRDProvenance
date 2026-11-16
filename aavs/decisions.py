@@ -8,7 +8,7 @@ import re
 
 from .db import app_tx
 
-CHECKS = ["location_records", "ci_surveillance", "prior_reporting", "cross_source", "open_source"]
+CHECKS = ["location_records", "transit_records", "ci_surveillance", "imagery", "prior_reporting", "cross_source", "open_source"]
 FLAGS = {"DISCREPANCY", "SIGNIFICANT_MATCH"}
 AI_MODES = {"claude", "claude_code"}
 
@@ -69,7 +69,8 @@ def decisions(run_id):
 
     # 1b. Retrieval ledger: every query it chose and what came back (record counts by source).
     LABEL = {"location_records": "phone records", "ci_surveillance": "countersurveillance logs", "prior_reporting": "earlier reports by the asset",
-             "cross_source": "other sources' reports", "open_source": "press articles"}
+             "cross_source": "other sources' reports", "open_source": "press articles", "transit_records": "transit card taps",
+             "imagery": "imagery reports"}
     ledger_src = {k: {"queries": 0, "records": 0, "label": LABEL[k]} for k in CHECKS}
     ledger_rows = []
     for r in checks:

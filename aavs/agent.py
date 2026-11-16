@@ -1,7 +1,7 @@
 """The validation planner (PRD M2, 5.2, 5.3).
 
 ``ClaudePlanner`` is the agentic component: Claude decides, claim by claim, which
-of the five read-only checks to run, states why, reads the results, may run a
+of the seven read-only checks to run, states why, reads the results, may run a
 follow-up check, and proposes a finding that cites result/record IDs.
 
 ``OfflinePlanner`` is a deterministic rule-based stand-in so the whole pipeline
@@ -38,6 +38,12 @@ How to work:
 3. For behavioral claims, pass the asset's specific assertions as tool parameters so the tool can test them
    mechanically: claimed_device_location for "I left my phone at X", claimed_route for an SDR, and
    asset_claimed_no_surveillance=true when the asset says they saw no surveillance.
+   For claims about riding a tram, metro or bus, query transit_records with the stops the asset named (claimed_stops).
+   For claims about activity at a named site (vehicles, loading, people arriving, an archive being moved), query imagery
+   with the site and the date range, and asset_claimed_activity=true when the asset says the activity happened.
+3b. Think across claims, not only one by one. Evidence from one claim can bear on another (e.g. pings that place the
+   phone on the route matter for the asset's "phone left at home" claim; a press story matters for every claim on the
+   same topic). Reuse results you already have and say so in why_checks_selected.
 4. Finish every claim with exactly one submit_finding call.
 5. For every DISCREPANCY or SIGNIFICANT_MATCH, list in alternative_explanations the other explanations an officer
    should weigh before concluding anything (an innocent reason, an error in the records, or deception by a third
@@ -105,6 +111,23 @@ TOOLS = [
          "start": {"type": "string"}, "end": {"type": "string"},
          "asset_claimed_no_surveillance": {"type": "boolean"}},
          "required": ["claim_id", "reason"]}},
+    {"name": "check_transit_records",
+     "description": CHECK_TYPES["transit_records"] + " Window must lie within the claim's window (+/-1h).",
+     "input_schema": {"type": "object", "properties": {
+         "claim_id": _claim_id, "reason": _reason,
+         "start": {"type": "string", "description": "ISO local datetime"},
+         "end": {"type": "string", "description": "ISO local datetime"},
+         "claimed_stops": {"type": "array", "items": {"type": "string"}, "description": "Stops or places where the asset says they boarded or got off."}},
+         "required": ["claim_id", "reason"]}},
+    {"name": "check_imagery",
+     "description": CHECK_TYPES["imagery"],
+     "input_schema": {"type": "object", "properties": {
+         "claim_id": _claim_id, "reason": _reason,
+         "site": {"type": "string", "description": "The named site (e.g. 'Karlovy Vary consulate')."},
+         "keywords": {"type": "string"},
+         "date_from": {"type": "string", "description": "YYYY-MM-DD"}, "date_to": {"type": "string", "description": "YYYY-MM-DD"},
+         "asset_claimed_activity": {"type": "boolean"}},
+         "required": ["claim_id", "reason"]}},
     {"name": "submit_finding",
      "description": "Record the finding for one claim. Call exactly once per claim.",
      "input_schema": {"type": "object", "properties": {
@@ -125,7 +148,8 @@ TOOLS = [
 
 TOOL_TO_CHECK = {"check_location_records": "location_records", "check_open_source": "open_source",
                  "check_prior_reporting": "prior_reporting", "check_cross_source": "cross_source",
-                 "check_ci_surveillance": "ci_surveillance"}
+                 "check_ci_surveillance": "ci_surveillance", "check_transit_records": "transit_records",
+                 "check_imagery": "imagery"}
 
 
 def _validate_input(tool_name, data):
@@ -264,6 +288,9 @@ class OfflinePlanner:
                 plan.append(("ci_surveillance", {"start": c["window_start"], "end": c["window_end"],
                              "asset_claimed_no_surveillance": "no surveillance" in t},
                              "Asset made a claim about surveillance; independent CI observation can test it."))
+            if c["window_start"] and any(k in t for k in ("tram", "metro", "bus ", " bus")):
+                plan.append(("transit_records", {"start": c["window_start"], "end": c["window_end"], "claimed_stops": places},
+                             "Claim about public transport; the asset's transit card taps can test it."))
             if any(k in t for k in ("promot", "access", "sign for", "secure communications", "saw the", "position")):
                 plan.append(("prior_reporting", {"topic": "access"}, "Claim concerns the asset's access; compare with earlier "
                              "statements of their position and access."))
@@ -275,6 +302,10 @@ class OfflinePlanner:
                          "Informational claim: who published first? Was this public before the asset reported it?"))
             plan.append(("cross_source", {}, "Compare with other Station sources and liaison reporting; watch for common sourcing."))
             plan.append(("prior_reporting", {}, "Compare with the asset's own earlier reporting for drift or contradiction."))
+            if places or any(k in t for k in ("archive", "consulate", "loading", "vehicle", "truck", "moved")):
+                plan.append(("imagery", {"site": places[0] if places else "", "keywords": c["text"][:160],
+                                         "date_to": c["claim_date"], "asset_claimed_activity": True},
+                             "Claim about activity at a site; Station imagery may show it."))
         return plan
 
     def run(self):

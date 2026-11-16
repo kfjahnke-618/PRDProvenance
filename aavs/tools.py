@@ -1,4 +1,4 @@
-"""The five read-only check sources (PRD 5.2, 6.2).
+"""The seven read-only check sources (PRD 5.2, 6.2; transit and imagery added in v2).
 
 Each check:
   * runs only through ``run_check`` which enforces guardrails, records the
@@ -32,9 +32,11 @@ CHECK_TYPES = {
     "prior_reporting": "The asset's own earlier reporting: drift, contradictions, changes in claimed access.",
     "cross_source": "Reporting from OTHER Station sources and liaison: agreement, contradiction, possible common sourcing.",
     "ci_surveillance": "Independent counterintelligence / countersurveillance observation of the asset.",
+    "transit_records": "Public-transport smart-card taps (the Prague transit card registered to the asset), limited to the claim's time window: which stop, line and time the card was used.",
+    "imagery": "Station imagery holdings: dated overhead or fixed-camera observations of named sites (vehicles, loading, people, activity). Tests claims about what happened at a place.",
 }
 
-EXTERNAL_CHECKS = {"location_records", "open_source", "cross_source", "ci_surveillance"}
+EXTERNAL_CHECKS = {"location_records", "open_source", "cross_source", "ci_surveillance", "transit_records", "imagery"}
 
 
 class CheckDenied(Exception):
@@ -495,7 +497,87 @@ def _ci_surveillance(claim, params):
     return rows, signals
 
 
+TRANSIT_NEAR_M = 400
+
+
+def _transit(claim, params):
+    """The asset's own transit card only, and only inside the claim window (same minimization as location, Guardrail 7)."""
+    if not claim.get("window_start") or not claim.get("window_end"):
+        raise CheckDenied("Claim has no time window; transit queries are only permitted inside a claim's window (Guardrail 7).")
+    start, end = _dt(params.get("start") or claim["window_start"]), _dt(params.get("end") or claim["window_end"])
+    cw_s, cw_e = _dt(claim["window_start"]), _dt(claim["window_end"])
+    slack = timedelta(hours=1)
+    if start < cw_s - slack or end > cw_e + slack or end <= start:
+        raise CheckDenied(f"Requested window {start}..{end} falls outside the claim window {cw_s}..{cw_e} (Guardrail 7).")
+    with holdings_conn_readonly() as h:
+        taps = h.execute("SELECT * FROM transit_taps WHERE asset_id=? AND ts BETWEEN ? AND ? ORDER BY ts",
+                         (claim["asset_id"], start.isoformat(), end.isoformat())).fetchall()
+    records = [dict(t) for t in taps]
+    signals = []
+    stops = [s for s in (params.get("claimed_stops") or []) if s]
+    if stops and records:
+        resolved = [(s, resolve_place(s)) for s in stops]
+        def at(r, name, pl):
+            if fold(name) in fold(r["stop"]) or fold(r["stop"]) in fold(name):
+                return True
+            return bool(pl) and r["lat"] is not None and _haversine_m(r["lat"], r["lon"], pl["lat"], pl["lon"]) <= TRANSIT_NEAR_M
+        hits = [r for r in records if any(at(r, n, pl) for n, pl in resolved)]
+        others = [r for r in records if r not in hits]
+        if hits:
+            signals.append({"type": "card_used_at_claimed_stop", "severity": "support", "record_ids": [r["record_id"] for r in hits],
+                            "text": "The asset's transit card was used at the stop(s) the asset named: " + "; ".join(
+                                f"{r['record_id']} {r['ts'][11:16]} {r['stop']} (line {r['line']})" for r in hits)
+                                    + ". It shows the card was used there, not who used it."})
+        if others and not hits:
+            signals.append({"type": "card_used_elsewhere", "severity": "discrepancy", "record_ids": [r["record_id"] for r in others],
+                            "text": "In the claim window the asset's transit card was used only at stops the asset did not name: " + "; ".join(
+                                f"{r['record_id']} {r['ts'][11:16]} {r['stop']} (line {r['line']})" for r in others)})
+    elif stops:
+        signals.append({"type": "no_transit_taps", "severity": "info", "record_ids": [],
+                        "text": "No taps on the asset's transit card in the window. The asset may have paid cash or used a paper ticket; this neither confirms nor contradicts the claim."})
+    elif records:
+        signals.append({"type": "transit_taps_found", "severity": "info", "record_ids": [r["record_id"] for r in records],
+                        "text": f"{len(records)} tap(s) on the asset's transit card in the window."})
+    return records, signals
+
+
+IMG_NEG = ("no activity", "no vehicles", "no vehicle", "no loading", "no movement", "nothing observed", "site inactive", "empty")
+
+
+def _imagery(claim, params):
+    site = params.get("site") or ""
+    probe = f"{claim['text']} {params.get('keywords', '')} {site}"
+    d_from, d_to = params.get("date_from") or "0000", params.get("date_to") or "9999"
+    with holdings_conn_readonly() as h:
+        rows = h.execute("SELECT * FROM imagery WHERE date BETWEEN ? AND ? ORDER BY date, ts", (d_from, d_to)).fetchall()
+    records = []
+    pl = resolve_place(site) if site else None
+    for r in rows:
+        score = overlap(probe, f"{r['site']} {r['observation']}")
+        site_hit = bool(site) and (fold(site) in fold(r["site"]) or fold(r["site"]) in fold(site)
+                                   or (pl and r["lat"] is not None and _haversine_m(r["lat"], r["lon"], pl["lat"], pl["lon"]) <= 500))
+        if score >= 0.25 or (site_hit and score >= 0.12):
+            records.append(dict(r, relevance=round(score, 2)))
+    signals = []
+    neg = [r for r in records if any(k in fold(r["observation"]) for k in IMG_NEG)]
+    pos = [r for r in records if r not in neg]
+    if pos:
+        signals.append({"type": "imagery_shows_activity", "severity": "support", "record_ids": [r["record_id"] for r in pos],
+                        "text": "Station imagery shows related activity: " + "; ".join(
+                            f"{r['record_id']} {r['date']} {r['site']}: {r['observation'][:140]}" for r in pos)})
+    if neg and params.get("asset_claimed_activity"):
+        signals.append({"type": "imagery_shows_no_activity", "severity": "discrepancy", "record_ids": [r["record_id"] for r in neg],
+                        "text": "Station imagery of the site shows no such activity: " + "; ".join(
+                            f"{r['record_id']} {r['date']} {r['site']}: {r['observation'][:140]}" for r in neg)})
+    if not records:
+        signals.append({"type": "no_imagery", "severity": "info", "record_ids": [],
+                        "text": "No Station imagery of this site or activity in the period."})
+    return records, signals
+
+
 CHECKS = {
+    "transit_records": _transit,
+    "imagery": _imagery,
     "location_records": _location,
     "open_source": _open_source,
     "prior_reporting": _prior_reporting,
@@ -529,7 +611,7 @@ def run_check(run_id: str, actor: str, claim: dict, check_type: str, params: dic
                   (rid, run_id, claim["claim_id"], check_type, reason, json.dumps(params, ensure_ascii=False),
                    status, json.dumps(records, ensure_ascii=False, default=str), json.dumps(signals, ensure_ascii=False), error))
     # Location pulls are logged as collection acts (PRD 9.1).
-    action = "collection:location_query" if check_type == "location_records" else f"query:{check_type}"
+    action = "collection:location_query" if check_type in ("location_records", "transit_records") else f"query:{check_type}"
     audit.log(actor, action, {"result_id": rid, "claim_id": claim["claim_id"], "reason": reason, "params": params,
                               "records_returned": len(records), "error": error},
               outcome=status, asset_id=claim["asset_id"], target=claim["claim_id"])

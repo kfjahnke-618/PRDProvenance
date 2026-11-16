@@ -15,7 +15,7 @@ from datetime import datetime
 from . import access
 from .db import app_tx
 
-EXTERNAL = {"location_records", "open_source", "cross_source", "ci_surveillance"}
+EXTERNAL = {"location_records", "open_source", "cross_source", "ci_surveillance", "transit_records", "imagery"}
 MONTHS = {m: i for i, m in enumerate(["january", "february", "march", "april", "may", "june", "july", "august",
                                       "september", "october", "november", "december"], 1)}
 
