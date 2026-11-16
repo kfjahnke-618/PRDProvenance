@@ -3408,7 +3408,7 @@ const GUIDE = [
       ['[data-act="upload"]', "Upload the 17 Nov package: both files from Desktop › AAVS-sample-packet, then submit."]],
     say: "The case officer met AMBERLINE on 17 November at the asset's urgent request. They file the cable and the intelligence report. They never see the phone or surveillance records: validation is independent of the person running the asset." },
   { who: "u.vo", go: "pkg-latest:1", title: "AAVS reads it", steps: [
-      ['[data-act="run"]', "Run AAVS. The scan takes about 3 minutes. Short on time: open the 10 Nov package and press Replay the scan."]],
+      ['[data-act="run"], .scan', "Run AAVS. The scan takes about 3 minutes. Short on time: open the 10 Nov package and press Replay the scan."]],
     say: "Now the AI works. Claude pulls out every claim, decides which of seven read-only sources can test each one, writes its reasons, and runs the queries. Every query is logged." },
   { who: "u.vo", go: "pkg-latest:2", title: "What AAVS found", steps: [
       [".card.bigpic", "The big picture: claims read together, how they connect, questions for the next meeting."],
@@ -3431,11 +3431,18 @@ const GUIDE = [
       [".card.dissem", "Disseminate, add a caveat, or hold each report. Nothing goes out before validation."]],
     say: "And the intelligence itself: nothing goes to customers until validation is done. One meeting in; a safer meeting decision and a cleaner report out." },
 ];
-const GSTEPS = GUIDE.flatMap((sc, si) => sc.steps.map(([sel, text], k) => ({ si, k, n: sc.steps.length, sel, text })));
+// With the backup state loaded (17 Nov already filed and read), the tips show the recorded read instead of waiting 3 minutes.
+const GUIDE_BACKUP = {
+  "The case officer files the meeting": { steps: [[".co-intro", "The case officer's asset: background, and their meetings so far. 17 Nov is the urgent one."],
+    ['[data-act="upload"]', "This is where the 17 Nov package is filed. For the demo it is already filed: no need to upload."]] },
+  "AAVS reads it": { go: "pkg-latest:2", steps: [['[data-act="scan-replay"], .scan', "Press Replay the scan: AAVS's recorded read of 17 Nov plays back in about 15 seconds."]] },
+};
+const guideScenes = () => GUIDE.map((sc) => (S.session?.demo_state && GUIDE_BACKUP[sc.title] ? { ...sc, ...GUIDE_BACKUP[sc.title] } : sc));
+const gSteps = () => guideScenes().flatMap((sc, si) => sc.steps.map(([sel, text], k) => ({ si, k, n: sc.steps.length, sel, text })));
 function guideState() { try { return JSON.parse(localStorage.getItem("aavsGuide2") || "null"); } catch (_) { return null; } }
 function guideSave(g) { try { localStorage.setItem("aavsGuide2", JSON.stringify(g)); } catch (_) {} S.guide = g; }
 S.guide = guideState();
-const gNow = () => GSTEPS[Math.max(0, Math.min(GSTEPS.length - 1, S.guide?.i || 0))];
+const gNow = () => { const st = gSteps(); return st[Math.max(0, Math.min(st.length - 1, S.guide?.i || 0))]; };
 function guideTarget(st) { return st && [...document.querySelectorAll(st.sel)].find((e) => !e.closest("#guide") && e.offsetParent); }
 function guideRender() {
   document.querySelector("#guide")?.remove();
@@ -3443,10 +3450,10 @@ function guideRender() {
   if (!S.session) return;
   const g = S.guide;
   if (!g || !g.open) { document.body.insertAdjacentHTML("beforeend", `<button id="guide" class="guide-fab" data-act="guide-open" title="Show the demo tips">${ic("play")} Demo tips</button>`); return; }
-  const st = gNow(), sc = GUIDE[st.si], me = S.session.user.user_id, el = guideTarget(st);
+  const st = gNow(), sc = guideScenes()[st.si], me = S.session.user.user_id, el = guideTarget(st);
   const who = sc.who ? S.users?.find((u) => u.user_id === sc.who) : null, wrongUser = sc.who && sc.who !== me;
   const nav = `<div class="gt-nav"><button class="gt-b" data-act="guide-to" data-i="${g.i - 1}" ${g.i ? "" : "disabled"} title="Back">${ic("back")}</button>
-      <span class="gt-c">${g.i + 1}/${GSTEPS.length}</span><button class="gt-b pri" data-act="guide-to" data-i="${g.i + 1}" ${g.i < GSTEPS.length - 1 ? "" : "disabled"} title="Next">${ic("right")}</button>
+      <span class="gt-c">${g.i + 1}/${gSteps().length}</span><button class="gt-b pri" data-act="guide-to" data-i="${g.i + 1}" ${g.i < gSteps().length - 1 ? "" : "disabled"} title="Next">${ic("right")}</button>
       <button class="gt-b" data-act="guide-notes" title="Talking points in a separate window (keep it off the shared screen)">${ic("book")}</button><button class="gt-b" data-act="guide-close" title="Hide tips">✕</button></div>`;
   const body = wrongUser || !el
     ? `<div class="gt-t"><b>${h(sc.title)}</b><span>${wrongUser ? `Sign in as <b>${h(who ? ROLE_LABEL[who.role] || who.name : sc.who)}</b> and open the page.` : "Open the page for this step."}</span></div>
@@ -3467,7 +3474,7 @@ function guidePlace(el) {
 }
 function guideHighlight() {
   const g = S.guide; if (!g || !g.open || !S.session) return;
-  const st = gNow(), sc = GUIDE[st.si], el = guideTarget(st), tip = document.getElementById("guide");
+  const st = gNow(), sc = guideScenes()[st.si], el = guideTarget(st), tip = document.getElementById("guide");
   const wrongUser = sc.who && sc.who !== S.session.user.user_id, want = el && !wrongUser ? "anchored" : "floating";
   if (!tip || !tip.classList.contains(want) || (el && !el.classList.contains("guide-hl") && !wrongUser)) return guideRender();
   if (want === "anchored") guidePlace(el);
@@ -3476,7 +3483,7 @@ setInterval(guideHighlight, 700);
 addEventListener("scroll", () => { const st = S.guide?.open && gNow(); const el = st && guideTarget(st); if (el && document.querySelector("#guide.anchored")) guidePlace(el); }, true);
 addEventListener("resize", () => guideHighlight());
 async function guideGo() {
-  const sc = GUIDE[gNow().si];
+  const sc = guideScenes()[gNow().si];
   if (sc.who && sc.who !== S.session.user.user_id) {
     try { await api("/api/session", { method: "POST", json: { user_id: sc.who, passphrase: "" } }); } catch (e) { return toast(e.message, true); }
     await signIn(sc.who);
@@ -3498,9 +3505,9 @@ document.addEventListener("click", async (e) => {
   if (a === "guide-open") guideSave({ ...S.guide, open: true, i: S.guide?.i || 0 });
   else if (a === "guide-close") guideSave({ ...S.guide, open: false });
   else if (a === "guide-to") {
-    const i = Math.max(0, Math.min(GSTEPS.length - 1, +t.dataset.i)), prev = gNow();
+    const i = Math.max(0, Math.min(gSteps().length - 1, +t.dataset.i)), prev = gNow();
     guideSave({ ...S.guide, open: true, i });
-    const st = gNow(), sc = GUIDE[st.si];
+    const st = gNow(), sc = guideScenes()[st.si];
     guideNotesRender();
     // Moving into a new scene as the same person: go straight to its page.
     if (st.si !== prev.si && (!sc.who || sc.who === S.session.user.user_id)) return guideGo();
@@ -3518,7 +3525,7 @@ function guideNotesOpen() {
 }
 function guideNotesRender() {
   const w = S.notesWin; if (!w || w.closed) return;
-  const st = gNow(), sc = GUIDE[st.si], nx = GUIDE[st.si + 1];
+  const st = gNow(), sc = guideScenes()[st.si], nx = guideScenes()[st.si + 1];
   const who = sc.who ? S.users?.find((u) => u.user_id === sc.who) : null;
   w.document.title = `AAVS presenter notes · ${sc.title}`;
   w.document.body.innerHTML = `<style>body{font:15px/1.55 -apple-system,Segoe UI,sans-serif;background:#0b1220;color:#e6edf6;margin:0;padding:18px 20px}
