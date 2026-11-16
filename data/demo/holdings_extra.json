@@ -136,6 +136,38 @@
    "lat": 50.0926,
    "lon": 14.4499,
    "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-7101",
+   "device_id": "DEV-017-P1",
+   "ts": "2026-11-14T18:00:00",
+   "lat": 50.1003,
+   "lon": 14.3968,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-7102",
+   "device_id": "DEV-017-P1",
+   "ts": "2026-11-14T18:45:00",
+   "lat": 50.1003,
+   "lon": 14.3968,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-7103",
+   "device_id": "DEV-017-P1",
+   "ts": "2026-11-14T19:40:00",
+   "lat": 50.1003,
+   "lon": 14.3968,
+   "source": "SYNTHETIC-SIGINT"
+  },
+  {
+   "ping_id": "LP-7104",
+   "device_id": "DEV-017-P1",
+   "ts": "2026-11-14T21:10:00",
+   "lat": 50.1003,
+   "lon": 14.3968,
+   "source": "SYNTHETIC-SIGINT"
   }
  ],
  "ci_surveillance": [
@@ -165,6 +197,15 @@
    "end": "2026-10-23T19:10:00",
    "location": "Holešovice",
    "observation": "Countersurveillance team covered the asset's drive to Holešovice and saw no surveillance indicators."
+  },
+  {
+   "record_id": "CI-0701",
+   "asset_id": "A-017",
+   "date": "2026-11-14",
+   "start": "2026-11-14T18:20:00",
+   "end": "2026-11-14T18:50:00",
+   "location": "Letná Park",
+   "observation": "Countersurveillance team observed an unidentified woman photographing the asset near the Letná Park metronome, then following on foot for about ten minutes."
   }
  ],
  "prior_reporting": [
@@ -175,6 +216,78 @@
    "doc_ref": "PRAGUE-OPS-2026-0261 line 9",
    "topic": "access",
    "text": "Asset stated registry clerks have no access to the ambassador's meetings or to classified cable traffic."
+  },
+  {
+   "record_id": "PR-0601",
+   "asset_id": "A-017",
+   "date": "2025-11-18",
+   "doc_ref": "PRAGUE-OPS-2025-0391 line 9",
+   "topic": "family",
+   "text": "Asset said the family spends every New Year holiday with the wife's parents in Nizhny Novgorod."
+  },
+  {
+   "record_id": "PR-0602",
+   "asset_id": "A-017",
+   "date": "2026-02-10",
+   "doc_ref": "PRAGUE-OPS-2026-0058 line 12",
+   "topic": "access",
+   "text": "Asset said only the registry head, a counsellor, signs the classified cable log; registry clerks never do."
+  },
+  {
+   "record_id": "PR-0603",
+   "asset_id": "A-017",
+   "date": "2026-03-03",
+   "doc_ref": "PRAGUE-OPS-2026-0090 line 10",
+   "topic": "routine",
+   "text": "Asset said they walk to the embassy every day and keep the embassy-issued phone in a desk drawer overnight."
+  },
+  {
+   "record_id": "PR-0604",
+   "asset_id": "A-017",
+   "date": "2026-05-12",
+   "doc_ref": "PRAGUE-OPS-2026-0171 line 11",
+   "topic": "family",
+   "text": "Asset said their son attends the embassy school and their wife works in the embassy's commercial section."
+  },
+  {
+   "record_id": "PR-0605",
+   "asset_id": "A-017",
+   "date": "2026-07-21",
+   "doc_ref": "PRAGUE-OPS-2026-0244 line 13",
+   "topic": "security",
+   "text": "Asset said the embassy security officer interviews registry staff once a year, usually in January."
+  },
+  {
+   "record_id": "PR-0606",
+   "asset_id": "A-017",
+   "date": "2026-09-29",
+   "doc_ref": "PRAGUE-OPS-2026-0329 line 8",
+   "topic": "personnel",
+   "text": "Asset said the registry head plans to retire in summer 2027 and that no deputy head post exists in the registry."
+  },
+  {
+   "record_id": "PR-0611",
+   "asset_id": "A-022",
+   "date": "2024-06-04",
+   "doc_ref": "PRAGUE-OPS-2024-0177 line 7",
+   "topic": "access",
+   "text": "Asset said he drives the trade mission's deputy head and waits at the Holesovice Market garage during meetings."
+  },
+  {
+   "record_id": "PR-0612",
+   "asset_id": "A-022",
+   "date": "2025-02-18",
+   "doc_ref": "PRAGUE-OPS-2025-0061 line 9",
+   "topic": "access",
+   "text": "Asset said he never enters the embassy building; mission staff meet him at the car."
+  },
+  {
+   "record_id": "PR-0613",
+   "asset_id": "A-022",
+   "date": "2026-04-09",
+   "doc_ref": "PRAGUE-OPS-2026-0118 line 10",
+   "topic": "consular",
+   "text": "Asset said mission staff rarely talk about the embassy's consular section and he hears nothing about it."
   }
  ],
  "press_articles": [
@@ -195,6 +308,27 @@
    "url": "https://example.invalid/rpi/2026-11-09-expulsions",
    "title": "Czech government to expel three Russian diplomats",
    "snippet": "The foreign ministry named second secretaries Volkov, Orlov and Belov and gave the three Russian diplomats until 12 November to leave."
+  },
+  {
+   "article_id": "OS-7101",
+   "outlet": "Radio Prague International (synthetic stand-in)",
+   "language": "en",
+   "published": "2026-11-13",
+   "url": "https://example.invalid/rpi/2026-11-13",
+   "title": "Foreign ministry to summon Russian ambassador",
+   "snippet": "The Czech foreign ministry said it will summon the Russian ambassador on 18 November over the expulsion dispute."
+  }
+ ],
+ "cross_source_reporting": [
+  {
+   "record_id": "XS-0701",
+   "source_id": "S-HALYARD",
+   "source_desc": "GS/HALYARD, separate Station asset, Russian trade mission",
+   "date": "2026-11-14",
+   "report_ref": "PRAGUE-FIR-2026-0465",
+   "topic": "security inquiry",
+   "text": "Mission staff say the embassy security officer spent Friday questioning consular employees one by one about missing documents.",
+   "sub_source": "trade mission colleague"
   }
  ]
 }

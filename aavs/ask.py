@@ -32,6 +32,11 @@ Answer in plain English, at most 120 words. End with a line "Records: " listing 
 ASK_TOOLS = [t for t in TOOLS if t["name"] in TOOL_TO_CHECK]
 
 
+def _file(asset_id):
+    from .asset_files import as_text
+    return as_text(asset_id) or "(none on file)"
+
+
 def _claim(claim_id):
     with app_tx() as c:
         cl = c.execute("SELECT * FROM claims WHERE claim_id=?", (claim_id,)).fetchone()
@@ -83,6 +88,7 @@ def ask(user, run_id, claim_id, question):
               f"Claim window: {cl.get('window_start') or 'none'} to {cl.get('window_end') or 'none'}; date reported: {cl.get('claim_date') or 'unknown'}.\n"
               f"Your earlier finding: {f['status'] if f else 'none'}. {(f or {}).get('summary') or ''}\n"
               f"Open questions you noted: {(f or {}).get('uncertainties') or '[]'}\n\n"
+              f"The Station's file on this asset (background you may cite; it is not a record of this meeting):\n{_file(cl['asset_id'])}\n\n"
               f"The officer asks: {question}\n(When you call a check, use claim_id {claim_id}.)")
     answer = _ask_claude_code(prompt, handle) if mode == "claude_code" else _ask_api(prompt, handle)
     with app_tx() as c:

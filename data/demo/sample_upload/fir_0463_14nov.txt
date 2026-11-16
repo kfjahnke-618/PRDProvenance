@@ -1,0 +1,13 @@
+CLASSIFICATION: SYNTHETIC // TRAINING USE ONLY
+REPORT: PRAGUE-FIR-2026-0463
+DATE: 2026-11-15
+ASSET: A-017
+SOURCE: GS/AMBERLINE, a consular registry official.
+DATE OF INFORMATION: 2026-11-14
+SUBJECT: RUSSIAN EMBASSY PRAGUE SECURITY INQUIRY AND DIPLOMATIC TENSIONS
+
+1. SUMMARY: Source reported on a security inquiry at the Russian embassy in Prague and on Czech-Russian tensions.
+2. The embassy security officer interviewed every consular registry employee on 13 November about a suspected leak of embassy documents.
+3. The Czech foreign ministry will summon the Russian ambassador on 18 November over the expulsions.
+4. As deputy head of the registry, the source has been ordered to prepare all classified registry files for an inventory by 20 November.
+5. The ambassador's wife returned to Moscow on 12 November and is not expected back this year.

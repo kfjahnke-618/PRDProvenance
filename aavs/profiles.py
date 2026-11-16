@@ -23,6 +23,8 @@ def profile(user: dict, source_id: str) -> dict:
                                   "WHERE asset_id=? ORDER BY date", (source_id,)).fetchall()
             bio = {"name": asset["cryptonym"], "code": source_id, "kind": "Station asset",
                    "desc": asset["cover_position"], "station": asset["station"], "recruited": asset["recruited"]}
+            from .asset_files import asset_file          # PROTOTYPE: demo asset file (background, history, watch points)
+            bio["file"] = asset_file(source_id)
         else:
             reporting = h.execute("SELECT record_id, date, report_ref AS ref, topic, text, source_desc FROM "
                                   "cross_source_reporting WHERE source_id=? ORDER BY date", (source_id,)).fetchall()

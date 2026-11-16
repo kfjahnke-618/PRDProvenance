@@ -959,7 +959,7 @@ function stepRelease() {
     <div class="lead"><h2>Decide who sees your rulings</h2><p>Nothing leaves this screen until you release it. Recipients see the claim, your ruling and your reasoning. They never see location or CI records.</p></div>
     <div class="card rel-guide"><b>${ic("info")} Who gets this and why</b>
       <div class="rg-grid">${["case_officer", "cmo", "chief_of_station"].map((r) => `<div><b>${h(ROLE_LABEL[r])}</b><span>${h(REL_WHY[r])}</span></div>`).join("")}</div>
-      <p class="hint"><b>Usually:</b> confirmed or dismissed rulings go to the case officer and Collection Management (pre-ticked below). “More validation” goes to Collection Management and the Chief only; it is never sent to the case officer until it is resolved. Dismissed discrepancies reach the Chief for a second review automatically, whatever you tick. Every release is logged.</p></div>
+      <p class="hint"><b>Usually:</b> “Concern stands” and “Explained” rulings go to the case officer and Collection Management (pre-ticked below). “More validation” goes to Collection Management and the Chief only; it is never sent to the case officer until it is resolved. Dismissed discrepancies reach the Chief for a second review automatically, whatever you tick. Every release is logged.</p></div>
     ${open.length ? `<div class="callout warn">${ic("alert")}<span>${plural(open.length, "flag")} still ${open.length === 1 ? "has" : "have"} no ruling.</span><button class="btn sm" data-step="3">Back to review</button></div>` : ""}
     ${ruled.length ? `<div class="card"><div class="rhead"><span>${plural(ruled.length, "ruling")}</span>
         <span class="r-all"><span class="hint">Shortcut · release every ruling to:</span>${roles.map((r) => `<button class="toggle" data-relall="${r}">${h(ROLE_LABEL[r])}</button>`).join("")}</span></div>${rows}</div>
@@ -1166,7 +1166,7 @@ function chiefHome() {
       ${tile(denials, "refused requests", "disc", `data-view="audit"`)}${tile(pulls, "location pulls", "disc", `data-view="audit"`)}</div>
     ${assetGlance()}
     <div class="card panel" id="master"><div class="panel-h"><b>Station picture · every source</b><span class="hint">Click a source for its profile</span></div>
-      <div class="tblwrap"><table class="master"><thead><tr><th>Source</th><th>Last meeting</th><th class="num">Packages</th><th class="num">Rulings to you</th><th class="num">Confirmed discrepancies</th><th class="num">Alignments</th><th class="num">Open follow-ups</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+      <div class="tblwrap"><table class="master"><thead><tr><th>Source</th><th>Last meeting</th><th class="num">Packages</th><th class="num">Rulings to you</th><th class="num">Concerns that stand</th><th class="num">Alignments</th><th class="num">Open follow-ups</th></tr></thead><tbody>${rows}</tbody></table></div></div>
     ${pairs.length ? `<div class="callout warn">${ic("alert")}<span>${pairs.map((p) => `<b>${p.sources.map((s) => h(srcName(s))).join(" ↔ ")}</b> aligned on ${p.count} separate stories.`).join(" ")} <button class="linkbtn" data-view="network">Open network view</button></span></div>` : ""}
     ${standardsLink()}</div>`;
 }
@@ -1178,14 +1178,14 @@ function cmoHome() {
     return `<tr><td><b>${h(a.name || a.id)}</b> <span class="mono faint">${h(a.id)}</span></td><td class="num">${b.n}</td><td class="num">${b.confirmed || 0}</td><td class="num">${b.dismissed || 0}</td><td class="num ${b.disc ? "t-disc" : "faint"}">${b.disc}</td></tr>`; }).join("");
   const steps = stepStrip([
     { t: "Released rulings", sub: "What the station decided", count: rel.length, act: `data-view="released"` },
-    { t: "Rulings by source", sub: "What was confirmed or dismissed", act: `data-act="jump" data-to="bysrc"` },
+    { t: "Rulings by source", sub: "Which concerns stood and which were explained", act: `data-act="jump" data-to="bysrc"` },
     { t: "Follow up", sub: "Ask the station", count: (S.threads || []).filter((t) => t.status === "open").length, act: `data-view="followups"` },
   ]);
   return `<div class="page">${hello(`<button class="btn" data-act="upload">${ic("upload")} Upload FIR</button>`)}
     <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
     ${disseminationPanel()}
     <div class="card panel" id="bysrc"><div class="panel-h"><b>Released rulings by source</b></div>
-      <div class="tblwrap"><table class="master"><thead><tr><th>Source</th><th class="num">Released</th><th class="num">Confirmed</th><th class="num">Dismissed</th><th class="num">Confirmed discrepancies</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+      <div class="tblwrap"><table class="master"><thead><tr><th>Source</th><th class="num">Released</th><th class="num">Concern stands</th><th class="num">Explained</th><th class="num">Discrepancies that stand</th></tr></thead><tbody>${rows}</tbody></table></div></div>
     <div class="card panel"><div class="panel-h"><b>Latest rulings</b><button class="linkbtn" data-view="released">All released ›</button></div>
       ${rel.slice(0, 5).map(relRow).join("") || `<div class="empty">${ic("inbox")}<b>Nothing released to you yet.</b><span>Rulings appear here once a validation officer releases them to Collection Management.</span></div>`}</div>
     ${standardsLink()}</div>`;
@@ -1609,6 +1609,8 @@ function sourcePage() {
         <p class="hint">${b.station ? `Station ${h(b.station)} · ` : ""}${b.recruited ? `Recruited ${h(fmtDate(b.recruited))}` : "Not on the AAVS roster; reporting only"} · ${plural(p.packages.length, "meeting")} · ${plural(p.reporting_count, "prior report")}</p></div>
       <span class="prof-note">${ic("lock")} ${h(p.note)}</span></div>
     ${align.length ? `<div class="callout warn big">${ic("alert")}<span><b>Repeats another source.</b> ${align.map((x) => `${h(x.name)} reported ${x.stories} of the same stories`).join("; ")}. Independent sources rarely track each other this closely. <button class="linkbtn" data-act="pairfilter" data-a="${h(b.code)}" data-b="${h(align[0].source)}">See the stories</button></span></div>` : ""}
+    ${assetFileCard(b)}
+    ${behaviorPanel(b.code)}
     ${t ? `<div class="prof-kpis card"><div class="kpi-donut">${donut(sc, t)}</div><div class="kpi-main"><div class="panel-h"><b>What the records say about ${h(b.name)}'s claims</b><span class="hint">A breakdown of claims, not a rating of the source</span></div>
         ${pctRows(sc, t)}<p class="kpi-foot"><b>${pct(p.independently_checked, t)}%</b> of claims (${p.independently_checked} of ${t}) were checked against at least one source outside the asset.</p></div></div>` : ""}
     <div class="prof-grid">
@@ -1834,6 +1836,7 @@ async function openSource(id) {
   render();
   try {
     S.profile = await api(`/api/sources/${encodeURIComponent(id)}`);
+    if (S.profile?.bio?.kind === "Station asset") await loadObs(id);
     if (!S.assetProfiles) await loadAssetProfiles();
     if (!S.network) S.network = { source_info: S.profile.source_info, pairs: [], clusters: [] };
   } catch (e) { toast(e.message, true); return go(can("view_network") ? "network" : "home"); }
@@ -1995,7 +1998,7 @@ function docModal(docId, line) {
 function keysModal() {
   overlay(`<div class="modal small"><header><h3>Keyboard shortcuts (in Review)</h3><button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
     <div class="shortcuts"><span class="kbd">j</span><span>Next claim</span><span class="kbd">k</span><span>Previous claim</span>
-      <span class="kbd">1 2 3</span><span>Confirm · Dismiss · More validation</span><span class="kbd">r</span><span>Write your reasoning</span>
+      <span class="kbd">1 2 3</span><span>Concern stands · Explained · Can't tell yet</span><span class="kbd">r</span><span>Write your reasoning</span>
       <span class="kbd">⌘ ↵</span><span>Record the ruling and move on</span><span class="kbd">o</span><span>Open the source document</span><span class="kbd">Esc</span><span>Close</span></div></div>`);
 }
 function uploadDrawer() {
@@ -2891,6 +2894,22 @@ function behaviorPanel(assetId) {
   return `<details class="behav" open><summary><b>${pv("filed")} Behavior over time</b><span>The case officer's own notes across ${plural(new Set(o.notes.map((n) => n.meeting_date)).size, "meeting")}. A pattern to weigh, not a score.</span></summary>
     ${rec.length ? `<p class="bh-rec">${ic("alert")} <span>Recurring: ${rec.map(([k, d]) => `<b>${h(THEME_LABEL[k] || k)}</b> (${d.map((x) => fmtDate(x)).join(", ")})`).join(" · ")}</span></p>` : ""}
     <ol class="bh-list">${o.notes.map((n) => `<li><span class="mono">${h(fmtDate(n.meeting_date))}</span><span>${h(n.text)}</span><span class="bh-t">${n.themes.map((t) => `<em class="th th-${t.replace(/\s/g, "-")}">${h(THEME_LABEL[t] || t)}</em>`).join("")}</span></li>`).join("")}</ol></details>`;
+}
+
+// ------------------------------------------------------------------ PROTOTYPE: asset file on the source profile
+function assetFileCard(b) {
+  const f = b.file; if (!f) return "";
+  const kv = [["Born", f.born], ["Family", f.family], ["Recruitment", f.recruitment], ["Motivation", f.motivation], ["Payments", f.compensation],
+    ["Access", f.access], ["Routine", f.routine], ["Devices", f.devices], ["Tradecraft", f.tradecraft], ["Meetings", f.meetings]].filter(([, v]) => v);
+  return `<details class="card afile" open><summary><b>${ic("file")} Asset file</b><span>${h(f.summary || "")}</span></summary>
+    <div class="af-grid"><dl class="af-kv">${kv.map(([k, v]) => `<dt>${h(k)}</dt><dd>${h(v)}</dd>`).join("")}</dl>
+      <div class="af-side">
+        ${f.career ? `<div class="eyebrow">Career</div><ol class="af-tl">${f.career.map(([d, t]) => `<li><span class="mono">${h(d)}</span><span>${h(t)}</span></li>`).join("")}</ol>` : ""}
+        ${f.testing ? `<div class="eyebrow">Past testing</div><ol class="af-tl">${f.testing.map(([d, t]) => `<li><span class="mono">${h(d)}</span><span>${h(t)}</span></li>`).join("")}</ol>` : ""}
+        ${f.contacts ? `<div class="eyebrow">Known contacts</div><ul class="af-ul">${f.contacts.map((x) => `<li>${h(x)}</li>`).join("")}</ul>` : ""}
+        ${f.watch_points ? `<div class="eyebrow af-watch">${ic("alert")} Station watch points</div><ul class="af-ul af-w">${f.watch_points.map((x) => `<li>${h(x)}</li>`).join("")}</ul>` : ""}
+      </div></div>
+    <p class="hint">Background the Station holds on this asset. Ask AAVS can cite it; it is not evidence about any one meeting.</p></details>`;
 }
 
 $("#stage").innerHTML = loading;
