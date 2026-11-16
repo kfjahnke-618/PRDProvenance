@@ -601,7 +601,7 @@ function stepIntake(p) {
   return `<div class="col-wrap">
     <div class="lead"><h2>What was filed</h2><p>These are the original records for this meeting. They are read-only from the moment they are ingested, and every line is numbered so any later flag traces to the exact sentence.</p></div>
     <div class="doctabs">${tabs}</div>
-    <div class="card">${d ? `${DOC_KEY}<div class="source full">${d.lines.map((l) => docLine(l, false)).join("")}</div>
+    <div class="card">${d ? `${DOC_KEY}${S.run ? `<p class="hint doc-claims-hint">${pv("aavs")} Tags under a line show what AAVS made of it. Click one to open that claim.</p>` : ""}<div class="source full">${d.lines.map((l) => docLine(l, false) + lineClaims(d, l.line_no)).join("")}</div>
       <div class="source-foot"><span>${pv("filed")} ${ic("lock")} Original record · read-only</span><span>${d.lines.length} lines</span></div>` : ""}</div>
     ${!S.run && !p.running && can("run_validation") ? runPanel() : `<div class="actions"><span class="hint"></span>${next}</div>`}
   </div>`;
@@ -654,11 +654,15 @@ function stepReview() {
   const flags = its.filter(isFlag), rest = its.filter((i) => !isFlag(i));
   const row = (it) => { const d = lastRuling(it), s = it.finding?.status || "UNCHECKED";
     return `<button class="nrow s-${s} ${it.claim.claim_id === S.claimId ? "on" : ""}" data-claim="${h(it.claim.claim_id)}">
-      <span class="sico" title="${h(label(s))}">${ic(STATUS_ICON[s] || "info")}</span><span class="nt">${h(shortClaim(it.claim.text))}</span>${d ? `<span class="ok" title="Ruled">${ic("check")}</span>` : ""}</button>`; };
+      <span class="sico" title="${h(label(s))}">${ic(STATUS_ICON[s] || "info")}</span><span class="nt">${h(shortClaim(it.claim.text))}<em class="nline">${S.run.documents[it.claim.doc_id]?.doc_type === "OPS_CABLE" ? "Cable" : "FIR"} L${it.claim.line_no}</em></span>${d ? `<span class="ok" title="Ruled">${ic("check")}</span>` : ""}</button>`; };
+  const F = S.navFilter || "all", show = (it) => F === "all" || (F === "flags" ? isFlag(it) : F === "unc" ? ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(it.finding?.status) : it.finding?.status === "CORROBORATED");
+  const chip = (k, t, n) => `<button class="nf-chip ${F === k ? "on" : ""}" data-act="navfilter" data-k="${k}">${t} <span>${n}</span></button>`;
+  const nUnc = its.filter((i) => ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(i.finding?.status)).length, nOk = its.filter((i) => i.finding?.status === "CORROBORATED").length;
   const nav = `<aside class="navlist">
     <button class="btn sm back-assess" data-step="2">${ic("back")} AAVS assessment</button>
-    <div class="ng">Flags <span>${flags.length - openFlags().length}/${flags.length} ruled</span></div>${flags.map(row).join("") || '<div class="nnone">None</div>'}
-    <div class="ng">For awareness <span>${rest.length}</span></div>${rest.map(row).join("")}</aside>`;
+    <div class="nf-chips">${chip("all", "All", its.length)}${chip("flags", "Flags", flags.length)}${chip("unc", "Unchecked", nUnc)}${chip("ok", "Supported", nOk)}</div>
+    <div class="ng">Flags <span>${flags.length - openFlags().length}/${flags.length} ruled</span></div>${flags.filter(show).map(row).join("") || '<div class="nnone">None</div>'}
+    <div class="ng">For awareness · no ruling needed <span>${rest.filter(show).length}</span></div>${rest.filter(show).map(row).join("")}</aside>`;
   return nav + `<section class="focus" id="focus">${focusPanel()}</section>`;
 }
 
@@ -751,10 +755,9 @@ function sourceExcerpt(doc, line) {
 
 function evidenceSection(it) {
   const ev = it.finding?.evidence || [];
+  if (["UNCHECKED", "NEEDS_CLARIFICATION"].includes(it.finding?.status)) return uncheckedSection(it);
   if (!ev.length) {
-    const msg = it.finding?.status === "NEEDS_CLARIFICATION" ? "Held for human clarification before any check runs."
-      : "No record outside the asset bears on this claim. It stays unchecked, never clean.";
-    return `<div class="section pvs pvs-record" id="sec-records"><div class="eyebrow">${pv("record")} What the records show</div><div class="callout">${ic("info")}<span>${h(msg)}</span></div></div>`;
+    return uncheckedSection(it);
   }
   const seen = new Set();
   const uniq = ev.filter((e) => !seen.has(e.record_id) && seen.add(e.record_id));
@@ -933,7 +936,9 @@ function stepRelease() {
   const its = items(), ruled = its.filter(lastRuling), open = openFlags();
   const unchecked = its.filter((i) => ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(i.finding?.status));
   const roles = S.session.releasable_roles;
-  const draft = (it) => (S.relDraft[it.finding.finding_id] ||= [...lastRuling(it).release_to]);
+  // Recommended recipients are pre-selected for rulings that have never been released. Nothing is sent until "Release".
+  const recommend = (d) => d.decision === "further_validation" ? ["cmo", "chief_of_station"] : ["case_officer", "cmo"];
+  const draft = (it) => (S.relDraft[it.finding.finding_id] ||= lastRuling(it).release_to.length ? [...lastRuling(it).release_to] : recommend(lastRuling(it)));
   const dirty = ruled.filter((it) => draft(it).slice().sort().join() !== lastRuling(it).release_to.slice().sort().join());
   const rows = ruled.map((it) => { const d = lastRuling(it), dr = draft(it), s = it.finding.status;
     return `<div class="rrow"><div class="r-main"><div class="r-claim">${h(it.claim.text)}</div>
@@ -941,15 +946,15 @@ function stepRelease() {
           <button class="linkbtn" data-claim="${h(it.claim.claim_id)}" data-goto="3">Open in review</button></div>
         <div class="r-rat">${PM}“${h(d.rationale)}”</div></div>
       <div class="r-to">${roles.map((r) => { const blocked = r === "case_officer" && d.decision === "further_validation";
-        return `<button class="toggle ${dr.includes(r) ? "on" : ""}" data-rel="${r}" data-fid="${h(it.finding.finding_id)}" ${blocked ? 'disabled title="Open questions are not passed to the handler"' : ""}>${h(ROLE_LABEL[r])}</button>`; }).join("")}
+        return `<button class="toggle chk ${dr.includes(r) ? "on" : ""}" aria-pressed="${dr.includes(r)}" data-rel="${r}" data-fid="${h(it.finding.finding_id)}" ${blocked ? 'disabled title="Open questions are not passed to the handler"' : ""}>${h(ROLE_LABEL[r])}</button>`; }).join("")}
         ${d.decision === "further_validation" ? `<span class="held">${ic("lock")} Held from the case officer until validation is complete</span>` : ""}</div></div>`; }).join("");
   return `<div class="col-wrap">
     <div class="lead"><h2>Decide who sees your rulings</h2><p>Nothing leaves this screen until you release it. Recipients see the claim, your ruling and your reasoning. They never see location or CI records.</p></div>
     ${open.length ? `<div class="callout warn">${ic("alert")}<span>${plural(open.length, "flag")} still ${open.length === 1 ? "has" : "have"} no ruling.</span><button class="btn sm" data-step="3">Back to review</button></div>` : ""}
     ${ruled.length ? `<div class="card"><div class="rhead"><span>${plural(ruled.length, "ruling")}</span>
         <span class="r-all"><span class="hint">Shortcut · release every ruling to:</span>${roles.map((r) => `<button class="toggle" data-relall="${r}">${h(ROLE_LABEL[r])}</button>`).join("")}</span></div>${rows}</div>
-      <div class="actions"><span class="hint">${dirty.length ? `${plural(dirty.length, "change")} not saved yet.` : "Release settings are saved."}</span>
-        <button class="btn primary" data-act="saverelease" ${dirty.length ? "" : "disabled"}>${ic("check")} Save release</button></div>`
+      <div class="rel-bar"><span>${dirty.length ? `<b>${plural(dirty.length, "ruling")} ready to release.</b> Recommended recipients are ticked; change any before you send.` : `${ic("check")} Every ruling's release is saved.`}</span>
+        <button class="btn primary lg" data-act="saverelease" ${dirty.length ? "" : "disabled"}>${ic("check")} ${dirty.length ? `Release ${plural(dirty.length, "ruling")}` : "Released"}</button></div>`
       : `<div class="card emptycard"><h3>No rulings yet</h3><p>Rule on the flags in Review, then come back to release them.</p><button class="btn primary" data-step="3">Go to review</button></div>`}
     ${unchecked.length ? `<details class="more"><summary>${plural(unchecked.length, "claim")} could not be verified</summary><div class="more-b col">
         <span class="hint">These stay marked unchecked in the record. They are never presented as clean.</span>
@@ -2126,6 +2131,11 @@ document.addEventListener("click", async (e) => {
     case "nextopen": return nextOpen();
     case "rule": return submitRuling();
     case "saverelease": return saveRelease();
+    case "navfilter": S.navFilter = t.dataset.k; S._keepScroll = true; return renderMain();
+    case "askco": { const it = items().find((i) => i.claim.claim_id === t.dataset.cid); await go("followups");
+      if ($("#fuNewPkg")) { $("#fuNewPkg").value = S.pkgId || pkg()?.package_id; $("#fuNewBody").value = `Can you corroborate this from your side, or re-debrief the asset? “${it?.claim.text || ""}” The station has no record that covers it.`; $("#fuNewBody").focus(); } return; }
+    case "morevalid": { const f = current()?.finding; if (!f) return; S.drafts[f.finding_id] = { ...(S.drafts[f.finding_id] || {}), decision: "further_validation", open: true, rationale: S.drafts[f.finding_id]?.rationale || "" };
+      S._keepScroll = true; renderMain(); return $("#rationale")?.focus(); }
     case "allrel": S.relPkg = null; return render();
     case "opencomposer": S.drafts[current().finding.finding_id].open = true; S._keepScroll = true; renderMain(); return $("#rationale")?.focus();
     case "pastetoggle": { const ta = $("#" + t.dataset.target); ta.hidden = !ta.hidden; if (!ta.hidden) ta.focus(); return; }
@@ -2694,6 +2704,34 @@ function assessmentPanel(r) {
         <ol class="as-steps">${steps.map(([t, act, lbl]) => `<li><span>${h(t)}</span>${act ? `<button class="btn sm" ${act}>${h(lbl)} ${ic("right")}</button>` : ""}</li>`).join("") || "<li><span>Nothing outstanding.</span></li>"}</ol>
         <p class="hint">Suggested by fixed rules from AAVS's findings. The decisions are yours.</p>
         </div>${qs.length ? `<div><div class="eyebrow">${pv("aavs")} Open questions AAVS raised</div><ul class="as-qs">${qs.map((q) => `<li>${h(q)}</li>`).join("")}</ul></div>` : ""}</div></div></div>`;
+}
+
+// ------------------------------------------------------------------ PROTOTYPE: unchecked claims lead somewhere; documents link to claims
+const SRC_PHRASE = { location_records: "the phone records", ci_surveillance: "the countersurveillance logs", prior_reporting: "the asset's earlier reports",
+  cross_source: "other sources' reporting", open_source: "the press archive" };
+function uncheckedSection(it) {
+  const f = it.finding || {}, cs = f.checks_selected || {}, why = cs.why && /\s/.test(cs.why) ? cs.why : "";
+  if (f.status === "NEEDS_CLARIFICATION") return `<div class="section pvs pvs-record" id="sec-records"><div class="eyebrow">${pv("record")} What the records show</div>
+    <div class="callout">${ic("info")}<span>Held for human clarification: the claim is too ambiguous to check as written. Ask the case officer what the asset meant.</span></div>
+    <div class="unc-act"><button class="btn sm" data-act="askco" data-cid="${h(it.claim.claim_id)}">${ic("chat")} Ask the case officer</button></div></div>`;
+  const checks = cs.checks || [], seen = new Set(), ev = (f.evidence || []).filter((e) => !seen.has(e.record_id) && seen.add(e.record_id));
+  const searched = checks.length ? `AAVS searched ${[...new Set(checks.map((c) => SRC_PHRASE[c.check] || c.check))].join(" and ")}${ev.length ? `, looked at ${plural(ev.length, "record")},` : ""} and found nothing that bears on this claim.`
+    : "None of the Station's sources can test this kind of claim, so AAVS had nothing to search.";
+  return `<div class="section pvs pvs-record" id="sec-records"><div class="eyebrow">${pv("record")} What the records show</div>
+    <div class="card unc-card"><b>No Station record settles this claim.</b>
+      <p>${h(searched)} It is kept as <b>unchecked</b>: an open question, never treated as true or false. That is deliberate; a validation tool that guesses is worse than one that says it cannot tell.</p>
+      ${why ? `<p class="unc-why">${pv("aavs")} <span>${h(why)}</span></p>` : ""}
+      <div class="unc-act"><span class="hint">To close the gap:</span>
+        <button class="btn sm" data-act="askco" data-cid="${h(it.claim.claim_id)}">${ic("chat")} Ask the case officer to corroborate</button>
+        ${can("dispose") ? `<button class="btn sm" data-act="morevalid">Rule: more validation</button>` : ""}</div>
+      ${ev.length ? `<details class="unc-recs"><summary>Records AAVS looked at that did not bear on it (${ev.length})</summary>${ev.map(evCard).join("")}</details>` : ""}</div></div>`;
+}
+function lineClaims(doc, line) {
+  if (!S.run) return "";
+  const cs = items().filter((i) => i.claim.doc_id === doc.doc_id && i.claim.line_no === line);
+  if (!cs.length) return "";
+  return `<div class="lc">${cs.map((i) => { const st = i.finding?.status || "UNCHECKED";
+    return `<button class="lc-chip s-${st}" data-claim="${h(i.claim.claim_id)}" data-goto="1" title="${h(i.claim.text)}"><span class="sdot"></span>${h(label(st))} · ${h(shortClaim(i.claim.text).slice(0, 48))}</button>`; }).join("")}</div>`;
 }
 
 $("#stage").innerHTML = loading;
