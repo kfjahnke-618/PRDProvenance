@@ -266,6 +266,14 @@ def api_run_status(user, run_id):
                    elapsed_s=run["elapsed_s"] if run["status"] == "running" else run["duration_s"], error=run["error"])
 
 
+@app.get("/api/station-flow")
+@api
+def api_station_flow(user):
+    """PROTOTYPE - how the roles hand work to each other and what it produced, filtered to what this role may see."""
+    from ..flow import station_flow
+    return jsonify(station_flow(user))
+
+
 @app.get("/api/runs/<run_id>/decisions")
 @api
 def api_run_decisions(user, run_id):

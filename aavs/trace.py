@@ -60,7 +60,7 @@ def run_trace(run_id):
         ev.append({"t": _secs(start, r["created_at"]), "kind": "check", "who": who_ai, "check": r["check_type"],
                    "title": f"Checked {KIND.get(r['check_type'], r['check_type'])}",
                    "claim": {"line": cl.get("line_no"), "text": _short(cl.get("text"), 90)},
-                   "why": _short(r["reason"], 260), "result": _short(result, 220), "tone": tone})
+                   "why": _short(r["reason"], 260), "result": _short(result, 220), "tone": tone, "n": n})
     if finds:
         skipped = 0
         for f in finds:

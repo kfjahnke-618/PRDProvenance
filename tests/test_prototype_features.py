@@ -162,3 +162,17 @@ def test_what_aavs_decided_is_for_validation_officers_and_honest_about_mode(clie
     assert kinds["check"] == "rules" and kinds["end"] == "human"
     as_user(client, "u.co")
     assert client.get(f"/api/runs/{run}/decisions").status_code == 403
+
+
+def test_station_flow_shows_each_role_only_what_it_may_see(client):
+    as_user(client, "u.vo")
+    f = client.get("/api/station-flow").get_json()
+    assert f["view"] == "station" and f["packages"] and {"stage", "flags", "ruled"} <= set(f["packages"][0])
+    as_user(client, "u.co")
+    body = client.get("/api/station-flow").get_data(as_text=True)
+    f = client.get("/api/station-flow").get_json()
+    assert f["view"] == "field" and "flags" not in body and "DISCREPANCY" not in body and "LP-" not in body
+    assert {m["asset_id"] for m in f["meetings"]} == {"A-017"}
+    as_user(client, "u.cmo")
+    f = client.get("/api/station-flow").get_json()
+    assert f["view"] == "cmo" and all(set(r) == {"package_id", "asset_id", "meeting_date", "state", "released_to_you", "firs"} for r in f["reports"])
