@@ -950,10 +950,13 @@ function stepRelease() {
           <button class="linkbtn" data-claim="${h(it.claim.claim_id)}" data-goto="3">Open in review</button></div>
         <div class="r-rat">${PM}“${h(d.rationale)}”</div></div>
       <div class="r-to">${roles.map((r) => { const blocked = r === "case_officer" && d.decision === "further_validation";
-        return `<button class="toggle chk ${dr.includes(r) ? "on" : ""}" aria-pressed="${dr.includes(r)}" data-rel="${r}" data-fid="${h(it.finding.finding_id)}" ${blocked ? 'disabled title="Open questions are not passed to the handler"' : ""}>${h(ROLE_LABEL[r])}</button>`; }).join("")}
+        return `<button class="toggle chk ${dr.includes(r) ? "on" : ""}" aria-pressed="${dr.includes(r)}" data-rel="${r}" data-fid="${h(it.finding.finding_id)}" ${blocked ? 'disabled title="Open questions are not passed to the handler until they are resolved"' : `title="${h(REL_WHY[r])}"`}>${h(ROLE_LABEL[r])}</button>`; }).join("")}
         ${d.decision === "further_validation" ? `<span class="held">${ic("lock")} Held from the case officer until validation is complete</span>` : ""}</div></div>`; }).join("");
   return `<div class="col-wrap">
     <div class="lead"><h2>Decide who sees your rulings</h2><p>Nothing leaves this screen until you release it. Recipients see the claim, your ruling and your reasoning. They never see location or CI records.</p></div>
+    <div class="card rel-guide"><b>${ic("info")} Who gets this and why</b>
+      <div class="rg-grid">${["case_officer", "cmo", "chief_of_station"].map((r) => `<div><b>${h(ROLE_LABEL[r])}</b><span>${h(REL_WHY[r])}</span></div>`).join("")}</div>
+      <p class="hint"><b>Usually:</b> confirmed or dismissed rulings go to the case officer and Collection Management (pre-ticked below). “More validation” goes to Collection Management and the Chief only; it is never sent to the case officer until it is resolved. Dismissed discrepancies reach the Chief for a second review automatically, whatever you tick. Every release is logged.</p></div>
     ${open.length ? `<div class="callout warn">${ic("alert")}<span>${plural(open.length, "flag")} still ${open.length === 1 ? "has" : "have"} no ruling.</span><button class="btn sm" data-step="3">Back to review</button></div>` : ""}
     ${ruled.length ? `<div class="card"><div class="rhead"><span>${plural(ruled.length, "ruling")}</span>
         <span class="r-all"><span class="hint">Shortcut · release every ruling to:</span>${roles.map((r) => `<button class="toggle" data-relall="${r}">${h(ROLE_LABEL[r])}</button>`).join("")}</span></div>${rows}</div>
@@ -2717,6 +2720,11 @@ function assessmentPanel(r) {
         </div>${qs.length ? `<div><div class="eyebrow">${pv("aavs")} Open questions AAVS raised</div><ul class="as-qs">${qs.map((q) => `<li>${h(q)}</li>`).join("")}</ul></div>` : ""}</div></div></div>`;
 }
 
+const REL_WHY = {
+  case_officer: "Runs the asset and acts on the ruling: re-debriefs, changes tradecraft, answers you in Follow-ups.",
+  cmo: "Decides whether the intelligence reports go out to customers; needs to know what is confirmed or doubtful first.",
+  chief_of_station: "Oversight, and authorizes the next meeting. Sees dismissed discrepancies for a second review regardless.",
+};
 // ------------------------------------------------------------------ PROTOTYPE: unchecked claims lead somewhere; documents link to claims
 const SRC_PHRASE = { location_records: "the phone records", ci_surveillance: "the countersurveillance logs", prior_reporting: "the asset's earlier reports",
   cross_source: "other sources' reporting", open_source: "the press archive" };
