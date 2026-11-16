@@ -263,3 +263,43 @@ def test_v2_cross_asset_comparison_respects_clearance():
         return
     narrow = tools.run_check("RUN-T", "u.ci", cl, "cross_source", {"keywords": "consular section"}, "t")
     assert not any(r["record_id"].startswith("PRAGUE-FIR") and "A-022" in (r.get("source_desc") or "") for r in narrow["records"])
+
+
+def test_agent_controls_answer_the_three_questions_and_keep_counts_from_field_roles(client):
+    """What the agent decides, what catches it, whose access it runs under. Counts only for audit-log roles (Guardrail 5)."""
+    as_user(client, "u.vo")
+    d = client.get("/api/agent-controls").get_json()
+    assert len(d["sources"]) == 7 and d["decides"] and d["never_decides"] and d["cannot_reach"]
+    assert d["runs_as"]["user_id"] == "u.vo" and d["runs_as"]["can_start"] is True
+    assert d["identity"]["mode"] == "offline" and "no AI" in d["identity"]["now"]
+    m = d["measured"]
+    assert m["basis"] == "rules_only" and m["reads"]["ai"] == 0          # a rules-only deployment never claims AI reads
+    assert m["possible_checks"] == m["claims"] * 7 and 0 < m["checks_chosen"] <= m["possible_checks"]
+    assert sum(b["queries"] for b in m["by_source"].values()) == m["checks_chosen"]
+    assert m["flags"]["raised"] == m["flags"]["ruled"] + m["flags"]["open"]
+    assert m["logged"]["queries"] >= m["logged"]["collection"] > 0          # every query is in the audit log, location as collection
+    blob = json.dumps(d).lower()
+    assert not any(w in blob for w in ("reliab", "fabricat", "double agent", "liar"))          # Guardrail 1: no label for an asset
+    as_user(client, "u.ci")                    # a one-compartment officer sees counts for that compartment only
+    n = client.get("/api/agent-controls").get_json()["measured"]
+    assert n["claims"] < m["claims"]
+    as_user(client, "u.cos")
+    assert client.get("/api/agent-controls").get_json()["measured"] is not None
+    for uid in ("u.co", "u.cmo"):                    # field roles get the fixed description, never query or flag counts
+        as_user(client, uid)
+        f = client.get("/api/agent-controls").get_json()
+        assert f["measured"] is None and len(f["sources"]) == 7 and f["runs_as"]["can_start"] is False
+    client.delete("/api/session")
+    assert client.get("/api/agent-controls").status_code == 401
+
+
+def test_audit_log_keeps_collection_acts_however_many_views_follow(client):
+    """Oversight counts must not fall as routine views pile up: the log is returned whole, never just its newest rows."""
+    from aavs import audit
+    as_user(client, "u.cos")
+    before = sum(1 for r in client.get("/api/audit").get_json() if r["action"].startswith("collection:"))
+    assert before > 0
+    for _ in range(1600):
+        audit.log("u.cos", "view_released", {}, asset_id="A-017")
+    after = sum(1 for r in client.get("/api/audit").get_json() if r["action"].startswith("collection:"))
+    assert after == before
