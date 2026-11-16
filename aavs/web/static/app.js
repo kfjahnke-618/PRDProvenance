@@ -3431,15 +3431,15 @@ const GUIDE = [
       ['[data-act="upload"]', "Upload the 17 Nov package: both files from Desktop › AAVS-sample-packet, then submit."]],
     say: "The case officer met AMBERLINE on 17 November at the asset's urgent request. They file the cable and the intelligence report. They never see the phone or surveillance records: validation is independent of the person running the asset." },
   { who: "u.vo", go: "pkg-latest:1", title: "AAVS reads it", steps: [
-      ['[data-act="run"], .scan', "Run AAVS. The scan takes about 3 minutes. Short on time: open the 10 Nov package and press Replay the scan."]],
+      ['[data-act="run"], .scan', "Run AAVS (live, with Claude). It takes about 3 minutes: start it, then go to the next tip while it reads."]],
     say: "Now the AI works. Claude pulls out every claim, decides which of seven read-only sources can test each one, writes its reasons, and runs the queries. Every query is logged." },
+  { who: "u.vo", go: "network", title: "What links the two sources", steps: [
+      [".card.ci", "While AAVS reads (it keeps going in the background): shared stories and counterintelligence indicators. AAVS does not pick an explanation."]],
+    say: "Checking one source at a time misses the biggest risk. These two reported the same story six separate times, some after the press and in near-identical words. That could be a shared sub-source, copying the press, or a hostile service feeding both. AAVS lays out the indicators; the judgment stays human." },
   { who: "u.vo", go: "pkg-latest:2", title: "What AAVS found", steps: [
       [".card.bigpic", "The big picture: claims read together, how they connect, questions for the next meeting."],
       [".card.fboard", "Findings, grouped. Open one row to show the evidence and how AAVS reached it."]],
     say: "After checking claim by claim, AAVS reads its findings together. The phone, route and surveillance claims are one story; the promotion and access claims another. It never rates the asset; it shows what the records say, and you can open any finding to see exactly how it got there." },
-  { who: "u.vo", go: "network", title: "What links the two sources", steps: [
-      [".card.ci", "Shared stories and counterintelligence indicators for both sources. AAVS does not pick an explanation."]],
-    say: "Checking one source at a time misses the biggest risk. These two reported the same story six separate times, some after the press and in near-identical words. That could be a shared sub-source, copying the press, or a hostile service feeding both. AAVS lays out the indicators; the judgment stays human." },
   { who: "u.vo", go: "pkg-latest:3", title: "Rule on a flag", steps: [
       [".sv-c.pvs-aavs", "The facts behind this flag, each tagged: contradicts, supports, or context."],
       ["#ruling", "Does the claim hold up against the records? Draft from the evidence, edit it, record."]],
@@ -3459,6 +3459,7 @@ const GUIDE_BACKUP = {
   "The case officer files the meeting": { steps: [[".co-intro", "The case officer's asset: background, and their meetings so far. 17 Nov is the urgent one."],
     ['[data-act="docpreview"]', "Open the filed 17 Nov cable and FIR so everyone sees what the case officer wrote. It is already in intake."]] },
   "AAVS reads it": { go: "pkg-latest:2", steps: [['[data-act="scan-replay"], .scan', "Press Replay the scan: AAVS's recorded read of 17 Nov plays back in about 15 seconds."]] },
+  "What links the two sources": { steps: [[".card.ci", "Shared stories and counterintelligence indicators for both sources. AAVS does not pick an explanation."]] },
 };
 const guideScenes = () => GUIDE.map((sc) => (S.session?.demo_state && GUIDE_BACKUP[sc.title] ? { ...sc, ...GUIDE_BACKUP[sc.title] } : sc));
 const gSteps = () => guideScenes().flatMap((sc, si) => sc.steps.map(([sel, text], k) => ({ si, k, n: sc.steps.length, sel, text })));
