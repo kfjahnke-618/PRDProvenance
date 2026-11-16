@@ -1,5 +1,5 @@
 {
  "state": "with-sample",
- "short": "the 17 Nov read was recorded Sun 15 Nov, 9:05 pm ET, not live",
- "note": "Backup state loaded with ./scripts/reset_demo.sh --with-sample. Package PKG-2026-1118 (AMBERLINE, 17 Nov) was uploaded and read by AAVS with Claude on Sun 15 Nov 2026 at 9:05 pm ET, before this session. Every other read in the demo is also saved."
+ "short": "the 17 Nov read was recorded Sun 15 Nov, 10:18 pm ET, not live",
+ "note": "Backup state loaded with ./scripts/reset_demo.sh --with-sample. Package PKG-2026-1118 (AMBERLINE, 17 Nov) was uploaded and read by AAVS with Claude on Sun 15 Nov, 10:18 pm ET, before this session. Every other read in the demo is also saved."
 }
