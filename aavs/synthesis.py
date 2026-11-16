@@ -101,7 +101,11 @@ def _clean(data, claims):
         story.append({"title": "Other claims", "claim_ids": rest, "reading": ""})
     links = [{"claim_ids": [x for x in l.get("claim_ids", []) if x in ids], "why": scrub(l.get("why"))[:400]}
              for l in data.get("links", [])[:6]]
-    return {"headline": scrub(data.get("headline"))[:300], "storylines": story,
+    hl = scrub(data.get("headline"))
+    if len(hl) > 420:
+        cut = hl[:420].rfind(". ")
+        hl = hl[:cut + 1] if cut > 80 else hl[:417] + "…"
+    return {"headline": hl, "storylines": story,
             "links": [l for l in links if len(l["claim_ids"]) >= 2],
             "questions": [scrub(q)[:300] for q in data.get("questions", [])[:6]]}
 

@@ -3080,6 +3080,7 @@ function draftReason(it, decision) {
   return `The concern stands: ${key}${refs} Raise this with the case officer before the next meeting. `;
 }
 // ------------------------------------------------------------------ v2: the big picture (claims read together)
+const wholeSentences = (t) => { t = String(t).trim(); if (/[.!?…]$/.test(t)) return t; const i = t.lastIndexOf(". "); return i > 40 ? t.slice(0, i + 1) : t + "…"; };
 function picturePanel() {
   const P = S.picture;
   if (!P || !(P.storylines || []).length) return "";
@@ -3092,7 +3093,7 @@ function picturePanel() {
   const story = P.storylines.map((st, i) => `<details class="bp-s" ${i < 2 ? "open" : ""}><summary><b>${h(st.title)}</b><span class="bp-mix">${mix(st.claim_ids)}</span></summary>
       ${st.reading ? `<p>${h(st.reading)}</p>` : ""}<div class="bp-chips">${st.claim_ids.map(chip).join("")}</div></details>`).join("");
   const links = (P.links || []).map((l) => `<li><span class="bp-ln">${l.claim_ids.map((x) => { const it = byId[x]; return it ? `<button class="linkbtn" data-claim="${h(x)}" data-goto="1">line ${it.claim.line_no}</button>` : ""; }).join(" ↔ ")}</span> ${h(l.why)}</li>`).join("");
-  return `<div class="card bigpic"><div class="as-h"><span class="pv pv-aavs">AAVS</span><div><b>The big picture ${hlp("bigpic")}</b><p>${h(P.headline || "")}</p></div></div>
+  return `<div class="card bigpic"><div class="as-h"><span class="pv pv-aavs">AAVS</span><div><b>The big picture ${hlp("bigpic")}</b><p>${h(wholeSentences(P.headline || ""))}</p></div></div>
     <div class="bp-cols"><div class="bp-stories"><div class="eyebrow">${pv("aavs")} Storylines <span class="hint">claims read together, not one by one</span></div>${story}</div>
       <div class="bp-side">${links ? `<div><div class="eyebrow">${pv("aavs")} How claims bear on each other</div><ul class="bp-links">${links}</ul></div>` : ""}
         ${(P.questions || []).length ? `<div><div class="eyebrow">${pv("aavs")} Questions for the next meeting</div><ol class="bp-q">${P.questions.map((q) => `<li>${h(q)}</li>`).join("")}</ol>
