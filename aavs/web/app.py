@@ -290,6 +290,13 @@ def llm_errors():
     return LLMError
 
 
+@app.get("/api/assets/<asset_id>/observations")
+@api
+def api_observations(user, asset_id):
+    from ..flow import observations
+    return jsonify(observations(user, asset_id))
+
+
 @app.get("/api/station-flow")
 @api
 def api_station_flow(user):

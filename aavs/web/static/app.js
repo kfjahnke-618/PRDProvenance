@@ -14,7 +14,7 @@ const S = {
 const ORDER = ["DISCREPANCY", "SIGNIFICANT_MATCH", "NEEDS_CLARIFICATION", "UNCHECKED", "CORROBORATED"];
 const FLAGS = new Set(["DISCREPANCY", "SIGNIFICANT_MATCH"]);
 const STEPS = ["Intake", "AAVS assessment", "Review", "Release"];
-const DECISION_SHORT = { confirmed: "Confirmed", dismissed: "Dismissed", further_validation: "More validation" };
+const DECISION_SHORT = { confirmed: "Concern stands", dismissed: "Explained", further_validation: "More validation" };
 const CHECK_LABEL = { location_records: "Location records", open_source: "Open-source press", prior_reporting: "Asset's prior reporting",
   cross_source: "Other sources", ci_surveillance: "CI surveillance" };
 const ROLE_LABEL = { validation_officer: "Validation officer", case_officer: "Case officer", cmo: "Collection management", chief_of_station: "Chief of Station" };
@@ -401,6 +401,7 @@ async function openPackage(id, step) {
   $("#stage").innerHTML = loading; renderTop();
   if (p.running) { S.runId = p.running.run_id; startPolling(S.runId); }
   else if (p.latest) await openRun(p.latest.run_id);
+  await loadObs(p.asset_id);
   await setStep(S.step);
 }
 
@@ -689,7 +690,7 @@ function focusPanel() {
     ${provLegend()}
     ${allDone ? `<div class="callout good">${ic("check")}<span>Every flag in this read has a ruling.</span><button class="btn primary sm" data-step="4">Go to release ${ic("right")}</button></div>` : ""}
     <div class="ins-head"><span class="pos">${fi >= 0 ? `Flag ${fi + 1} of ${flags.length}` : `Claim ${idx + 1} of ${its.length}`}</span>
-      <span class="badge s-${s}">${h(label(s))}</span>
+      <span class="badge s-${s}">${h(label(s))}</span>${meter(strength(it))}
       <span class="where">${h(doc?.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR")} ${h(doc?.doc_ref || "")} · line ${c.line_no}</span>
       <span class="nav2"><button class="btn ghost icon sm" data-act="prev" title="Previous (k)" ${idx <= 0 ? "disabled" : ""}>${ic("up")}</button>
         <button class="btn ghost icon sm" data-act="next" title="Next (j)" ${idx >= its.length - 1 ? "disabled" : ""}>${ic("down")}</button></span></div>
@@ -925,10 +926,12 @@ function composer(it) {
     return `<div class="dock ruled"><span class="hint" style="flex:1">${f.status === "CORROBORATED" ? "Externally corroborated." : "Not a flag."} A ruling is optional here.</span>
       <button class="btn sm" data-act="opencomposer">Add a ruling</button><button class="btn sm" data-act="next">Next ${ic("right")}</button></div>`;
   }
-  const segs = Object.entries({ confirmed: "Confirm finding", dismissed: "Dismiss", further_validation: "More validation" })
+  const segs = Object.entries({ confirmed: "Concern stands", dismissed: "Explained · dismiss", further_validation: "Can't tell yet" })
     .map(([k, t], i) => `<button class="${d.decision === k ? "on" : ""}" data-dec="${k}">${t} <span class="kbd">${i + 1}</span></button>`).join("");
   const n = d.rationale.trim().length;
-  return `<div class="dock"><div class="dock-q">${pv("you")} Your ruling</div>
+  return `<div class="dock"><div class="dock-q">${pv("you")} Your ruling <span class="dock-help">Does the claim hold up against the records? AAVS raised the question; you decide. ${isFlag(it)
+      ? "<b>Concern stands</b>: the records really do contradict it. <b>Explained</b>: there is an innocent explanation. <b>Can't tell yet</b>: needs more validation."
+      : "Optional here: AAVS raised no flag."}</span></div>
     <div class="seg" role="group" aria-label="Ruling">${segs}</div>
     <div class="dock-main"><textarea id="rationale" rows="1" placeholder="Why? Your reasoning is recorded with the ruling (20+ characters)">${h(d.rationale)}</textarea>
       <div class="dock-send"><span class="counter ${n >= 20 ? "ok" : ""}" id="counter">${n >= 20 ? "✓" : `${n}/20`}</span>
@@ -2145,6 +2148,8 @@ document.addEventListener("click", async (e) => {
       try { const r = await api(`/api/runs/${S.run.run.run_id}/ask`, { method: "POST", json: { claim_id: cid, question: q } }); (S.asks ||= {})[cid] = r; }
       catch (err) { toast(err.message, true); }
       S.asking = null; S._keepScroll = true; renderMain(); return; }
+    case "askco-bulk": { const ids = (t.dataset.cids || "").split(","), list = items().filter((i) => ids.includes(i.claim.claim_id)); await go("followups");
+      if ($("#fuNewPkg")) { $("#fuNewPkg").value = S.pkgId || pkg()?.package_id; $("#fuNewBody").value = `The station has no record that corroborates these items from the asset's report. Can you corroborate any of them from your side, or re-debrief the asset on how they learned them?\n` + list.map((i) => `- ${i.claim.text}`).join("\n"); $("#fuNewBody").focus(); } return; }
     case "navfilter": S.navFilter = t.dataset.k; S._keepScroll = true; return renderMain();
     case "askco": { const it = items().find((i) => i.claim.claim_id === t.dataset.cid); await go("followups");
       if ($("#fuNewPkg")) { $("#fuNewPkg").value = S.pkgId || pkg()?.package_id; $("#fuNewBody").value = `Can you corroborate this from your side, or re-debrief the asset? “${it?.claim.text || ""}” The station has no record that covers it.`; $("#fuNewBody").focus(); } return; }
@@ -2693,10 +2698,12 @@ function assessmentPanel(r) {
   const ai = isAI(r.mode), p = pkg() || {};
   const usedIn = (list, check) => list.filter((i) => (i.finding.evidence || []).some((e) => e.check === check) || (i.finding.checks_selected?.checks || []).some((c) => c.check === check));
   const bottom = `${ai ? "AAVS" : "The rules-only read"} found <b>${plural(disc.length, "conflict")}</b> between the asset's account and the Station's records${match.length ? `, <b>${plural(match.length, "match", "matches")} that raise${match.length === 1 ? "s" : ""} a concern</b>` : ""}, and could not verify <b>${plural(unc.length, "claim")}</b>${corr.length ? `; ${corr.length} ${corr.length === 1 ? "was" : "were"} supported by an outside record` : ""}. Nothing here rates the asset.`;
-  const row = (it) => { const f = it.finding, d = lastRuling(it);
-    return `<li><span class="badge s-${f.status}">${h(label(f.status))}</span><div><b>${h(shortClaim(it.claim.text))}</b><span>${h(firstSentence(f.summary) || "No record bears on this claim.")}</span></div>
+  const row = (it) => { const f = it.finding, d = lastRuling(it), imp = importance(it);
+    return `<li><span class="badge s-${f.status}">${h(label(f.status))}</span><div><b>${h(shortClaim(it.claim.text))}</b><span>${h(firstSentence(f.summary) || "No record bears on this claim.")}</span>
+        <span class="as-tags"><span class="imp imp-${imp.lvl}">${h(imp.why)}</span>${meter(strength(it))}</span></div>
       ${d ? `<span class="pill ${d.decision}">${h(DECISION_SHORT[d.decision])}</span>` : ""}<button class="linkbtn as-open" data-claim="${h(it.claim.claim_id)}" data-goto="1">Review ${ic("right")}</button></li>`; };
-  const group = (title, list, tone, open) => list.length ? `<details class="as-g t-${tone}" ${open ? "open" : ""}><summary><b>${h(title)}</b><span>${list.length}</span></summary><ul class="as-list">${list.map(row).join("")}</ul></details>` : "";
+  const byImp = (list) => list.slice().sort((a, b) => importance(b).lvl - importance(a).lvl);
+  const group = (title, list, tone, open) => list.length ? `<details class="as-g t-${tone}" ${open ? "open" : ""}><summary><b>${h(title)}</b><span>${list.length}</span></summary><ul class="as-list">${byImp(list).map(row).join("")}</ul></details>` : "";
   // Next steps: fixed rules over AAVS's results, labelled as such.
   const steps = [], open = openFlags().length;
   const nm = (S.nextMeetings || []).find((m) => m.package_id === p.package_id);
@@ -2711,9 +2718,10 @@ function assessmentPanel(r) {
   if (!open && its.some(isFlag) && !its.some((i) => (lastRuling(i)?.release_to || []).length)) steps.push(["Release your rulings to the case officer and the CMO.", `data-step="4"`, "Go to Release"]);
   const qs = [...disc, ...match].flatMap((i) => (i.finding.uncertainties || []).slice(0, 1)).slice(0, 4);
   return `<div class="card assess"><div class="as-h"><span class="pv pv-aavs">AAVS</span><div><b>AAVS assessment</b><p>${bottom}</p></div></div>
-    <div class="as-cols"><div class="as-det"><div class="eyebrow">${pv("aavs")} Determinations</div>
+    ${behaviorPanel(p.asset_id)}
+    <div class="as-cols"><div class="as-det"><div class="eyebrow">${pv("aavs")} Determinations <span class="hint">most important first</span></div>
         ${group("Conflicts with the records", disc, "disc", true)}${group("Matches that raise a concern", match, "match", true)}
-        ${group("Could not verify", unc, "unc", false)}${group("Supported by an outside record", corr, "ok", false)}</div>
+        ${uncTriage(unc)}${group("Supported by an outside record", corr, "ok", false)}</div>
       <div class="as-next"><div><div class="eyebrow">${pv("rule")} Recommended next steps</div>
         <ol class="as-steps">${steps.map(([t, act, lbl]) => `<li><span>${h(t)}</span>${act ? `<button class="btn sm" ${act}>${h(lbl)} ${ic("right")}</button>` : ""}</li>`).join("") || "<li><span>Nothing outstanding.</span></li>"}</ol>
         <p class="hint">Suggested by fixed rules from AAVS's findings. The decisions are yours.</p>
@@ -2777,6 +2785,8 @@ function simpleFocus(it, o) {
         <span class="faint small">${h(o.doc?.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR")} ${h(o.doc?.doc_ref || "")} · line ${c.line_no} · <button class="linkbtn" data-act="doc" data-doc="${h(c.doc_id)}" data-line="${c.line_no}">see it in the document</button></span></div>
       <div class="sv-c pvs-aavs"><div class="sv-k">${pv("aavs")} AAVS found <span class="badge s-${o.s}">${h(label(o.s))}</span></div>${found}
         ${recs ? `<p class="sv-recs">${pv("record")} <span>${h(recs)}</span></p>` : ""}
+        <div class="sv-str">${meter(strength(it), true)}<span class="imp imp-${importance(it).lvl}">${h(importance(it).why)}</span></div>
+        ${relyNote(it)}
         ${unc ? `<div class="unc-act"><button class="btn sm" data-act="askco" data-cid="${h(c.claim_id)}">${ic("chat")} Ask the case officer</button>${can("dispose") ? `<button class="btn sm" data-act="morevalid">Rule: more validation</button>` : ""}</div>` : ""}</div>
       ${isFlag(it) && alts.length ? `<div class="sv-c pvs-aavs"><div class="sv-k">${pv("aavs")} Before you decide, consider</div><ul class="sv-alts">${alts.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}
     </div>
@@ -2810,6 +2820,77 @@ function askBox(it) {
       <div class="ask-row"><input id="askq" class="ask-in" maxlength="500" placeholder="Ask anything about this claim, e.g. is there any record of the tram ride?">
         <button class="btn primary sm" data-act="ask" data-cid="${h(cid)}">Ask</button></div>`}
       <p class="hint">AAVS can only search the Station's five sources, read-only. It says so when the Station does not hold a record. Every question and answer is logged.</p></div></div>`;
+}
+
+// ------------------------------------------------------------------ PROTOTYPE: weight of evidence, how far to rely on each source, behaviour over time
+// Evidence strength is about the RECORDS behind one claim, never about the asset (Guardrail 1, ICD 203 confidence).
+const OUTSIDE = ["location_records", "ci_surveillance", "cross_source", "open_source"];
+const SOURCE_RELY = {
+  ci_surveillance: ["High", "The Station's own team saw it. Direct, but covers only the minutes they were watching."],
+  location_records: ["High for the phone", "Shows where the phone was, not who carried it. A phone left at home proves nothing about the route."],
+  cross_source: ["Depends on independence", "Another source agreeing counts only if it did not hear it from the same place. Near-identical wording is a warning."],
+  open_source: ["Moderate", "Public and dated, so it shows who published first. Press can be planted, and absence of press proves nothing."],
+  prior_reporting: ["Consistency only", "The asset's own earlier words. Tests whether the story changed, not whether it is true."],
+};
+function strength(it) {
+  const f = it.finding || {}, seen = new Set(), ev = (f.evidence || []).filter((e) => !seen.has(e.record_id) && seen.add(e.record_id));
+  const types = [...new Set(ev.map((e) => e.check))], out = types.filter((t) => OUTSIDE.includes(t)), n = ev.length;
+  if (["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status) || !n) return { lvl: 0, t: "No evidence", why: "No record settles this claim." };
+  const desc = `${plural(n, "record")} from ${plural(types.length, "source")}${out.length < types.length ? " (one is the asset's own earlier reporting)" : ""}`;
+  if (out.length >= 2) return { lvl: 3, t: "Strong", why: `${desc}; ${out.length} independent outside sources point the same way.` };
+  if (out.length === 1 && (out[0] === "ci_surveillance" || ev.filter((e) => e.check === out[0]).length >= 2)) return { lvl: 2, t: "Moderate", why: `${desc}; one outside source, with direct or repeated records.` };
+  if (out.length === 1) return { lvl: 1, t: "Weak", why: `${desc}; a single outside record.` };
+  return { lvl: 1, t: "Weak", why: `${desc}; only the asset's own earlier words, which test consistency, not truth.` };
+}
+function meter(st, wide) {
+  return `<span class="meter m-${st.lvl}" title="${h(st.why)}"><span class="mb">${[1, 2, 3].map((i) => `<i class="${i <= st.lvl ? "on" : ""}"></i>`).join("")}</span><b>${h(st.t)}</b>${wide ? `<em>${h(st.why)}</em>` : ""}</span>`;
+}
+// Why a claim matters to the Station, so the important ones rise to the top.
+function importance(it) {
+  const c = it.claim, f = it.finding || {}, doc = S.run.documents[c.doc_id], cable = doc?.doc_type === "OPS_CABLE";
+  const used = new Set([...(f.evidence || []).map((e) => e.check), ...((f.checks_selected?.checks) || []).map((x) => x.check)]);
+  const t = c.text.toLowerCase();
+  if (cable && (used.has("ci_surveillance") || /surveillance|phone|followed|tail/.test(t))) return { lvl: 3, why: "Meeting safety" };
+  if (!cable && c.claim_type === "informational") return { lvl: 3, why: "Goes to customers" };
+  if (/access|deputy|promot|sign for|cable log|ambassador's .*meeting|secure communications|registry files/.test(t)) return { lvl: 2, why: "Asset's access" };
+  if (cable && c.claim_type === "behavioral") return { lvl: 1, why: "Route detail" };
+  return { lvl: 1, why: cable ? "Personal or opinion" : "Background" };
+}
+function relyNote(it) {
+  const f = it.finding || {}, used = [...new Set([...(f.evidence || []).map((e) => e.check), ...((f.checks_selected?.checks) || []).map((x) => x.check)])].filter((k) => SOURCE_RELY[k]);
+  if (!used.length) return "";
+  return `<details class="rely"><summary>How far to rely on these sources</summary><ul>${used.map((k) => `<li><b>${h(SRC_NAME[k])}: ${h(SOURCE_RELY[k][0])}.</b> ${h(SOURCE_RELY[k][1])}</li>`).join("")}</ul></details>`;
+}
+// Unverifiable claims, sorted by what kind of gap they are.
+function uncTriage(unc) {
+  if (!unc.length) return "";
+  const kind = (it) => { const cable = S.run.documents[it.claim.doc_id]?.doc_type === "OPS_CABLE";
+    return !cable ? "intel" : it.claim.claim_type === "behavioral" ? "move" : "personal"; };
+  const g = { intel: [], move: [], personal: [] }; unc.forEach((i) => g[kind(i)].push(i));
+  const byLine = (list) => { const m = {}; list.forEach((i) => (m[i.claim.doc_id + ":" + i.claim.line_no] ||= []).push(i)); return Object.values(m); };
+  const rowsOf = (list) => byLine(list).map((grp) => { const i = grp[0];
+    return `<li class="ut-row"><span class="mono">L${i.claim.line_no}</span><div><b>${h(grp.length > 1 ? `${shortClaim(i.claim.text)} (+${grp.length - 1} more step${grp.length > 2 ? "s" : ""} on this line)` : shortClaim(i.claim.text))}</b></div>
+      <button class="linkbtn as-open" data-claim="${h(i.claim.claim_id)}" data-goto="1">Review ${ic("right")}</button></li>`; }).join("");
+  const sect = (k, title, why, act) => g[k].length ? `<details class="as-g t-unc ut-${k}" ${k === "intel" ? "open" : ""}><summary><b>${h(title)}</b><span>${g[k].length}</span></summary>
+      <p class="ut-why">${why}</p><ul class="as-list">${rowsOf(g[k])}</ul>${act || ""}</details>` : "";
+  return `<div class="ut"><div class="ut-h">Could not verify <span>${unc.length}</span></div>
+    ${sect("intel", "Intelligence to corroborate before it goes out", "No other source or press report covers these yet. The CMO should hold them until something corroborates them.",
+      `<div class="unc-act"><button class="btn sm" data-act="askco-bulk" data-cids="${h(g.intel.map((i) => i.claim.claim_id).join(","))}">${ic("chat")} Ask the case officer about all ${g.intel.length}</button></div>`)}
+    ${sect("move", "Movement details with no coverage", "Expected: the asset leaves the phone at home by design and countersurveillance covered only part of the route, so these steps cannot be tracked. Worth noting as a coverage gap, not a red flag.", "")}
+    ${sect("personal", "Personal details or the asset's own opinions", "Only the asset knows. Weigh them with judgement and ask the case officer if one matters.", "")}</div>`;
+}
+async function loadObs(assetId) {
+  if (!assetId || !["validation_officer", "chief_of_station", "case_officer"].includes(S.session.user.role)) return;
+  try { (S.obs ||= {})[assetId] = await api(`/api/assets/${assetId}/observations`); } catch (_) {}
+}
+const THEME_LABEL = { money: "Money", resettlement: "Resettlement", stress: "Stress", "unprompted interest": "Unprompted interest", settled: "Settled" };
+function behaviorPanel(assetId) {
+  const o = (S.obs || {})[assetId];
+  if (!o || !o.notes.length) return "";
+  const rec = Object.entries(o.recurring);
+  return `<details class="behav" open><summary><b>${pv("filed")} Behavior over time</b><span>The case officer's own notes across ${plural(new Set(o.notes.map((n) => n.meeting_date)).size, "meeting")}. A pattern to weigh, not a score.</span></summary>
+    ${rec.length ? `<p class="bh-rec">${ic("alert")} <span>Recurring: ${rec.map(([k, d]) => `<b>${h(THEME_LABEL[k] || k)}</b> (${d.map((x) => fmtDate(x)).join(", ")})`).join(" · ")}</span></p>` : ""}
+    <ol class="bh-list">${o.notes.map((n) => `<li><span class="mono">${h(fmtDate(n.meeting_date))}</span><span>${h(n.text)}</span><span class="bh-t">${n.themes.map((t) => `<em class="th th-${t.replace(/\s/g, "-")}">${h(THEME_LABEL[t] || t)}</em>`).join("")}</span></li>`).join("")}</ol></details>`;
 }
 
 $("#stage").innerHTML = loading;
