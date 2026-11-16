@@ -39,7 +39,7 @@ const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const can = (p) => S.session?.permissions?.includes(p);
 const label = (s) => S.session?.status_labels?.[s] || s;
 // PROTOTYPE (ICD 710): portion mark on every paragraph AAVS writes or a ruling records. All data here is synthetic and unclassified.
-const PM = '<span class="pm" title="Portion marking: Unclassified (synthetic data)">(U)</span> ';
+const PM = '<span class="pm" title="(U) = Unclassified. A portion marking: government documents label every paragraph with its classification (ICD 710). Everything here is synthetic and unclassified.">(U)</span> ';
 const STATUS_ICON = { DISCREPANCY: "x", SIGNIFICANT_MATCH: "alert", CORROBORATED: "check", UNCHECKED: "minus", NEEDS_CLARIFICATION: "info" };
 const shortClaim = (t) => { const x = String(t).replace(/^(ASSET STATED( that)?|SOURCE COMMENT:|ASSET REPORTED)\s*/i, ""); return x.charAt(0).toUpperCase() + x.slice(1); };
 const modeLabel = (m) => S.session?.mode_labels?.[m] || m || "";
@@ -621,6 +621,7 @@ function stepRead(p) {
       ["Selecting and running checks, claim by claim", st.checks ? plural(st.checks, "check") : ""],
       ["Assembling the evidence packet", st.findings ? plural(st.findings, "finding") : ""]]
       .map(([t, n], i) => `<div class="prow ${i < phase ? "done" : i === phase ? "now" : ""}"><span class="ring"></span><span>${t}</span><span class="mono">${n}</span></div>`).join("");
+    if (true) return `<div class="col-wrap">${scanConsole(p, st, S.trace?.run_id === p.running.run_id ? S.trace : null, null)}</div>`;
     return `<div class="col-wrap"><div class="card runner"><div class="eyebrow">Validation read in progress · ${h(modeLabel(p.running.mode))}</div>
       <div class="elapsed">${dur(st.elapsed_s)}</div>
       ${missionLive(st, S.trace?.run_id === p.running.run_id ? S.trace : null)}
@@ -638,7 +639,9 @@ function stepRead(p) {
   return `<div class="col-wrap">
     <div class="lead"><h2>${flags ? `AAVS raised ${plural(flags, "flag")} for your review` : "AAVS raised no flags"}</h2>
       <p>It extracted ${plural(its.length, "claim")} and ran ${plural(checks, "check")} in ${dur(r.duration_s)} (${h(modeLabel(r.mode))}). It compiles evidence and does not rate the asset. Every ruling is yours.</p></div>
+    ${scanReplayBar(r)}
     ${picturePanel()}
+    ${findingsBoard()}
     ${assessmentPanel(r)}
     ${readStamp(r, its.length, checks)}
     ${decisionsPanel(r)}
@@ -2588,12 +2591,11 @@ function pref(k, d) { try { const v = localStorage.getItem(k); return v == null 
 function savePref(k, v) { try { localStorage.setItem(k, v ? "1" : "0"); } catch (_) {} }
 function setTheme(on) { document.body.classList.toggle("cmd", on); savePref("aavsCmd", on); }
 function setFocus(on) { document.body.classList.toggle("focus", on); savePref("aavsFocus", on); }
-setTheme(pref("aavsCmd", true)); setFocus(pref("aavsFocus", false));
+setTheme(true);      // v2: the command style is the only style setFocus(pref("aavsFocus", false));
 function modeToggles() {
   const cmd = document.body.classList.contains("cmd"), foc = document.body.classList.contains("focus");
   return `<div class="toggles hide-sm">
-    <button class="tgl ${foc ? "on" : ""}" data-act="focus" title="Show only what is urgent" aria-pressed="${foc}"><i></i><span>Focus</span></button>
-    <button class="tgl ${cmd ? "on" : ""}" data-act="theme" title="Command theme on or off" aria-pressed="${cmd}"><i></i><span>Command</span></button></div>`;
+    <button class="tgl ${foc ? "on" : ""}" data-act="focus" title="Show only what is urgent" aria-pressed="${foc}"><i></i><span>Focus</span></button></div>`;
 }
 const assetShort = (id) => (BRIEF_ASSETS[id]?.name || srcName(id) || id).replace("GS/", "");
 const meetingAt = (m) => { const t = (m.time || "1900").replace(/\D/g, "").padEnd(4, "0"); return Date.parse(`${m.date}T${t.slice(0, 2)}:${t.slice(2, 4)}:00+01:00`); };   // Prague local (CET)
@@ -2829,9 +2831,7 @@ function assessmentPanel(r) {
   const qs = [...disc, ...match].flatMap((i) => (i.finding.uncertainties || []).slice(0, 1)).slice(0, 4);
   return `<div class="card assess"><div class="as-h"><span class="pv pv-aavs">AAVS</span><div><b>AAVS assessment ${hlp("assess")}</b><p>${bottom}</p></div></div>
     ${behaviorPanel(p.asset_id)}
-    <div class="as-cols"><div class="as-det"><div class="eyebrow">${pv("aavs")} Determinations <span class="hint">most important first</span></div>
-        ${group("Conflicts with the records", disc, "disc", true)}${group("Matches that raise a concern", match, "match", true)}
-        ${uncTriage(unc)}${group("Supported by an outside record", corr, "ok", false)}</div>
+    <div class="as-cols one">
       <div class="as-next"><div><div class="eyebrow">${pv("rule")} Recommended next steps</div>
         <ol class="as-steps">${steps.map(([t, act, lbl]) => `<li><span>${h(t)}</span>${act ? `<button class="btn sm" ${act}>${h(lbl)} ${ic("right")}</button>` : can("dispose") ? `<button class="btn sm" data-act="task" data-t="${h(t)}">${ic("chat")} Send as tasking</button>` : ""}</li>`).join("") || "<li><span>Nothing outstanding.</span></li>"}</ol>
         <p class="hint">Suggested by fixed rules from AAVS's findings. The decisions are yours.</p>
@@ -3115,11 +3115,154 @@ const HELP = {
   checklist: ["Before the next meeting", "A high-risk meeting is held until every flag is ruled and any dismissal is countersigned by the Chief of Station (PRD 3.1, the Khost lesson)."],
   countersign: ["Second review", "Any flag the validation officer dismisses needs a second officer to agree before the next meeting can go ahead. This stops one person waving concerns away."],
   meetdec: ["Your decision", "The Chief of Station decides each next meeting: Go, Go with conditions, Postpone or Stand down. Go stays locked while any flag is unruled or a dismissal awaits second review (PRD 3.1, the Khost lesson)."],
+  fboard: ["Findings", "Every claim AAVS tested, grouped by what the records show: conflicts, concerns, supported, could not verify. Open a row for the evidence, a picture of it, and the full analysis: every query AAVS chose and why, what the tool computed, and the rule check on its citations."],
   bigpic: ["The big picture", "After checking claims one by one, AAVS reads all its findings together: it groups them into storylines, shows where one claim's evidence bears on another, and drafts questions for the next meeting. It never changes a finding."],
   chain: ["How this claim was handled", "The path of one claim: where it was filed, which sources AAVS chose, what came back, AAVS's verdict, the rule check on its citations, and the human ruling. Click a step to jump to it."],
 };
 const hlp = (k) => `<button class="hlp" type="button" data-act="help" data-k="${k}" aria-label="What is this?" title="What is this?">?</button>`;
 document.addEventListener("click", (e) => { if (!e.target.closest?.(".hlp, .hlp-pop")) document.querySelector(".hlp-pop")?.remove(); }, true);
+
+// ------------------------------------------------------------------ v2: the AAVS scan console (live, or replayed from the saved work log)
+const SCAN_PHASES = ["INGEST", "EXTRACT", "PLAN", "QUERY", "WEIGH", "RULE CHECK", "REPORT"];
+function scanConsole(p, st, tr, replay) {
+  const ev = (tr?.events || []).filter((e) => !replay || e._shown);
+  const checks = ev.filter((e) => e.kind === "check"), cl = ev.find((e) => e.kind === "claims"), dec = ev.find((e) => e.kind === "decide"), rule = ev.find((e) => e.kind === "rule");
+  const phase = dec ? 6 : rule ? 5 : checks.length ? 3 + (checks.length > 3 ? 1 : 0) : cl ? 2 : ev.length ? 1 : 0;
+  const pct = Math.min(100, Math.round(dec ? 100 : rule ? 92 : checks.length ? 30 + Math.min(55, checks.length * 4) : cl ? 22 : ev.length ? 8 : 3));
+  const recs = checks.reduce((a, e) => a + (e.n || 0), 0), last = checks[checks.length - 1];
+  const srcs = SRC_ORDER.map((k) => { const q = checks.filter((e) => e.check === k), n = q.reduce((a, e) => a + (e.n || 0), 0);
+    return `<div class="sc-src ${q.length ? "on" : ""} ${last && last.check === k ? "hot" : ""}">${ic(k)}<b>${h(SRC_NAME[k])}</b><span>${q.length ? `${q.length} Q · ${n} REC` : "STANDBY"}</span><i style="width:${Math.min(100, n * 18)}%"></i></div>`; }).join("");
+  const stamp = (e) => e.t == null ? "--:--" : mmss(e.t);
+  const lines = ev.map((e) => {
+    if (e.kind === "check") return `<div class="sc-l q"><span>${stamp(e)}</span><b>QUERY</b> ${h((SRC_NAME[e.check] || e.check).toUpperCase())} · L${h(e.claim?.line ?? "?")} → ${plural(e.n || 0, "record")}<em>${h(_short(e.why || "", 120))}</em></div>`;
+    if (e.kind === "claims") return `<div class="sc-l"><span>${stamp(e)}</span><b>EXTRACT</b> ${plural(e.items?.length || 0, "claim")} pulled out and tied to their lines</div>`;
+    if (e.kind === "rule") return `<div class="sc-l r"><span>${stamp(e)}</span><b>RULE CHECK</b> ${h(_short(e.text, 160))}</div>`;
+    if (e.kind === "decide") return `<div class="sc-l d"><span>${stamp(e)}</span><b>WEIGH</b> ${h(e.title)}</div>`;
+    if (e.kind === "end") return `<div class="sc-l e"><span>${stamp(e)}</span><b>HANDOFF</b> ${h(e.text)}</div>`;
+    return `<div class="sc-l"><span>${stamp(e)}</span><b>${h((e.title || e.kind).toUpperCase())}</b> ${h(_short(e.text || "", 140))}</div>`; }).join("");
+  const cnt = dec?.counts || {};
+  return `<div class="scan ${replay ? "replay" : ""}"><div class="sc-top"><span class="sc-badge">AAVS</span><b>VALIDATION SCAN</b><span class="mono">${h(p?.package_id || "")} · ${h(srcName(p?.asset_id || ""))}</span>
+      <span class="sc-mode">${replay ? "REPLAY OF SAVED READ" : h(modeLabel(p?.running?.mode || "claude_code")).toUpperCase()}</span>${replay ? `<button class="btn sm" data-act="scan-stop">Skip to findings</button>` : ""}</div>
+    <div class="sc-body"><div class="sc-left"><div class="sc-ring" style="--p:${pct}"><b>${pct}%</b><span>${SCAN_PHASES[phase]}</span></div>
+        <ol class="sc-ph">${SCAN_PHASES.map((x, i) => `<li class="${i < phase ? "done" : i === phase ? "now" : ""}">${x}</li>`).join("")}</ol>
+        <div class="sc-k"><div><b>${cl?.items?.length || st?.claims || 0}</b><span>claims</span></div><div><b>${checks.length || st?.checks || 0}</b><span>queries</span></div><div><b>${recs}</b><span>records</span></div></div></div>
+      <div class="sc-mid"><div class="sc-grid">${srcs}</div><div class="sc-feed" id="scFeed">${lines || `<div class="sc-l"><span>00:00</span><b>INIT</b> Opening the filed documents…</div>`}<div class="sc-cur">▌</div></div></div></div>
+    ${dec ? `<div class="sc-out">${ORDER.filter((x) => cnt[x]).map((x) => `<span class="badge s-${x}">${cnt[x]} ${h(label(x))}</span>`).join("")}<span class="hint">Every flag now waits for a person's ruling.</span></div>` : ""}
+    <div class="sc-scanline"></div></div>`;
+}
+function _short(t, n) { t = String(t || ""); return t.length > n ? t.slice(0, n - 1) + "…" : t; }
+function scanReplayBar(r) {
+  if (!S.trace || !isAI(r.mode)) return "";
+  if (S.replay) return scanConsole(pkg(), null, { events: S.trace.events.map((e, i) => ({ ...e, _shown: i < S.replay.k })) }, true);
+  return `<div class="scan-bar"><span>${ic("bolt")} This read was done by AAVS with Claude on ${h(fmtDate(r.started_at))} in ${dur(r.duration_s)}.</span>
+    <button class="btn sm" data-act="scan-replay">${ic("play")} Replay the scan</button></div>`;
+}
+function scanReplayStart() {
+  const n = (S.trace?.events || []).length; if (!n) return;
+  S.replay = { k: 0 }; clearInterval(S.replayT); S._keepScroll = true; renderMain();
+  S.replayT = setInterval(() => {
+    if (!S.replay) return clearInterval(S.replayT);
+    S.replay.k++; S._keepScroll = true; renderMain();
+    const f = document.getElementById("scFeed"); if (f) f.scrollTop = f.scrollHeight;
+    if (S.replay.k > n) { clearInterval(S.replayT); setTimeout(() => { S.replay = null; S._keepScroll = true; renderMain(); }, 2200); }
+  }, Math.max(450, Math.min(1400, 16000 / n)));
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest?.('[data-act="scan-replay"],[data-act="scan-stop"]'); if (!t) return;
+  e.preventDefault(); e.stopPropagation();
+  if (t.dataset.act === "scan-replay") scanReplayStart(); else { clearInterval(S.replayT); S.replay = null; S._keepScroll = true; renderMain(); }
+}, true);
+
+// ------------------------------------------------------------------ v2: findings board (tight categories, expandable, with the evidence)
+const FB_CATS = [["DISCREPANCY", "Conflicts with records"], ["SIGNIFICANT_MATCH", "Matches that are a concern"], ["CORROBORATED", "Supported"], ["UNCHECKED", "Could not verify"], ["NEEDS_CLARIFICATION", "Needs clarifying"]];
+function findingsBoard() {
+  const its = items(); if (!its.length) return "";
+  const cat = S.fbCat || "all", story = S.fbStory || "";
+  const P = S.picture, storyOf = {};
+  (P?.storylines || []).forEach((st) => st.claim_ids.forEach((c) => (storyOf[c] = st.title)));
+  const cnt = (k) => its.filter((i) => (i.finding?.status || "UNCHECKED") === k).length;
+  const shown = its.filter((i) => (cat === "all" || (i.finding?.status || "UNCHECKED") === cat) && (!story || storyOf[i.claim.claim_id] === story))
+    .sort((a, b) => FB_CATS.findIndex(([k]) => k === a.finding?.status) - FB_CATS.findIndex(([k]) => k === b.finding?.status) || importance(b).lvl - importance(a).lvl);
+  const tabs = [["all", "All", its.length], ...FB_CATS.map(([k, t]) => [k, t, cnt(k)]).filter((x) => x[2])]
+    .map(([k, t, n]) => `<button class="fb-tab ${cat === k ? "on" : ""} ${k !== "all" ? "s-" + k : ""}" data-act="fb-cat" data-k="${k}">${k !== "all" ? `<span class="sdot"></span>` : ""}${h(t)}<b>${n}</b></button>`).join("");
+  const stories = (P?.storylines || []).filter((st) => st.title !== "Other claims");
+  const sChips = stories.length ? `<div class="fb-stories"><span class="hint">Storyline</span><button class="nf-chip ${!story ? "on" : ""}" data-act="fb-story" data-k="">All</button>${stories.map((st) => `<button class="nf-chip ${story === st.title ? "on" : ""}" data-act="fb-story" data-k="${h(st.title)}">${h(st.title)}</button>`).join("")}</div>` : "";
+  return `<div class="card fboard"><div class="as-h"><span class="pv pv-aavs">AAVS</span><div><b>Findings ${hlp("fboard")}</b><p>Every claim AAVS tested, grouped by what the records show. Click a row to see the evidence and exactly how AAVS reached it.</p></div></div>
+    <div class="fb-tabs">${tabs}</div>${sChips}
+    <div class="fb-list">${shown.map(fbRow).join("") || `<p class="hint">Nothing in this group.</p>`}</div></div>`;
+}
+function fbRow(it) {
+  const f = it.finding || {}, st = f.status || "UNCHECKED", cid = it.claim.claim_id, open = S.fbOpen === cid, d = lastRuling(it), imp = importance(it);
+  const used = [...new Set((f.checks_selected?.checks || []).map((c) => c.check))];
+  return `<div class="fb-row s-${st} ${open ? "open" : ""}"><button class="fb-head" data-act="fb-open" data-cid="${h(cid)}" aria-expanded="${open}">
+      <span class="badge s-${st}">${h(label(st))}</span><span class="fb-claim"><b>${h(shortClaim(it.claim.text))}</b><span>${h(firstSentence(f.summary) || "No record bears on this claim.")}</span></span>
+      <span class="fb-meta"><span class="fb-src">${used.map((k) => `<i title="${h(SRC_NAME[k] || k)}">${ic(k)}</i>`).join("")}</span>${meter(strength(it))}<span class="imp imp-${imp.lvl}">${h(imp.why)}</span>
+        ${d ? `<span class="pill ${d.decision}">${h(DECISION_SHORT[d.decision])}</span>` : ""}<span class="fb-line mono">L${it.claim.line_no}</span><span class="fb-car">${ic(open ? "up" : "down")}</span></span></button>
+    ${open ? fbDetail(it) : ""}</div>`;
+}
+function fbDetail(it) {
+  const f = it.finding || {}, seen = new Set(), ev = (f.evidence || []).filter((e) => !seen.has(e.record_id) && seen.add(e.record_id));
+  const checks = f.checks_selected?.checks || [];
+  const sevCls = { discrepancy: "disc", match: "match", support: "ok", info: "unc" };
+  const steps = checks.map((c, i) => `<li><span class="an-n">${i + 1}</span><div><div class="an-t">${ic(c.check)} <b>${h(SRC_NAME[c.check] || c.check)}</b> <span class="faint">· ${c.status === "ok" ? plural(c.records_returned || 0, "record") + " returned" : h(String(c.status).replace("_", " "))}</span></div>
+      <div class="an-why">${pv("aavs")} <span>${h(c.reason || "")}</span></div>
+      ${c.params && Object.keys(c.params).length ? `<div class="an-in"><span>Inputs AAVS set</span>${Object.entries(c.params).filter(([, v]) => v !== "" && v != null && !(Array.isArray(v) && !v.length)).map(([k, v]) => `<code>${h(k)}: ${h(typeof v === "object" ? JSON.stringify(v) : String(v))}</code>`).join("")}</div>` : ""}
+      ${(c.signals || []).length ? `<div class="an-sig"><span>${pv("rule")} What the tool computed (code, not AI)</span>${c.signals.map((sg) => `<p class="t-${sevCls[sg.severity] || "unc"}">${h(sg.text)}</p>`).join("")}</div>` : ""}</div></li>`).join("");
+  const notes = f.guardrail_notes || [];
+  return `<div class="fb-body">
+    <div class="fb-cols"><div><div class="eyebrow">${pv("aavs")} What AAVS concluded</div><p class="fb-sum">${h(f.summary || "No record bears on this claim.")}</p>
+        <div class="fb-src-line">${pv("filed")} <span class="mono">${h(it.claim.doc_ref || it.claim.filename || "")} · line ${it.claim.line_no}</span> “${h(it.claim.source_passage || it.claim.text)}”</div></div>
+      <div><div class="eyebrow">${pv("record")} The evidence, at a glance</div>${evidenceViz(it) || `<p class="hint">No dated records to plot.</p>`}</div></div>
+    ${ev.length ? `<div class="eyebrow">${pv("record")} Records cited · click to open</div><div class="fb-recs">${ev.map((e) => `<details class="fb-rec"><summary>${ic(e.check)}<b class="mono">${h(e.record_id)}</b><span>${h(_short(e.excerpt || e.record?.text || e.record?.observation || "", 110))}</span></summary>${evCard(e)}</details>`).join("")}</div>` : ""}
+    <details class="fb-an"><summary>${ic("search")} Show the analysis: how AAVS reached this (${plural(checks.length, "query", "queries")})</summary>
+      ${f.checks_selected?.why ? `<div class="an-plan">${pv("aavs")} <span><b>AAVS's plan for this claim:</b> ${h(f.checks_selected.why)}</span></div>` : ""}
+      <ol class="an-steps">${steps || `<li><span class="an-n">–</span><div>No source can test this kind of claim, so AAVS ran no query.</div></li>`}</ol>
+      <div class="an-rule">${pv("rule")} <span><b>Rule check:</b> ${notes.length ? notes.map(h).join(" ") : "every record AAVS cites was really returned by a query in this read, so the finding stands as written."}</span></div>
+      ${(f.alternatives || []).length ? `<div class="an-alt"><b>Other explanations to weigh (ICD 203)</b><ul>${f.alternatives.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}
+      ${(f.uncertainties || []).length ? `<div class="an-alt"><b>What remains open</b><ul>${f.uncertainties.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}
+    </details>
+    <div class="fb-act">${can("dispose") ? `<button class="btn primary sm" data-claim="${h(it.claim.claim_id)}" data-goto="1">Rule on it in Review ${ic("right")}</button>` : ""}
+      <button class="btn sm" data-claim="${h(it.claim.claim_id)}" data-goto="1">${ic("chat")} Ask AAVS about it</button></div></div>`;
+}
+// A small picture of the evidence: a time strip for same-evening records, a "who said it first" date line otherwise.
+function evidenceViz(it) {
+  const f = it.finding || {}, c = it.claim, seen = new Set();
+  const ev = (f.evidence || []).filter((e) => !seen.has(e.record_id) && seen.add(e.record_id));
+  const COL = { location_records: "#38bdf8", transit_records: "#22d3ee", ci_surveillance: "#f472b6", imagery: "#facc15", prior_reporting: "#a78bfa", cross_source: "#fb923c", open_source: "#4ade80" };
+  const tsOf = (e) => e.record?.ts || e.record?.start || null;
+  const dateOf = (e) => (e.record?.published || e.record?.date || tsOf(e) || "").slice(0, 10);
+  const timed = ev.filter((e) => tsOf(e) && c.window_start && tsOf(e).slice(0, 10) === c.window_start.slice(0, 10));
+  if (timed.length) {
+    const T = (x) => Date.parse(String(x).replace(" ", "T"));
+    const ws = T(c.window_start), we = T(c.window_end || c.window_start);
+    let lo = Math.min(ws, ...timed.map((e) => T(tsOf(e)))), hi = Math.max(we, ...timed.map((e) => T(tsOf(e))));
+    const pad = Math.max(15 * 60000, (hi - lo) * 0.08); lo -= pad; hi += pad;
+    const X = (t) => ((t - lo) / (hi - lo)) * 100, hm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+    return `<div class="ev-strip"><div class="evs-track"><div class="evs-win" style="left:${X(ws)}%;width:${X(we) - X(ws)}%"><span>claim window ${hm(ws)}–${hm(we)}</span></div>
+      ${timed.map((e) => `<span class="evs-dot" style="left:${X(T(tsOf(e)))}%;background:${COL[e.check] || "#94a3b8"}" title="${h(e.record_id)} · ${h(SRC_NAME[e.check] || e.check)} · ${hm(T(tsOf(e)))}${e.record?.nearest_place ? " · " + h(e.record.nearest_place) : e.record?.stop ? " · " + h(e.record.stop) : e.record?.location ? " · " + h(e.record.location) : ""}"></span>`).join("")}</div>
+      <div class="evs-ax"><span>${hm(lo)}</span><span>${hm(hi)}</span></div>
+      <div class="evs-key">${[...new Set(timed.map((e) => e.check))].map((k) => `<span><i style="background:${COL[k]}"></i>${h(SRC_NAME[k] || k)}</span>`).join("")}</div></div>`;
+  }
+  const dated = ev.filter((e) => dateOf(e)); if (!dated.length) return "";
+  const rep = (c.claim_date || "").slice(0, 10), D = (x) => Date.parse(x + "T12:00:00");
+  const all = [...dated.map((e) => D(dateOf(e))), rep ? D(rep) : null].filter(Boolean);
+  let lo = Math.min(...all), hi = Math.max(...all); const pad = Math.max(2 * DAY_MS, (hi - lo) * 0.1); lo -= pad; hi += pad;
+  const X = (t) => ((t - lo) / (hi - lo)) * 100;
+  const before = rep ? dated.filter((e) => dateOf(e) < rep && ["open_source", "cross_source"].includes(e.check)) : [];
+  return `<div class="ev-line"><div class="evl-track">${rep ? `<span class="evl-rep" style="left:${X(D(rep))}%"><b>Asset reported</b><em>${h(fmtDate(rep))}</em></span>` : ""}
+      ${dated.map((e) => `<span class="evl-dot" style="left:${X(D(dateOf(e)))}%;background:${COL[e.check] || "#94a3b8"}" title="${h(e.record_id)} · ${h(SRC_NAME[e.check] || e.check)} · ${h(fmtDate(dateOf(e)))}"></span>`).join("")}</div>
+    <div class="evs-ax"><span>${h(fmtDate(new Date(lo).toISOString().slice(0, 10)))}</span><span>${h(fmtDate(new Date(hi).toISOString().slice(0, 10)))}</span></div>
+    <div class="evs-key">${[...new Set(dated.map((e) => e.check))].map((k) => `<span><i style="background:${COL[k]}"></i>${h(SRC_NAME[k] || k)}</span>`).join("")}</div>
+    ${before.length ? `<p class="evl-note t-disc">${plural(before.length, "outside record")} predate${before.length === 1 ? "s" : ""} the asset's report: the information was already out there.</p>` : ""}</div>`;
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest?.('[data-act="fb-cat"],[data-act="fb-story"],[data-act="fb-open"]'); if (!t) return;
+  e.preventDefault(); e.stopPropagation();
+  if (t.dataset.act === "fb-cat") S.fbCat = t.dataset.k;
+  else if (t.dataset.act === "fb-story") S.fbStory = t.dataset.k;
+  else S.fbOpen = S.fbOpen === t.dataset.cid ? null : t.dataset.cid;
+  S._keepScroll = true; renderMain();
+}, true);
 
 // ------------------------------------------------------------------ v2: Demo Guide (a coach panel for the live class demo)
 // Each scene says who to be, what to click, and one line to say. "Take me there" signs in as that person and opens the page.

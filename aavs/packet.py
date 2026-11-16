@@ -208,6 +208,8 @@ def load_packet(run_id: str) -> dict:
         findings = {f["claim_id"]: f for f in c.execute("SELECT * FROM findings WHERE run_id=?", (run_id,)).fetchall()}
         disp = c.execute("SELECT * FROM dispositions WHERE finding_id IN (SELECT finding_id FROM findings WHERE run_id=?) "
                          "ORDER BY disposition_id", (run_id,)).fetchall()
+        # v2 transparency: each query's inputs and the tool's own mechanical comparisons (signals), for "Show the analysis".
+        cres = {r["result_id"]: r for r in c.execute("SELECT result_id, params, signals, created_at FROM check_results WHERE run_id=?", (run_id,)).fetchall()}
     latest = {}
     for d in disp:
         d["release_to"] = json.loads(d["release_to"])
@@ -223,6 +225,12 @@ def load_packet(run_id: str) -> dict:
             f["sources_cited"] = [{"n": i + 1, "record_id": e["record_id"], "check": e["check"], "reference": cite(e)}
                                   for i, e in enumerate(x for x in f["evidence"] if not (x["record_id"] in seen or seen.add(x["record_id"])))]
             f["dispositions"] = latest.get(f["finding_id"], [])
+            for ch in (f["checks_selected"] or {}).get("checks", []) if isinstance(f["checks_selected"], dict) else []:
+                r = cres.get(ch.get("result_id"))
+                if r:
+                    ch["params"] = json.loads(r["params"] or "{}")
+                    ch["signals"] = [{k: sg.get(k) for k in ("type", "severity", "text", "record_ids")} for sg in json.loads(r["signals"] or "[]")]
+                    ch["at"] = r["created_at"]
         cl["places"] = json.loads(cl["places"] or "[]")
         items.append({"claim": cl, "finding": f})
     order = {"DISCREPANCY": 0, "SIGNIFICANT_MATCH": 1, "NEEDS_CLARIFICATION": 2, "UNCHECKED": 3, "CORROBORATED": 4}
