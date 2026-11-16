@@ -1657,3 +1657,5 @@ tr.clickable { cursor: pointer; }
 .ci-tl li { display: grid; grid-template-columns: 56px 1fr; gap: 8px; color: var(--ink-2); line-height: 1.45; padding-left: 8px; border-left: 2px solid var(--line); }
 .ci-tl li.now { border-left-color: var(--disc); color: var(--ink); } .ci-tl li.next { border-left-color: var(--accent); } .ci-tl .mono { color: var(--accent); font-size: 12px; }
 .ci-p { font-size: 13px; color: var(--ink-2); line-height: 1.55; margin: 6px 0; } .ci-stake { display: flex; gap: 6px; font-size: 12.5px; color: var(--muted); line-height: 1.5; } .ci-stake svg { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+.bm-asset { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 10px 0; background: var(--panel-2); }
+.bm-kv { grid-template-columns: 1fr; } .brief-modal .body { max-height: calc(100vh - 80px); overflow: auto; }

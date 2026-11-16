@@ -1476,8 +1476,8 @@ function fieldHome() {
       <p class="fb-why">${PM}<b>Station's reasoning:</b> “${h(r.rationale)}”</p>
       ${threadPreview("finding", r.finding_id, { title: "Your response", label: r.claim_text, asset: r.asset_id, empty: "Add context, confirm you will re-debrief, or ask the station a question." })}</div>`).join("");
   return `<div class="page">${hello(`<button class="btn primary" data-act="upload">${ic("upload")} Upload meeting package</button>`)}
-    <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
     ${coIntro()}
+    <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
     ${coReportingPanel()}
     ${(S.myAssets || []).filter((a) => a.file).map((a) => assetFileCard({ file: { ...a.file, watch_points: null, testing: null } }).replace('<details class="card afile" open>', `<details class="card afile"><!-- ${h(a.asset_id)} -->`).replace("Asset file</b>", `Asset file · ${h(a.cryptonym || a.asset_id)}</b>`)).join("")}
     <div class="dash-cols"><div class="dash-main">
@@ -2565,6 +2565,10 @@ function briefModal() {
       <p class="bm-for">For: <b>${h(persona(S.session.user).title)}</b> · ${clearanceLine()}</p></div>
     <p>${h(BRIEF_SETTING[0])}</p><p>${h(lead)}</p>
     ${chips ? `<div class="bm-chips">${chips}</div>` : ""}
+    ${isField() ? mine.filter((a) => BRIEF_ASSETS[a]).map((id) => { const a = BRIEF_ASSETS[id], tl = [...(BRIEF_CO_TIMELINE[id] || []), ...(CO_NOW[id] ? [CO_NOW[id]] : [])];
+      return `<div class="bm-asset"><div class="eyebrow">${assetBadge(id, 18)} ${h(a.name)} · ${h(a.job)} · source since ${h(a.recruited)}</div>
+        <dl class="ci-kv bm-kv"><dt>How you meet</dt><dd>${h(a.meets)}</dd><dt>Their tradecraft</dt><dd>${h(a.tradecraft)}</dd><dt>Access, as they describe it</dt><dd>${h(a.access)}</dd></dl>
+        <div class="eyebrow" style="margin-top:8px">Your meetings so far</div><ol class="ci-tl">${tl.map(([d, t], i) => `<li class="${i === tl.length - 1 && CO_NOW[id] ? "now" : ""}"><span class="mono">${h(d)}</span><span>${h(t)}</span></li>`).join("")}</ol></div>`; }).join("") : ""}
     <div class="bm-part"><b>Your part.</b> ${h(R.part)}</div>
     <div class="eyebrow">What to do first</div><ol class="brief-todo">${R.todo.map((t) => `<li>${h(t)}</li>`).join("")}</ol>
     <div class="bm-act"><button class="btn" data-act="briefmore">Read the full briefing</button><button class="btn primary" data-act="briefclose">Begin ${ic("right")}</button></div></div></div>`);
