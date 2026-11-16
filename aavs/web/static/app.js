@@ -372,6 +372,8 @@ async function signIn(userId, sess) {
   closeOverlays(); clearInterval(S.poll);
   S.session = sess || await api("/api/session");
   if (!S.session?.user) return renderPicker();
+  // Leave the sign-in screen on every path in (the demo tips' "Go" signs in without the passphrase form).
+  document.body.classList.remove("pre"); cancelAnimationFrame(globeRAF); clearInterval(clockTimer);
   Object.assign(S, { view: "home", pkgId: null, run: null, runId: null, docs: null, claimId: null, drafts: {}, relDraft: {},
     released: null, relPkg: null, network: null, audit: null, progress: null });
   await loadHomeData();
@@ -2950,7 +2952,7 @@ function lineClaims(doc, line) {
   const cs = items().filter((i) => i.claim.doc_id === doc.doc_id && i.claim.line_no === line);
   if (!cs.length) return "";
   return `<div class="lc">${cs.map((i) => { const st = i.finding?.status || "UNCHECKED";
-    return `<button class="lc-chip s-${st}" data-claim="${h(i.claim.claim_id)}" data-goto="1" title="${h(i.claim.text)}"><span class="sdot"></span>${h(label(st))} · ${h(shortClaim(i.claim.text).slice(0, 48))}</button>`; }).join("")}</div>`;
+    return `<button class="lc-chip s-${st}" data-claim="${h(i.claim.claim_id)}" data-goto="1" title="${h(i.claim.text)}"><span class="sdot"></span>${h(label(st))} · ${h(shortClaim(i.claim.text))}</button>`; }).join("")}</div>`;
 }
 
 // ------------------------------------------------------------------ PROTOTYPE: simple Review view + Ask AAVS
@@ -3829,12 +3831,12 @@ const GUIDE_V2 = [
       ['[data-act="scan-replay"], .scan', "Replay the scan: AAVS's recorded read of the 17 Nov package plays back in about 15 seconds."]],
     say: "This is the AI at work. Claude pulls out every claim, decides which of seven read-only sources can test each one, writes its reason, and runs the queries. Every query is logged, and code checks every record it cites." },
   { who: "u.vo", go: "pkg-latest:2", title: "What AAVS found", steps: [
-      [".fp-head", "Every finding on one page: how many conflict, how many are supported, and what AAVS recommends."],
-      [".fl-row.todo .fl-toggle", "Open a flag: the case against and for the claim, the evidence, and how AAVS checked it."],
+      [".fp-head", "Every finding on one page. The bar shows how many conflict, are supported or can't be verified; click a part to filter."],
+      [".fl-row.todo .fpd-row", "What is behind each finding: the timeline or map, the records, innocent explanations, how AAVS checked. Click one to open the row there."],
       ['.fl-row.todo [data-act="tropen"]', "Accept a recommendation: the reason is drafted from the records; edit it and record. Do two; the rest work the same way."]],
     say: "Each row is one claim: AAVS's verdict, how strong the evidence is, and its recommendation by fixed rules. Strong evidence against a claim means it doesn't hold up; one record means can't tell yet. Open any row to see why. A person confirms every ruling with a reason, and dismissing a flag needs a second officer." },
   { who: "u.vo", go: "pkg-latest:4", title: "Release", steps: [
-      ['[data-act="saverelease"]', "Release the rulings. Recipients are pre-ticked: can't-tell-yet rulings go to the CMO and the Chief, not the case officer, until they are settled."]],
+      ['[data-act="saverelease"], .emptycard', "Release the rulings. Recipients are pre-ticked: can't-tell-yet rulings go to the CMO and the Chief, not the case officer, until they are settled. (Nothing to release until at least one flag has a ruling.)"]],
     say: "The rulings go to the case officer, who acts on them, and to the collection management officer, who decides whether the intelligence goes to customers." },
   { who: "u.vo", go: "network", title: "What links the two sources", steps: [
       [".card.ci", "One package is not the whole picture: stories both sources reported, and the counterintelligence indicators for each."]],
@@ -3905,8 +3907,10 @@ function guidePlace(el) {
   const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect(), pad = 12;
   let top = r.bottom + pad, below = true;
   if (top + t.height > innerHeight - 8) { top = r.top - t.height - pad; below = false; }
-  if (top < 8) { top = Math.min(innerHeight - t.height - 8, Math.max(8, r.top + 8)); }
-  const left = Math.max(8, Math.min(innerWidth - t.width - 8, r.left + Math.min(r.width, 360) / 2 - 40));
+  const inside = top < 96;      // no room above or below: sit inside the target's top-right corner, clear of the bars
+  if (inside) { top = Math.min(innerHeight - t.height - 8, Math.max(130, r.top + 10)); }
+  const left = inside ? Math.max(8, Math.min(innerWidth - t.width - 8, r.right - t.width - 12)) : Math.max(8, Math.min(innerWidth - t.width - 8, r.left + Math.min(r.width, 360) / 2 - 40));
+  tip.classList.toggle("inside", inside);
   tip.style.top = `${top}px`; tip.style.left = `${left}px`; tip.classList.toggle("above", !below);
   const ar = tip.querySelector(".gt-arrow"); if (ar) ar.style.left = `${Math.max(14, Math.min(t.width - 24, r.left + Math.min(r.width, 360) / 2 - left))}px`;
 }
@@ -3936,9 +3940,21 @@ async function guideGo() {
   } else if (dest === "home") { S.view = "home"; render(); } else await go(dest);
   guideFocus();
 }
-function guideFocus() {
-  setTimeout(() => { const el = guideTarget(gNow()); if (el) el.scrollIntoView({ block: "center", behavior: "smooth" }); guideRender(); }, 350);
+// Bring a tip's target into view by scrolling only the workspace pane. (scrollIntoView also scrolled the page frame itself,
+// which pushed the top bar off screen and left the workspace blank.) A target taller than the pane is shown from its top.
+function guideScrollTo(el) {
+  let sc = el.parentElement;
+  while (sc && sc !== document.body && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight + 2)) sc = sc.parentElement;
+  if (!sc || sc === document.body) return;
+  const r = el.getBoundingClientRect(), c = sc.getBoundingClientRect();
+  const top = r.height > c.height * 0.7 ? r.top - c.top - 14 : r.top - c.top - (c.height - r.height) / 2;
+  sc.scrollTo({ top: Math.max(0, sc.scrollTop + top), behavior: "smooth" });
 }
+function guideFocus() {
+  setTimeout(() => { const el = guideTarget(gNow()); if (el) guideScrollTo(el); guideRender(); }, 350);
+}
+// The page frame itself never scrolls: only the workspace pane does.
+addEventListener("scroll", () => { if (document.body.scrollTop) document.body.scrollTop = 0; if (document.documentElement.scrollTop) document.documentElement.scrollTop = 0; }, true);
 document.addEventListener("click", (e) => {
   const t = e.target.closest?.('[data-act="prestory"],[data-act="prestory-close"]'); if (!t) return;
   e.preventDefault(); e.stopPropagation();
