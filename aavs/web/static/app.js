@@ -1818,7 +1818,8 @@ function nextMeetingsPanel() {
 }
 // PRD 3.1 / 3.2: the CMO holds FIRs until validation is finished; shows status only, never what was flagged.
 function disseminationPanel() {
-  const ds = S.dissem || [];
+  // Reports still waiting on a decision first: that is the CMO's job today. Decided ones follow, newest first.
+  const ds = (S.dissem || []).slice().sort((a, b) => (!!a.decision - !!b.decision) || String(b.meeting_date).localeCompare(String(a.meeting_date)));
   if (!ds.length) return "";
   const lbl = { not_read: ["Hold", "Not validated yet", "disc"], under_review: ["Hold", "Validation in progress", "match"], complete: ["Clear", "Validation complete", "ok"] };
   return `<div class="card panel dissem"><div class="panel-h"><b>${ic("flag")} Before you disseminate</b><span class="hint">PRD 3.1 · FIRs wait for the validation read</span></div>
@@ -3103,7 +3104,7 @@ function reportDecision(d, tag, tone) {
   const dec = d.decision, done = d.state === "complete";
   const b = (k, cls) => `<button class="btn sm ${cls}" data-act="cmd" data-kind="report" data-cpkg="${h(d.package_id)}" data-cdec="${k}" ${k !== "hold" && !done ? "disabled title=\"Not until validation is complete\"" : ""}>${REP_LABEL[k]}</button>`;
   return `<div class="rd"><span class="hold t-${tone}">${tag}</span>
-    ${dec ? `<span class="md-last">${ic("check")} <b>${h(dec.label)}</b>${dec.note ? ` · “${h(dec.note)}”` : ""}</span>` : `<input id="cmdnote-${h(d.package_id)}" class="md-note sm" placeholder="Caveat for customers (optional)">
+    ${dec ? `<span class="md-last">${ic("check")} <b>${h(dec.label)}</b>${dec.note ? `<em class="md-q">“${h(dec.note)}”</em>` : ""}</span>` : `<input id="cmdnote-${h(d.package_id)}" class="md-note sm" placeholder="Caveat for customers (optional)">
     <span class="md-btns">${b("disseminate", "primary")}${b("disseminate_caveat", "")}${b("hold", "")}</span>`}</div>`;
 }
 // ------------------------------------------------------------------ v2: draft a ruling reason from the records (the officer edits it)

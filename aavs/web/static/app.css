@@ -1724,3 +1724,11 @@ body.focus .page > .atiles, body.focus .page > .callout.warn, body.focus .page >
 body.focus .dash-side, body.focus .co-rep .co-tiles { display: none !important; }
 .brief-more { display: flex; justify-content: center; padding: 8px 0 40px; }
 body:not(.focus) .brief-more { display: none; }
+/* fix: icons in past-decision lines (CMO reports, Chief of Station meetings) */
+.md-last { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; } .md-last svg { width: 14px; height: 14px; flex: none; color: var(--ok); }
+.rd { max-width: 60%; } .rd .md-last { justify-content: flex-end; text-align: right; }
+.dissem .q-row { display: grid !important; grid-template-columns: 26px minmax(0, 1fr) minmax(220px, 420px); gap: 14px; align-items: center; }
+.dissem .q-t { min-width: 0; } .dissem .rd { max-width: none; justify-content: flex-end; }
+.dissem .rd .md-last { font-size: 12.5px; } .dissem .rd .md-note.sm { width: 100%; max-width: 240px; }
+@media (max-width: 800px) { .dissem .q-row { grid-template-columns: 26px 1fr; } .dissem .rd { grid-column: 2; justify-content: flex-start; } }
+.md-q { display: block; width: 100%; font-style: normal; color: var(--muted); font-size: 12px; }
