@@ -251,3 +251,15 @@ def test_v2_since_read_feeds_the_ruling_not_the_read(client):
     assert after == before                                              # the read's finding is unchanged
     as_user(client, "u.co")
     assert client.get(f"/api/runs/{run}/since-read").status_code == 403
+
+
+def test_v2_cross_asset_comparison_respects_clearance():
+    from aavs import tools
+    from aavs.db import app_tx
+    with app_tx() as c:
+        cl = c.execute("SELECT c.* FROM claims c JOIN runs r ON r.run_id = c.run_id WHERE r.package_id = 'PKG-2026-1110' "
+                       "AND c.text LIKE '%consular section%' LIMIT 1").fetchone()
+    if not cl:
+        return
+    narrow = tools.run_check("RUN-T", "u.ci", cl, "cross_source", {"keywords": "consular section"}, "t")
+    assert not any(r["record_id"].startswith("PRAGUE-FIR") and "A-022" in (r.get("source_desc") or "") for r in narrow["records"])

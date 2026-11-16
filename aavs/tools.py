@@ -445,9 +445,46 @@ def _prior_reporting(claim, params):
     return records, signals
 
 
+_CTX = threading.local()          # the officer a check runs for (compartments for cross-asset comparison)
+CROSS_WINDOW_DAYS = 7               # other-source reporting is read within a week of the claim: later reports did not exist yet
+
+
+def _other_asset_fir_lines(claim):
+    """FIR paragraphs filed for the Station's OTHER assets that the officer is cleared for, up to the claim date.
+    Lets AAVS see when two of the Station's own sources report the same thing in the same words."""
+    from . import access
+    actor = getattr(_CTX, "actor", None)
+    user = access.get_user(actor) if actor else None
+    comps = [a for a in (user or {}).get("compartments") or [] if a != claim["asset_id"]]
+    if not comps:
+        return []
+    cutoff = (claim.get("claim_date") or "9999-12-31")[:10]
+    q = ",".join("?" * len(comps))
+    with app_tx() as c:
+        rows = c.execute(f"SELECT p.asset_id, p.meeting_date, d.doc_ref, dl.line_no, dl.text FROM document_lines dl "
+                         f"JOIN documents d ON d.doc_id = dl.doc_id JOIN packages p ON p.package_id = d.package_id "
+                         f"WHERE d.doc_type = 'FIR' AND p.asset_id IN ({q}) AND p.meeting_date <= ? ORDER BY p.meeting_date",
+                         (*comps, cutoff)).fetchall()
+    with holdings_conn_readonly() as h:
+        names = {a["asset_id"]: a["cryptonym"] for a in h.execute("SELECT asset_id, cryptonym FROM assets").fetchall()}
+    out = []
+    for r in rows:
+        m = re.match(r"^\s*\d+\.\s*(.*)$", r["text"] or "")
+        if not m or re.match(r"^(SUMMARY|SOURCE COMMENT)", m.group(1), re.I):
+            continue
+        out.append({"record_id": f"{r['doc_ref']}-L{r['line_no']}", "source_id": names.get(r["asset_id"], r["asset_id"]),
+                    "source_desc": f"Station source {names.get(r['asset_id'], r['asset_id'])} ({r['asset_id']}), filed report",
+                    "date": r["meeting_date"], "report_ref": r["doc_ref"], "topic": "", "text": m.group(1), "sub_source": None})
+    return out
+
+
 def _cross_source(claim, params):
     with holdings_conn_readonly() as h:
         rows = h.execute("SELECT * FROM cross_source_reporting ORDER BY date").fetchall()
+    if claim.get("claim_date"):
+        limit = (_dt(claim["claim_date"][:10]) + timedelta(days=CROSS_WINDOW_DAYS)).date().isoformat()
+        rows = [r for r in rows if str(r["date"])[:10] < limit]
+    rows = [dict(r) for r in rows] + _other_asset_fir_lines(claim)
     probe = f"{claim['text']} {params.get('keywords','')}"
     records = []
     for r in rows:
@@ -491,6 +528,16 @@ def _ci_surveillance(claim, params):
     if neg:
         signals.append({"type": "no_surveillance_observed", "severity": "support", "record_ids": [r["record_id"] for r in neg],
                         "text": "Station countersurveillance covered part of the route and saw no surveillance indicators."})
+    try:
+        named = [fold(x) for x in json.loads(claim.get("places") or "[]")] if isinstance(claim.get("places"), str) else [fold(x) for x in claim.get("places") or []]
+    except ValueError:
+        named = []
+    named = [n.replace(" park", "").replace(" metro station", "").strip() for n in named if n]
+    seen_at = [r for r in rows if any(n and n in fold(r["location"] or "") for n in named)]
+    if seen_at:
+        signals.append({"type": "ci_saw_asset_at_claimed_place", "severity": "support", "record_ids": [r["record_id"] for r in seen_at],
+                        "text": "Station countersurveillance saw the asset at a place they named: " + "; ".join(
+                            f"{r['record_id']} {r['start'][11:16]}-{r['end'][11:16]} {r['location']}" for r in seen_at)})
     if not rows:
         signals.append({"type": "no_ci_coverage", "severity": "info", "record_ids": [],
                         "text": "No CI surveillance coverage of the asset in this window."})
@@ -600,6 +647,7 @@ def run_check(run_id: str, actor: str, claim: dict, check_type: str, params: dic
         status, error = "denied", "Every check must state why it was selected (M2)."
     else:
         try:
+            _CTX.actor = actor
             records, signals = CHECKS[check_type](claim, params)
             if not records:
                 status = "no_records"
