@@ -1950,3 +1950,30 @@ body.cmd .hello-t h1, body.cmd .page-head h1 { font-size: 25px; }
 .pre-wrap.auth .term { width: min(820px, calc(100% - 32px)); max-height: calc(100vh - 44px); overflow-y: auto; padding: 22px 24px 16px; }
 .pre-wrap.auth .t-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 760px) { .pre-wrap.auth .t-list { grid-template-columns: minmax(0, 1fr); } }
+
+/* ================================================================== v3: findings page: verdict bar with filters, depth chips on each row */
+.fpv { display: grid; gap: 8px; margin: 8px 0 4px; max-width: 760px; }
+.fpv-bar { display: flex; gap: 3px; height: 22px; }
+.fpv-seg { border: 0; padding: 0; min-width: 22px; border-radius: 4px; cursor: pointer; display: grid; place-items: center; font: 700 12px/1 var(--sans); color: #05101c; transition: opacity .15s, filter .15s; }
+.fpv-seg.s-DISCREPANCY { background: var(--disc); } .fpv-seg.s-SIGNIFICANT_MATCH { background: var(--match); } .fpv-seg.s-CORROBORATED { background: var(--ok); } .fpv-seg.s-U { background: #7c8aa5; }
+.fpv-seg.dim { opacity: .28; } .fpv-seg:hover { filter: brightness(1.15); opacity: 1; }
+.fpv-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.fpv-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: transparent; color: var(--ink-2); border-radius: 999px; padding: 4px 11px; font: 500 12.5px/1.2 var(--sans); cursor: pointer; }
+.fpv-chip b { color: var(--ink); font-variant-numeric: tabular-nums; } .fpv-chip:hover { border-color: var(--accent); }
+.fpv-chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+.fpv-chip i { width: 9px; height: 9px; border-radius: 3px; flex: none; }
+.fpv-chip i.s-DISCREPANCY { background: var(--disc); } .fpv-chip i.s-SIGNIFICANT_MATCH { background: var(--match); } .fpv-chip i.s-CORROBORATED { background: var(--ok); } .fpv-chip i.s-U { background: #7c8aa5; }
+.fpv-chip i.s-todo { background: transparent; border: 2px solid var(--accent); border-radius: 50%; }
+.fl-shown { color: var(--muted); font-size: 13px; margin: -6px 0 14px; }
+.fpd-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.fpd { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink-2); border-radius: 6px; padding: 3px 8px; font: 500 12px/1.3 var(--sans); cursor: pointer; white-space: nowrap; }
+.fpd svg { width: 12px; height: 12px; color: var(--accent); flex: none; } .fpd:hover { border-color: var(--accent); color: var(--ink); background: var(--accent-soft); }
+.fl-alt { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: wrap; }
+.fl-alt em { font-style: normal; color: var(--muted); font-size: 11.5px; margin-right: 2px; }
+.fl-alt .btn { text-transform: none; letter-spacing: 0; font: 500 12px/1.2 var(--sans); padding: 4px 8px; height: auto; min-height: 0; }
+.fl-full .linkbtn svg { width: 13px; height: 13px; vertical-align: -2px; display: inline; }
+.scan-bar { flex-wrap: nowrap; } .scan-bar > span { flex: 1 1 0; min-width: 0; line-height: 1.5; } .scan-bar > .btn { flex: none; }
+body.cmd .fl-alt .btn { text-transform: none; letter-spacing: 0; font: 500 12px/1.2 var(--sans); padding: 4px 8px; }
+/* map on the dark basemap: brighter claimed-place rings and readable labels */
+.map-dark { background: #1b1d21; } .map-dark .leaflet-tile-pane { filter: brightness(1.15); }
+.map-dark path.leaflet-interactive[stroke="#2f54eb"] { stroke: #6ea8ff; }

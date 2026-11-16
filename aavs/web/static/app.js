@@ -899,7 +899,16 @@ function initLeafletMap() {
     L.tileLayer(esri + "World_Imagery/MapServer/tile/{z}/{y}/{x}", { attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics", maxZoom: 19, maxNativeZoom: 18 }),
     L.tileLayer(esri + "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18 }),
   ]);
-  const map = L.map(container, { layers: [street], scrollWheelZoom: true });
+  // v3: a dark basemap by default (matches the workspace, and the pings stand out); Street and Satellite one click away.
+  const dark = L.layerGroup([
+    L.tileLayer(esri + "Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", { attribution: "Tiles &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors", maxZoom: 19, maxNativeZoom: 16 }),
+    L.tileLayer(esri + "Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 16 }),
+  ]);
+  let baseName = "Dark"; try { baseName = localStorage.getItem("aavsMapBase") || "Dark"; } catch (_) {}
+  const bases = { Dark: dark, Street: street, Satellite: satellite };
+  const map = L.map(container, { layers: [bases[baseName] || dark], scrollWheelZoom: true });
+  container.classList.toggle("map-dark", (bases[baseName] ? baseName : "Dark") === "Dark");
+  map.on("baselayerchange", (ev) => { try { localStorage.setItem("aavsMapBase", ev.name); } catch (_) {} container.classList.toggle("map-dark", ev.name === "Dark"); });
   S.leafletMap = map;
   map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
   const overlays = {};
@@ -948,7 +957,7 @@ function initLeafletMap() {
   const trail = L.polyline([], { color: "#f59e0b", weight: 3, opacity: 0.9 });
   const trailGroup = L.layerGroup([trail]).addTo(map);
   overlays["Phone's path"] = trailGroup;
-  L.control.layers({ Street: street, Satellite: satellite }, overlays, { position: "topright" }).addTo(map);
+  L.control.layers(bases, overlays, { position: "topright" }).addTo(map);
 
   const markers = ordered.map((p, i) => {
     const icon = L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -16],
@@ -3391,17 +3400,37 @@ function findingsPage(p, r) {
   return `<div class="fp">
     <div class="fp-head"><div><span class="eyebrow">${pv("aavs")} AAVS findings · ${plural(its.length, "claim")} checked in ${dur(r.duration_s)}</span>
         <h2>${open ? `${plural(open, "flag")} to rule on` : flags.length ? "Every flag has a ruling" : "AAVS raised no flags"}</h2>
-        <div class="fp-count"><span><i class="s-DISCREPANCY"></i>${n("DISCREPANCY")} conflict with records</span><span><i class="s-SIGNIFICANT_MATCH"></i>${n("SIGNIFICANT_MATCH")} concern</span><span><i class="s-CORROBORATED"></i>${n("CORROBORATED")} supported</span><span><i class="s-UNCHECKED"></i>${n("U")} can't be verified</span></div>
+        ${fpVerdictBar(its, n, open)}
         ${open ? `<p>AAVS recommends: ${Object.entries(recCount).map(([k, v]) => `<b class="r-${k}">${v} ${short[k]}</b>`).join(" · ")}. Recommendations follow fixed rules on how strong the evidence is; you confirm each one or choose otherwise.</p>` : ""}</div>
       <div class="fp-hact">${!open && flags.length ? `<button class="btn primary" data-step="4">Go to release ${ic("right")}</button>` : ""}</div></div>
     ${scanReplayBar(r)}
     ${bigPictureStrip()}
-    <div class="fl-list">${sorted.map(findingRow).join("")}</div>
+    <div class="fl-list">${sorted.filter(fpMatch).map(findingRow).join("") || `<p class="hint">No claim in this group.</p>`}</div>
+    ${S.fFilter && S.fFilter !== "all" ? `<p class="fl-shown">Showing ${sorted.filter(fpMatch).length} of ${its.length} claims. <button class="linkbtn" data-ff="all">Show all</button></p>` : ""}
     <details class="more-fold"><summary>${ic("down")} How AAVS worked: its decisions, every query, the work log</summary>
       ${decisionsPanel(r)}${workLogCard(r)}${coverageGrid()}</details>
     <details class="more"><summary>Run again or open an earlier read</summary><div class="more-b">
       ${runs.length > 1 ? `<label>Earlier reads <select class="select" data-act="runsel">${runs.map((x) => `<option value="${x.run_id}" ${x.run_id === r.run_id ? "selected" : ""}>${h(fmtDate(x.started_at))} ${fmtTime(x.started_at)} · ${h(modeLabel(x.mode))}</option>`).join("")}</select></label>` : ""}
       ${can("run_validation") ? `<label>New read ${modeSelect()}</label><button class="btn" data-act="run">${ic("play")} Run again</button>` : ""}</div></details></div>`;
+}
+// Verdicts as one proportional bar; each segment and chip filters the list below. Nothing is hidden by default.
+function fpMatch(it) {
+  const k = S.fFilter || "all", st = it.finding?.status;
+  return k === "all" || (k === "todo" ? isFlag(it) && !lastRuling(it) : k === "U" ? ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(st) : st === k);
+}
+function fpVerdictBar(its, n, open) {
+  const k = S.fFilter || "all";
+  const segs = [["DISCREPANCY", "conflict with records", n("DISCREPANCY")], ["SIGNIFICANT_MATCH", "match that is a concern", n("SIGNIFICANT_MATCH")], ["CORROBORATED", "supported by a record", n("CORROBORATED")], ["U", "can't be verified", n("U")]];
+  const chip = (key, t, v, cls) => `<button class="fpv-chip ${cls || ""} ${k === key ? "on" : ""}" data-ff="${key}" aria-pressed="${k === key}">${cls ? `<i class="${cls}"></i>` : ""}<b>${v}</b> ${h(t)}</button>`;
+  return `<div class="fpv"><div class="fpv-bar" role="img" aria-label="${h(segs.map((x) => `${x[2]} ${x[1]}`).join(", "))}">${segs.filter((x) => x[2]).map(([key, t, v]) => `<button class="fpv-seg s-${key} ${k !== "all" && k !== key ? "dim" : ""}" style="flex:${v}" data-ff="${key}" title="${v} ${h(t)}: click to show only these"><span>${v}</span></button>`).join("")}</div>
+    <div class="fpv-chips">${chip("all", its.length === 1 ? "claim" : "claims, all", its.length)}${open ? chip("todo", "to rule on", open, "s-todo") : ""}${segs.filter((x) => x[2]).map(([key, t, v]) => chip(key, t, v, "s-" + key)).join("")}</div></div>`;
+}
+// What is behind a row, as small chips that open it at that section: the depth is one click away and says what it is.
+function fpDepth(it) {
+  const f = it.finding || {}, cid = h(it.claim.claim_id), pings = pingsOf(it).length;
+  const recs = new Set((f.evidence || []).map((e) => e.record_id)).size, alts = (f.alternatives || []).length, checks = (f.checks_selected?.checks || []).length;
+  const c = (key, icon, t) => `<button class="fpd" data-fd="${key}" data-cid="${cid}">${ic(icon)}${t}</button>`;
+  return `<span class="fpd-row">${pings ? c("vis", "location_records", `Map · ${plural(pings, "phone ping")}`) : recs && evidenceViz(it) ? c("vis", "list", "Timeline of the records") : ""}${recs ? c("recs", "database", plural(recs, "record")) : ""}${alts ? c("wrong", "info", plural(alts, "innocent explanation")) : ""}${checks ? c("how", "bolt", `How AAVS checked · ${plural(checks, "query", "queries")}`) : ""}${can("run_validation") ? c("ask", "chat", "Ask AAVS") : ""}</span>`;
 }
 function bigPictureStrip() {
   const P = S.picture; if (!P || !(P.storylines || []).length) return "";
@@ -3421,13 +3450,13 @@ function findingRow(it) {
   const right = !flag ? `<span class="fl-none">No ruling needed</span>`
     : d ? `<span class="pill ${d.decision}">${ic("check")} ${h(rulingLabel(d.decision, f.status, kind))}</span><button class="btn sm ghost" data-act="trdetail" data-cid="${h(cid)}">Change</button>`
     : `<span class="fl-rec"><span class="tr-k">AAVS recommends</span><b class="r-${rec.dec}">${h(rulingLabel(rec.dec, f.status, kind))}</b></span>
-       <span class="fl-btns"><button class="btn primary sm" data-act="tropen" data-cid="${h(cid)}" data-tdec="${rec.dec}">${ic("check")} Accept</button>
-         ${other.map((k) => `<button class="btn sm ghost" data-act="tropen" data-cid="${h(cid)}" data-tdec="${k}">${h(rulingLabel(k, f.status, kind))}</button>`).join("")}</span>`;
+       <span class="fl-btns"><button class="btn primary sm" data-act="tropen" data-cid="${h(cid)}" data-tdec="${rec.dec}">${ic("check")} Accept</button></span>
+       <span class="fl-alt"><em>or rule</em>${other.map((k) => `<button class="btn sm ghost" data-act="tropen" data-cid="${h(cid)}" data-tdec="${k}">${h(rulingLabel(k, f.status, kind))}</button>`).join("")}</span>`;
   return `<div class="fl-row s-${f.status} ${flag && !d ? "todo" : ""} ${isOpen ? "open" : ""}" id="fl-${h(cid)}">
     <div class="fl-top">
       <button class="fl-toggle" data-act="fopen" data-cid="${h(cid)}" aria-expanded="${isOpen}" title="${isOpen ? "Hide" : "Show"} the evidence and how AAVS decided">${ic(isOpen ? "up" : "down")}</button>
       <div class="fl-v"><span class="badge s-${f.status}">${h(label(f.status))}</span>${unc ? "" : meter(st, false)}</div>
-      <div class="fl-c"><b>${h(it.claim.text)}</b><span class="fl-vl t-${f.status}">${h(verdictLine)}${rec && !d ? ` · ${h(rec.why)}` : ""}</span><span class="fl-key">${h(keyText)}${key?.ids?.length ? ` <span class="fact-ids">${key.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</span></div>
+      <div class="fl-c"><b>${h(it.claim.text)}</b><span class="fl-vl t-${f.status}">${h(verdictLine)}${rec && !d ? ` · ${h(rec.why)}` : ""}</span><span class="fl-key">${h(keyText)}${key?.ids?.length ? ` <span class="fact-ids">${key.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</span>${isOpen ? "" : fpDepth(it)}</div>
       <div class="fl-r">${right}</div></div>
     ${o && !d ? `<div class="tr-confirm"><label>Your ruling: <b>${h(rulingLabel(o.dec, f.status, kind))}</b>${o.dec === "dismissed" && f.status === "DISCREPANCY" ? ` <span class="hint">(a dismissal goes to the Chief of Station for a second review)</span>` : ""}</label>
         <textarea id="trr-${h(cid)}" rows="2">${h(draftReason(it, o.dec).trim())}</textarea>
@@ -4027,6 +4056,16 @@ document.addEventListener("click", (e) => {
     if (!p) return toast("No package has been read yet.", true);
     return openPackage(p.package_id, 2).then(() => { const d = $(".more-fold"); if (d) { d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); } });
   }
+});
+
+document.addEventListener("click", (e) => {
+  const f = e.target.closest?.("[data-ff]");
+  if (f) { S.fFilter = S.fFilter === f.dataset.ff ? "all" : f.dataset.ff; S._keepScroll = true; return renderMain(); }
+  const d = e.target.closest?.("[data-fd]"); if (!d) return;
+  const cid = d.dataset.cid, key = d.dataset.fd;
+  S.fOpen = cid; S.trOpen = null; if (key !== "recs") S.acc = { ...(S.acc || {}), [key]: true };
+  S._keepScroll = true; renderMain();
+  setTimeout(() => { const row = document.getElementById(`fl-${cid}`); (row?.querySelector(`.acc[data-acc="${key}"]`) || row?.querySelector(".fl-body") || row)?.scrollIntoView({ block: key === "recs" ? "nearest" : "center", behavior: "smooth" }); }, 60);
 });
 
 $("#stage").innerHTML = loading;
