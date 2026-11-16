@@ -2250,6 +2250,8 @@ document.addEventListener("click", async (e) => {
     case "next": return move(1);
     case "nextopen": return nextOpen();
     case "rule": return submitRuling();
+    case "docpreview": return docPreview(t.dataset.pid);
+    case "dpclose": return closeOverlays();
     case "cmd": { const pkgId = t.dataset.cpkg, kind = t.dataset.kind, dec = t.dataset.cdec, note = ($(`#cmdnote-${pkgId}`)?.value || "").trim();
       try { await api(`/api/packages/${pkgId}/command`, { method: "POST", json: { kind, decision: dec, note } });
         toast(kind === "meeting" ? `Meeting decision recorded: ${MEET_LABEL[dec]}.` : `Report decision recorded: ${REP_LABEL[dec]}.`);
@@ -3389,11 +3391,24 @@ function coIntro() {
       <div class="ci-cols">
         <dl class="ci-kv"><dt>How you meet</dt><dd>${h(a.meets)}</dd><dt>Their tradecraft</dt><dd>${h(a.tradecraft)}</dd><dt>Access, as they describe it</dt><dd>${h(a.access)}</dd><dt>What they report</dt><dd>${h(a.reports)}</dd></dl>
         <div><div class="eyebrow">Your recent meetings, as your cables recorded them</div>
-          <ol class="ci-tl">${tl.map(([d, t], i) => `<li class="${i === tl.length - 1 && CO_NOW[id] ? "now" : ""}"><span class="mono">${h(d)}</span><span>${h(t)}</span></li>`).join("")}
+          <ol class="ci-tl">${tl.map(([d, t], i) => { const now = i === tl.length - 1 && CO_NOW[id], filed = now && (S.packages || []).find((p) => p.asset_id === id && p.meeting_date === "2026-11-17");
+              return `<li class="${now ? "now" : ""}"><span class="mono">${h(d)}</span><span>${h(filed ? "Urgent meeting at the asset's request, after the emergency signal on 16 Nov. Filed with the station." : t)}${filed ? `<button class="btn sm ci-open" data-act="docpreview" data-pid="${h(filed.package_id)}">${ic("file")} Open the filed cable and FIR</button>` : ""}</span></li>`; }).join("")}
             <li class="next"><span class="mono">${h(a.nextShort)}</span><span><b>Next meeting:</b> ${h(a.next)}</span></li></ol></div>
         <div><div class="eyebrow">Your part</div><p class="ci-p">${h(R.part)}</p><p class="ci-stake">${ic("lock")} <span>${h(R.stake)}</span></p></div></div></div>`; }).join("");
 }
 
+// ------------------------------------------------------------------ v2: show a filed package's documents (read-only)
+async function docPreview(pid) {
+  let docs; try { docs = await api(`/api/packages/${pid}/documents`); } catch (e) { return toast(e.message, true); }
+  const p = (S.packages || []).find((x) => x.package_id === pid) || {};
+  const col = (d) => `<div class="dp-doc"><div class="dp-h">${pv("filed")} <b>${d.doc_type === "OPS_CABLE" ? "Ops cable" : "Field Intelligence Report (FIR)"}</b><span class="mono">${h(d.doc_ref || d.filename)}</span></div>
+      <pre class="dp-body">${d.lines.map((l) => `<span class="dp-n">${String(l.line_no).padStart(2, " ")}</span>${h(l.text)}`).join("\n")}</pre></div>`;
+  overlay(`<div class="modal dp-modal" role="dialog" aria-label="Filed documents"><div class="body">
+    <div class="dp-top"><div><span class="eyebrow">${h(srcName(p.asset_id || ""))} · meeting ${h(fmtDate(p.meeting_date || ""))} · ${h(pid)}</span><h2>The meeting package, as filed</h2>
+      <p class="hint">${ic("check")} Filed with the station${p.uploaded_at ? ` on ${h(fmtDate(p.uploaded_at.slice(0, 10)))}` : ""}. Read-only: filed records cannot be changed. Next, AAVS reads every line.</p></div>
+      <button class="btn primary" data-act="dpclose">${ic("check")} Done</button></div>
+    <div class="dp-cols">${docs.map(col).join("")}</div></div></div>`);
+}
 // ------------------------------------------------------------------ v2: Demo guide as small tips that point at the next thing to click
 // Each scene: who to be, which page, and short steps that each point at one thing on screen. Talking points ("say") never
 // show on the shared screen: they live in the separate presenter-notes window.
@@ -3434,7 +3449,7 @@ const GUIDE = [
 // With the backup state loaded (17 Nov already filed and read), the tips show the recorded read instead of waiting 3 minutes.
 const GUIDE_BACKUP = {
   "The case officer files the meeting": { steps: [[".co-intro", "The case officer's asset: background, and their meetings so far. 17 Nov is the urgent one."],
-    ['[data-act="upload"]', "This is where the 17 Nov package is filed. For the demo it is already filed: no need to upload."]] },
+    ['[data-act="docpreview"]', "Open the filed 17 Nov cable and FIR so everyone sees what the case officer wrote. It is already in intake."]] },
   "AAVS reads it": { go: "pkg-latest:2", steps: [['[data-act="scan-replay"], .scan', "Press Replay the scan: AAVS's recorded read of 17 Nov plays back in about 15 seconds."]] },
 };
 const guideScenes = () => GUIDE.map((sc) => (S.session?.demo_state && GUIDE_BACKUP[sc.title] ? { ...sc, ...GUIDE_BACKUP[sc.title] } : sc));
