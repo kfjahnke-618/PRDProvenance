@@ -419,6 +419,7 @@ async function openRun(runId) {
   try { S.run = await api(`/api/runs/${runId}`); S.claimId = null; S.relDraft = {}; }
   catch (e) { S.run = null; toast(e.message, true); }
   await loadTrace(runId);
+  await loadAsks(runId);
 }
 
 // ------------------------------------------------------------------ runs
@@ -682,7 +683,9 @@ function focusPanel() {
       <summary>${pv("aavs")} <b>AAVS's reading</b><span>${(f.uncertainties || []).length ? plural(f.uncertainties.length, "open question") : "its description of the records"}</span></summary>
       <div class="fold-b">${f.summary ? `<p>${PM}${h(f.summary)}</p>` : ""}
         ${(f.uncertainties || []).length ? `<div class="eyebrow">Open questions</div><ul class="qs">${f.uncertainties.map((u) => `<li>${PM}${h(u)}</li>`).join("")}</ul>` : ""}</div></details>` : "";
+  if (!S.fullView) return simpleFocus(it, { idx, its, flags, fi, doc, s, allDone });
   return `<div class="ins">
+    ${viewToggle()}
     ${provLegend()}
     ${allDone ? `<div class="callout good">${ic("check")}<span>Every flag in this read has a ruling.</span><button class="btn primary sm" data-step="4">Go to release ${ic("right")}</button></div>` : ""}
     <div class="ins-head"><span class="pos">${fi >= 0 ? `Flag ${fi + 1} of ${flags.length}` : `Claim ${idx + 1} of ${its.length}`}</span>
@@ -703,6 +706,7 @@ function focusPanel() {
     ${citeSection(f)}
     ${reading}
     ${checksFold(f)}
+    ${askBox(it)}
     ${composer(it)}
     ${reviewFollowup(it)}
   </div>`;
@@ -2131,6 +2135,13 @@ document.addEventListener("click", async (e) => {
     case "nextopen": return nextOpen();
     case "rule": return submitRuling();
     case "saverelease": return saveRelease();
+    case "fullview": S.fullView = t.dataset.v === "1"; S._keepScroll = false; renderMain(); return $("#focus")?.scrollTo({ top: 0 });
+    case "ask": { const cid = t.dataset.cid, inp = $("#askq"), q = (t.dataset.q || inp?.value || "").trim();
+      if (!q) { toast("Type a question first.", true); return inp?.focus(); }
+      S.asking = cid; S._keepScroll = true; renderMain();
+      try { const r = await api(`/api/runs/${S.run.run.run_id}/ask`, { method: "POST", json: { claim_id: cid, question: q } }); (S.asks ||= {})[cid] = r; }
+      catch (err) { toast(err.message, true); }
+      S.asking = null; S._keepScroll = true; renderMain(); return; }
     case "navfilter": S.navFilter = t.dataset.k; S._keepScroll = true; return renderMain();
     case "askco": { const it = items().find((i) => i.claim.claim_id === t.dataset.cid); await go("followups");
       if ($("#fuNewPkg")) { $("#fuNewPkg").value = S.pkgId || pkg()?.package_id; $("#fuNewBody").value = `Can you corroborate this from your side, or re-debrief the asset? “${it?.claim.text || ""}” The station has no record that covers it.`; $("#fuNewBody").focus(); } return; }
@@ -2732,6 +2743,65 @@ function lineClaims(doc, line) {
   if (!cs.length) return "";
   return `<div class="lc">${cs.map((i) => { const st = i.finding?.status || "UNCHECKED";
     return `<button class="lc-chip s-${st}" data-claim="${h(i.claim.claim_id)}" data-goto="1" title="${h(i.claim.text)}"><span class="sdot"></span>${h(label(st))} · ${h(shortClaim(i.claim.text).slice(0, 48))}</button>`; }).join("")}</div>`;
+}
+
+// ------------------------------------------------------------------ PROTOTYPE: simple Review view + Ask AAVS
+try { history.scrollRestoration = "manual"; } catch (_) {}
+document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target?.id === "askq") { e.preventDefault(); document.querySelector('#sec-ask [data-act="ask"].btn')?.click(); } });
+function viewToggle() {
+  return `<div class="vt"><span class="hint">View</span><button class="vt-b ${S.fullView ? "" : "on"}" data-act="fullview" data-v="0">Simple</button><button class="vt-b ${S.fullView ? "on" : ""}" data-act="fullview" data-v="1">All evidence</button></div>`;
+}
+function simpleFocus(it, o) {
+  const c = it.claim, f = it.finding || {}, cs = f.checks_selected || {}, checks = cs.checks || [];
+  const recs = checks.length ? checks.map((x) => `${x.status === "ok" ? plural(x.records_returned, "record") : x.status === "no_records" ? "no records" : "not completed"} from ${SRC_PHRASE[x.check] || x.check}`).join("; ") : "";
+  const unc = ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status);
+  const found = unc ? `<p><b>No Station record settles this.</b> ${h(checks.length ? `AAVS searched ${[...new Set(checks.map((x) => SRC_PHRASE[x.check] || x.check))].join(" and ")} and found nothing that bears on it.` : "None of the Station's sources can test this kind of claim.")} It stays an open question, never treated as true.</p>`
+    : `<p>${h(firstSentence(f.summary) || "")}</p>`;
+  const alts = (f.alternatives || []).slice(0, 2);
+  return `<div class="ins simple">
+    ${viewToggle()}
+    ${o.allDone ? `<div class="callout good">${ic("check")}<span>Every flag in this read has a ruling.</span><button class="btn primary sm" data-step="4">Go to release ${ic("right")}</button></div>` : ""}
+    <div class="ins-head"><span class="pos">${o.fi >= 0 ? `Flag ${o.fi + 1} of ${o.flags.length}` : `Claim ${o.idx + 1} of ${o.its.length}`}</span>
+      <span class="nav2"><button class="btn ghost icon sm" data-act="prev" title="Previous (k)" ${o.idx <= 0 ? "disabled" : ""}>${ic("up")}</button>
+        <button class="btn ghost icon sm" data-act="next" title="Next (j)" ${o.idx >= o.its.length - 1 ? "disabled" : ""}>${ic("down")}</button></span></div>
+    <div class="sv">
+      <div class="sv-c pvs-filed"><div class="sv-k">${pv("filed")} The asset said</div><h2>${h(c.text)}</h2>
+        <span class="faint small">${h(o.doc?.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR")} ${h(o.doc?.doc_ref || "")} · line ${c.line_no} · <button class="linkbtn" data-act="doc" data-doc="${h(c.doc_id)}" data-line="${c.line_no}">see it in the document</button></span></div>
+      <div class="sv-c pvs-aavs"><div class="sv-k">${pv("aavs")} AAVS found <span class="badge s-${o.s}">${h(label(o.s))}</span></div>${found}
+        ${recs ? `<p class="sv-recs">${pv("record")} <span>${h(recs)}</span></p>` : ""}
+        ${unc ? `<div class="unc-act"><button class="btn sm" data-act="askco" data-cid="${h(c.claim_id)}">${ic("chat")} Ask the case officer</button>${can("dispose") ? `<button class="btn sm" data-act="morevalid">Rule: more validation</button>` : ""}</div>` : ""}</div>
+      ${isFlag(it) && alts.length ? `<div class="sv-c pvs-aavs"><div class="sv-k">${pv("aavs")} Before you decide, consider</div><ul class="sv-alts">${alts.map((a) => `<li>${h(a)}</li>`).join("")}</ul></div>` : ""}
+    </div>
+    ${askBox(it)}
+    <p class="sv-more"><button class="linkbtn" data-act="fullview" data-v="1">Show all evidence: map, records, citations, how AAVS checked ${ic("right")}</button></p>
+    ${composer(it)}
+    ${reviewFollowup(it)}
+  </div>`;
+}
+async function loadAsks(runId) {
+  if (!can("view_packet")) return;
+  try { const rows = await api(`/api/runs/${runId}/asks`); S.asks = {}; rows.forEach((r) => (S.asks[r.claim_id] ||= []).push(r)); } catch (_) { S.asks = {}; }
+}
+function askSuggestions(f) {
+  if (["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status)) return ["What record would settle this?", "Is there anything in the asset's earlier reporting about this?", "Is there any record of this in the press?"];
+  if (f.status === "DISCREPANCY" || f.status === "SIGNIFICANT_MATCH") return ["What exactly conflicts, and how strong is it?", "Could the records have an innocent explanation?", "Where else was the phone that evening?"];
+  return ["How solid is the support for this?", "Which record supports it?"];
+}
+function askBox(it) {
+  if (!can("view_packet") || S.session.ai_reads === false) return "";
+  const cid = it.claim.claim_id, hist = (S.asks || {})[cid] || [], busy = S.asking === cid;
+  const ans = (a) => { const t = String(a.answer || ""), i = t.lastIndexOf("Records:"); const body = i >= 0 ? t.slice(0, i).trim() : t, rec = i >= 0 ? t.slice(i + 8).trim() : "";
+    return `<div class="ask-x"><div class="ask-q"><span class="pv pv-you">You</span> ${h(a.question)}</div>
+      <div class="ask-a"><span class="pv pv-aavs">AAVS</span><div><p>${h(body).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/^#+\s*/gm, "")}</p>
+        ${a.checks.length ? `<p class="ask-c">${pv("record")} Ran ${a.checks.map((c) => `${h(SRC_NAME[c.check] || c.check)} (${plural(c.records, "record")})`).join(", ")}</p>` : ""}
+        ${rec && rec.toLowerCase() !== "none" ? `<p class="ask-c mono">Records: ${h(rec)}</p>` : ""}</div></div></div>`; };
+  return `<div class="section ask" id="sec-ask"><div class="eyebrow">${pv("aavs")} Ask AAVS about this claim</div>
+    <div class="card ask-card">${hist.map(ans).join("")}
+      ${busy ? `<div class="ask-busy"><span class="spin"></span> AAVS is checking the Station's records… this can take up to a minute.</div>` : `
+      <div class="ask-sugg">${askSuggestions(it.finding || {}).map((q) => `<button class="nf-chip" data-act="ask" data-cid="${h(cid)}" data-q="${h(q)}">${h(q)}</button>`).join("")}</div>
+      <div class="ask-row"><input id="askq" class="ask-in" maxlength="500" placeholder="Ask anything about this claim, e.g. is there any record of the tram ride?">
+        <button class="btn primary sm" data-act="ask" data-cid="${h(cid)}">Ask</button></div>`}
+      <p class="hint">AAVS can only search the Station's five sources, read-only. It says so when the Station does not hold a record. Every question and answer is logged.</p></div></div>`;
 }
 
 $("#stage").innerHTML = loading;

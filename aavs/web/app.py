@@ -266,6 +266,30 @@ def api_run_status(user, run_id):
                    elapsed_s=run["elapsed_s"] if run["status"] == "running" else run["duration_s"], error=run["error"])
 
 
+@app.get("/api/runs/<run_id>/asks")
+@api
+def api_asks(user, run_id):
+    from ..ask import history
+    return jsonify(history(user, run_id, request.args.get("claim_id")))
+
+
+@app.post("/api/runs/<run_id>/ask")
+@api
+def api_ask(user, run_id):
+    """PROTOTYPE - a validation officer's follow-up question about one claim (Claude + read-only checks)."""
+    from ..ask import ask
+    b = request.get_json(silent=True) or {}
+    try:
+        return jsonify(ask(user, run_id, b.get("claim_id", ""), b.get("question", "")))
+    except llm_errors() as e:
+        return jsonify(error=f"AAVS could not answer: {e}"), 502
+
+
+def llm_errors():
+    from ..llm import LLMError
+    return LLMError
+
+
 @app.get("/api/station-flow")
 @api
 def api_station_flow(user):

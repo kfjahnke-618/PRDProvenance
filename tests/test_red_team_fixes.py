@@ -160,3 +160,24 @@ def test_shared_review_copy_can_switch_off_ai_reads(c, monkeypatch):
     assert c.post("/api/packages/PKG-2026-0915/runs", json={"mode": "claude_code"}).status_code == 403
     assert c.post("/api/packages/PKG-2026-0915/runs", json={"mode": "offline"}).status_code == 202
     assert c.get("/api/session").get_json()["ai_reads"] is False
+
+
+def test_ask_aavs_is_for_validation_officers_needs_claude_and_is_append_only(c, monkeypatch):
+    import sqlite3
+    login(c, "u.vo")
+    run = next(p for p in c.get("/api/packages").get_json() if p["package_id"] == "PKG-2026-1110")["latest"]["run_id"]
+    cid = next(i["claim"]["claim_id"] for i in c.get(f"/api/runs/{run}").get_json()["items"])
+    r = c.post(f"/api/runs/{run}/ask", json={"claim_id": cid, "question": "Is there a train ticket record?"})
+    assert r.status_code == 400 and "needs Claude" in r.get_json()["error"]          # offline mode: no AI, no answer invented
+    assert c.post(f"/api/runs/{run}/ask", json={"claim_id": cid, "question": ""}).status_code == 400
+    assert c.get(f"/api/runs/{run}/asks").get_json() == []
+    login(c, "u.co")
+    assert c.post(f"/api/runs/{run}/ask", json={"claim_id": cid, "question": "x"}).status_code == 403
+    assert c.get(f"/api/runs/{run}/asks").status_code == 403
+    con = sqlite3.connect(config.APP_DB, isolation_level=None)
+    try:
+        con.execute("INSERT INTO asks (run_id, claim_id, asset_id, question, answer, asked_by) VALUES ('r','c','A-017','q','a','u.vo')")
+        with pytest.raises(sqlite3.DatabaseError):
+            con.execute("UPDATE asks SET answer='edited'")
+    finally:
+        con.close()

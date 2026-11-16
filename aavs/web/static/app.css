@@ -1325,3 +1325,26 @@ tr.clickable { cursor: pointer; }
 .lc-chip.s-CORROBORATED { color: var(--ok); border-color: var(--ok-line); } .lc-chip.s-UNCHECKED, .lc-chip.s-NEEDS_CLARIFICATION { color: var(--unc); }
 .doc-claims-hint { margin: 0 0 8px; display: flex; gap: 6px; align-items: center; }
 .unc-recs summary { cursor: pointer; color: var(--accent); font-size: 12.5px; } .unc-recs { border-top: 1px solid var(--line-2); padding-top: 8px; }
+
+/* simple review view */
+.vt { display: flex; align-items: center; gap: 4px; justify-content: flex-end; margin-bottom: 8px; }
+.vt-b { font-size: 12px; font-weight: 600; padding: 4px 10px; border: 1px solid var(--line); background: transparent; color: var(--muted); }
+.vt-b:first-of-type { border-radius: 999px 0 0 999px; } .vt-b:last-of-type { border-radius: 0 999px 999px 0; }
+.vt-b.on { color: var(--ink); background: var(--accent-soft); border-color: var(--accent); }
+.sv { display: grid; gap: 12px; margin: 8px 0 14px; }
+.sv-c { border: 1px solid var(--line); border-left-width: 4px; border-radius: 10px; padding: 14px 16px; background: var(--panel); display: grid; gap: 8px; }
+.sv-c h2 { margin: 0; font-size: 19px; line-height: 1.35; }
+.sv-c p { margin: 0; font-size: 14.5px; line-height: 1.55; color: var(--ink); }
+.sv-k { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; color: var(--ink-2); }
+.sv-recs { display: flex; gap: 8px; align-items: flex-start; } .sv-recs span:last-child { font-size: 13px; color: var(--ink-2); }
+.sv-alts { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; color: var(--ink-2); }
+.sv-more { margin: 6px 0 4px; } .sv-more .linkbtn { display: inline-flex; align-items: center; gap: 4px; } .sv-more svg { width: 13px; height: 13px; }
+/* ask AAVS */
+.ask-card { padding: 12px 14px; display: grid; gap: 10px; }
+.ask-x { display: grid; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line-2); }
+.ask-q { font-size: 13.5px; display: flex; gap: 8px; align-items: baseline; }
+.ask-a { display: flex; gap: 8px; align-items: flex-start; } .ask-a > div { display: grid; gap: 4px; } .ask-a p { margin: 0; font-size: 14px; line-height: 1.55; white-space: pre-wrap; }
+.ask-c { font-size: 12px !important; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ask-sugg { display: flex; flex-wrap: wrap; gap: 6px; }
+.ask-row { display: flex; gap: 8px; } .ask-in { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; background: var(--panel); color: var(--ink); }
+.ask-busy { display: flex; gap: 10px; align-items: center; color: var(--pv-aavs); font-size: 13.5px; }
