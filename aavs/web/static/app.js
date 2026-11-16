@@ -324,9 +324,16 @@ function renderPicker() {
       <div class="term-h"><span class="dot"></span>IDENTITY SELECTION<span class="term-id">${h(String(S.users.length).padStart(2, "0"))} PROFILES</span></div>
       <h2>Who's signing in?</h2>
       <p class="term-p">Listed in demo order. <b>Why two case officers and two validation officers?</b> Each officer is cleared only for certain assets (compartments, need-to-know). Steps 5 and 6 sign in as officers with narrower clearance to show what they cannot see.</p>
+      <button class="t-story" data-act="prestory">${ic("book")}<span><b>Start here: the story</b><span>Two sources, what changed this autumn, and the question the Station faces</span></span><i aria-hidden="true">›</i></button>
       <div class="t-list">${opts}</div>
       ${done.length ? `<button class="linkbtn t-reset" data-act="demoreset">Start the demo order over</button>` : ""}
       <button class="linkbtn t-back" data-act="tolanding">‹ Back</button></div>`, "auth");
+  setTimeout(() => guideRender(), 50);
+}
+function preStory() {
+  document.querySelector("#prestory")?.remove();
+  document.body.insertAdjacentHTML("beforeend", `<div id="prestory" class="prestory" role="dialog" aria-label="The story">${storyPage(true)}</div>`);
+  document.getElementById("prestory").scrollTop = 0; guideRender();
 }
 function renderPassphrase(userId) {
   const u = S.users.find((x) => x.user_id === userId);
@@ -2250,6 +2257,7 @@ document.addEventListener("click", async (e) => {
     case "next": return move(1);
     case "nextopen": return nextOpen();
     case "rule": return submitRuling();
+    case "prestory": return preStory();
     case "docpreview": return docPreview(t.dataset.pid);
     case "dpclose": return closeOverlays();
     case "cmd": { const pkgId = t.dataset.cpkg, kind = t.dataset.kind, dec = t.dataset.cdec, note = ($(`#cmdnote-${pkgId}`)?.value || "").trim();
@@ -3337,8 +3345,8 @@ const STORY_BEATS = [
   { d: "10 Nov", a: ["A-017"], tone: "disc", t: "AMBERLINE is tense and asks twice about resettlement." },
   { d: "16 – 17 Nov", a: ["A-017"], tone: "disc", t: "AMBERLINE uses the emergency signal. At the urgent meeting on 17 November they are visibly anxious and want resettlement within a month. The case officer is filing the report now." },
 ];
-function storyPage() {
-  const mine = myComps(), see = (a) => a.every((x) => mine.includes(x));      // need-to-know: a beat about another asset never shows
+function storyPage(all) {
+  const mine = all ? Object.keys(BRIEF_ASSETS) : myComps(), see = (a) => a.every((x) => mine.includes(x));      // need-to-know: a beat about another asset never shows
   const assets = Object.entries(BRIEF_ASSETS).filter(([id]) => mine.includes(id));
   const meets = assets.map(([, a]) => `<b>${h(a.name)}</b> on <b>${h(a.nextShort)}</b>`).join(" and ");
   return `<div class="page story">
@@ -3353,7 +3361,7 @@ function storyPage() {
       <p>Next meetings: ${meets}. A wrong call either way is costly: believing planted reporting, or walking into a meeting the other side is watching. The lesson of Khost (2009) is built into the Station's rules: no high-risk meeting on unresolved doubts.</p></div>
     <div class="st-how"><div><b>1</b><span>The case officer files each meeting.</span></div><div><b>2</b><span>AAVS checks every claim against seven Station sources and flags what conflicts.</span></div>
       <div><b>3</b><span>A validation officer rules on each flag.</span></div><div><b>4</b><span>The Chief of Station decides the meeting; the CMO decides the reports.</span></div></div>
-    <p class="st-foot"><button class="btn" data-view="brief">Full briefing ${ic("right")}</button> <span class="hint">All people, reports and records are invented.</span></p></div>`;
+    <p class="st-foot">${all ? `<button class="btn primary" data-act="prestory-close">Start: sign in ${ic("right")}</button>` : `<button class="btn" data-view="brief">Full briefing ${ic("right")}</button>`} <span class="hint">All people, reports and records are invented.</span></p></div>`;
 }
 
 // ------------------------------------------------------------------ v2: counterintelligence indicators across the two sources
@@ -3413,7 +3421,7 @@ async function docPreview(pid) {
 // Each scene: who to be, which page, and short steps that each point at one thing on screen. Talking points ("say") never
 // show on the shared screen: they live in the separate presenter-notes window.
 const GUIDE = [
-  { who: "u.cos", go: "story", title: "The story", steps: [
+  { who: null, go: "story", title: "The story", steps: [
       [".st-assets", "Two sources inside the Russian presence in Prague."],
       [".st-beats", "What changed this autumn, from routine to alarming."],
       [".st-q", "The question AAVS helps the Station answer."]],
@@ -3460,9 +3468,9 @@ S.guide = guideState();
 const gNow = () => { const st = gSteps(); return st[Math.max(0, Math.min(st.length - 1, S.guide?.i || 0))]; };
 function guideTarget(st) { return st && [...document.querySelectorAll(st.sel)].find((e) => !e.closest("#guide") && e.offsetParent); }
 function guideRender() {
-  document.querySelector("#guide")?.remove();
+  document.querySelectorAll("#guide").forEach((x) => x.remove());
   document.querySelectorAll(".guide-hl").forEach((e) => e.classList.remove("guide-hl"));
-  if (!S.session) return;
+  if (!S.session) return guideRenderPre();
   const g = S.guide;
   if (!g || !g.open) { document.body.insertAdjacentHTML("beforeend", `<button id="guide" class="guide-fab" data-act="guide-open" title="Show the demo tips">${ic("play")} Demo tips</button>`); return; }
   const st = gNow(), sc = guideScenes()[st.si], me = S.session.user.user_id, el = guideTarget(st);
@@ -3477,6 +3485,25 @@ function guideRender() {
   document.body.insertAdjacentHTML("beforeend", `<div id="guide" class="gtip ${el && !wrongUser ? "anchored" : "floating"}" role="status">${body}${nav}<i class="gt-arrow"></i></div>`);
   if (el && !wrongUser) { el.classList.add("guide-hl"); guidePlace(el); }
 }
+// On the sign-in screen: point at "the story" first, then at the person to sign in as.
+function guideRenderPre() {
+  document.querySelectorAll("#guide").forEach((x) => x.remove());
+  document.querySelectorAll(".guide-hl").forEach((x) => x.classList.remove("guide-hl"));
+  if (!document.querySelector(".t-list")) return;
+  const g = S.guide || { open: true, i: 0 };
+  if (!S.guide) guideSave(g);
+  if (!g.open) { document.body.insertAdjacentHTML("beforeend", `<button id="guide" class="guide-fab" data-act="guide-open" title="Show the demo tips">${ic("play")} Demo tips</button>`); return; }
+  const st = gNow(), sc = guideScenes()[st.si], story = document.getElementById("prestory");
+  let el, text;
+  if (!sc.who) { el = story ? guideTarget(st) : document.querySelector('[data-act="prestory"]'); text = story ? st.text : "Start here: open the story for the audience."; }
+  else { el = document.querySelector(`.t-opt[data-user="${sc.who}"]`); const u = S.users?.find((x) => x.user_id === sc.who); text = `Next: sign in as ${u ? ROLE_LABEL[u.role] || u.name : sc.who}. Pick this card (any passphrase), or press Go.`; }
+  const nav = `<div class="gt-nav"><button class="gt-b" data-act="guide-to" data-i="${g.i - 1}" ${g.i ? "" : "disabled"} title="Back">${ic("back")}</button>
+      <span class="gt-c">${g.i + 1}/${gSteps().length}</span><button class="gt-b pri" data-act="guide-to" data-i="${g.i + 1}" ${g.i < gSteps().length - 1 ? "" : "disabled"} title="Next">${ic("right")}</button>
+      <button class="gt-b" data-act="guide-notes" title="Talking points in a separate window">${ic("book")}</button><button class="gt-b" data-act="guide-close" title="Hide tips">✕</button></div>`;
+  document.body.insertAdjacentHTML("beforeend", `<div id="guide" class="gtip ${el ? "anchored" : "floating"} pre" role="status"><div class="gt-t"><b>${h(sc.title)}${st.n > 1 && story ? ` · ${st.k + 1}/${st.n}` : ""}</b><span>${h(text)}</span></div>
+    ${sc.who ? `<button class="btn primary sm" data-act="guide-go">Go ${ic("right")}</button>` : ""}${nav}<i class="gt-arrow"></i></div>`);
+  if (el) { el.classList.add("guide-hl"); guidePlace(el); }
+}
 function guidePlace(el) {
   const tip = document.getElementById("guide"); if (!tip || !el) return;
   const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect(), pad = 12;
@@ -3488,7 +3515,8 @@ function guidePlace(el) {
   const ar = tip.querySelector(".gt-arrow"); if (ar) ar.style.left = `${Math.max(14, Math.min(t.width - 24, r.left + Math.min(r.width, 360) / 2 - left))}px`;
 }
 function guideHighlight() {
-  const g = S.guide; if (!g || !g.open || !S.session) return;
+  const g = S.guide; if (!g || !g.open) return;
+  if (!S.session) { const tip = document.getElementById("guide"), hl = document.querySelector(".guide-hl"); if (tip && hl) guidePlace(hl); else if (document.querySelector(".t-list")) guideRenderPre(); return; }
   const st = gNow(), sc = guideScenes()[st.si], el = guideTarget(st), tip = document.getElementById("guide");
   const wrongUser = sc.who && sc.who !== S.session.user.user_id, want = el && !wrongUser ? "anchored" : "floating";
   if (!tip || !tip.classList.contains(want) || (el && !el.classList.contains("guide-hl") && !wrongUser)) return guideRender();
@@ -3499,7 +3527,9 @@ addEventListener("scroll", () => { const st = S.guide?.open && gNow(); const el 
 addEventListener("resize", () => guideHighlight());
 async function guideGo() {
   const sc = guideScenes()[gNow().si];
-  if (sc.who && sc.who !== S.session.user.user_id) {
+  if (!S.session && !sc.who) return preStory();
+  if (sc.who && sc.who !== S.session?.user.user_id) {
+    document.querySelector("#prestory")?.remove();
     try { await api("/api/session", { method: "POST", json: { user_id: sc.who, passphrase: "" } }); } catch (e) { return toast(e.message, true); }
     await signIn(sc.who);
   }
@@ -3513,6 +3543,14 @@ async function guideGo() {
 function guideFocus() {
   setTimeout(() => { const el = guideTarget(gNow()); if (el) el.scrollIntoView({ block: "center", behavior: "smooth" }); guideRender(); }, 350);
 }
+document.addEventListener("click", (e) => {
+  const t = e.target.closest?.('[data-act="prestory"],[data-act="prestory-close"]'); if (!t) return;
+  e.preventDefault(); e.stopPropagation();
+  if (t.dataset.act === "prestory") return preStory();
+  document.querySelector("#prestory")?.remove();
+  if (S.guide?.open && !guideScenes()[gNow().si].who) { const i = gSteps().findIndex((x) => guideScenes()[x.si].who); guideSave({ ...S.guide, i }); }
+  guideRender();
+}, true);
 document.addEventListener("click", async (e) => {
   const t = e.target.closest?.("[data-act^='guide-']"); if (!t) return;
   e.preventDefault(); e.stopPropagation();
@@ -3520,10 +3558,19 @@ document.addEventListener("click", async (e) => {
   if (a === "guide-open") guideSave({ ...S.guide, open: true, i: S.guide?.i || 0 });
   else if (a === "guide-close") guideSave({ ...S.guide, open: false });
   else if (a === "guide-to") {
+    // Before sign-in, the first "next" opens the story rather than skipping its first step.
+    if (!S.session && !document.getElementById("prestory") && !guideScenes()[gNow().si].who && +t.dataset.i > (S.guide?.i || 0)) return preStory();
     const i = Math.max(0, Math.min(gSteps().length - 1, +t.dataset.i)), prev = gNow();
     guideSave({ ...S.guide, open: true, i });
     const st = gNow(), sc = guideScenes()[st.si];
     guideNotesRender();
+    if (!S.session) {
+      if (!sc.who && !document.getElementById("prestory")) return preStory();
+      if (sc.who) document.querySelector("#prestory")?.remove();
+      guideRenderPre(); const el = document.querySelector(".guide-hl");
+      if (el) { el.scrollIntoView({ block: "center" }); setTimeout(guideRenderPre, 80); }
+      return;
+    }
     // Moving into a new scene as the same person: go straight to its page.
     if (st.si !== prev.si && (!sc.who || sc.who === S.session.user.user_id)) return guideGo();
     return guideFocus();

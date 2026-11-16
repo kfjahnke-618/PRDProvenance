@@ -1684,3 +1684,9 @@ tr.clickable { cursor: pointer; }
 .dp-modal .body { padding: 18px 20px; } .dp-top .hint { display: flex; gap: 6px; align-items: center; } .dp-top svg, .dp-h svg { width: 14px; height: 14px; flex: none; }
 .dp-top .btn svg { width: 15px; height: 15px; } .ci-open svg { width: 14px; height: 14px; }
 body:has(.dp-modal) #guide { display: none; }
+
+/* v2 story before sign-in */
+.t-story { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; margin: 0 0 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--accent); background: rgba(56,189,248,.08); color: #e6f6ff; cursor: pointer; }
+.t-story svg { width: 22px; height: 22px; color: var(--accent); flex: none; } .t-story b { display: block; font-size: 15px; } .t-story span span { color: #9fc3d8; font-size: 12.5px; } .t-story i { margin-left: auto; font-style: normal; color: var(--accent); }
+.prestory { position: fixed; inset: 0; z-index: 60; overflow: auto; background: #050c16; padding: 28px 16px 60px; }
+.prestory .story { margin: 0 auto; }
