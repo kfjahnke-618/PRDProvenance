@@ -1996,7 +1996,7 @@ function uploadDrawer() {
         <label class="drop"><b>Drop the Ops Cable here</b>or click to choose a .txt file<div class="files" id="ops_file_names"></div><input type="file" name="ops_file" accept=".txt" hidden></label>
         <button type="button" class="linkbtn" data-act="pastetoggle" data-target="ops_text">Paste text instead</button>
         <textarea name="ops_text" id="ops_text" hidden placeholder="CABLE: …"></textarea></div>
-      <div class="field"><label>Foreign Intelligence Reports</label>
+      <div class="field"><label>Field Intelligence Reports (FIRs)</label>
         <label class="drop"><b>Drop one or more FIRs here</b>or click to choose files<div class="files" id="fir_files_names"></div><input type="file" name="fir_files" accept=".txt" multiple hidden></label>
         <button type="button" class="linkbtn" data-act="pastetoggle" data-target="fir_text">Paste an FIR instead</button>
         <textarea name="fir_text" id="fir_text" hidden placeholder="REPORT: …"></textarea></div>
