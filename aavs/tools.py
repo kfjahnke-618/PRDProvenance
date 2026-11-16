@@ -497,7 +497,7 @@ def _ci_surveillance(claim, params):
     return rows, signals
 
 
-TRANSIT_NEAR_M = 400
+TRANSIT_NEAR_M = 600
 
 
 def _transit(claim, params):
@@ -529,9 +529,12 @@ def _transit(claim, params):
                                 f"{r['record_id']} {r['ts'][11:16]} {r['stop']} (line {r['line']})" for r in hits)
                                     + ". It shows the card was used there, not who used it."})
         if others and not hits:
-            signals.append({"type": "card_used_elsewhere", "severity": "discrepancy", "record_ids": [r["record_id"] for r in others],
-                            "text": "In the claim window the asset's transit card was used only at stops the asset did not name: " + "; ".join(
-                                f"{r['record_id']} {r['ts'][11:16]} {r['stop']} (line {r['line']})" for r in others)})
+            # A tap at a stop the asset did not name is not a contradiction: people rarely name the stop where they boarded.
+            # It is context for the officer (does it fit the claimed route?), never a flag on its own.
+            signals.append({"type": "card_used_elsewhere", "severity": "info", "record_ids": [r["record_id"] for r in others],
+                            "text": "In the claim window the asset's transit card was used at stops the asset did not name: " + "; ".join(
+                                f"{r['record_id']} {r['ts'][11:16]} {r['stop']} (line {r['line']})" for r in others)
+                                    + ". Check whether these fit the claimed route; an unnamed boarding stop is not a contradiction."})
     elif stops:
         signals.append({"type": "no_transit_taps", "severity": "info", "record_ids": [],
                         "text": "No taps on the asset's transit card in the window. The asset may have paid cash or used a paper ticket; this neither confirms nor contradicts the claim."})
