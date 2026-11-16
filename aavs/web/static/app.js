@@ -296,14 +296,14 @@ function leaveLanding() {
   setTimeout(renderPicker, 750);
 }
 // PROTOTYPE: demo order, with why each identity exists. Signed-in identities are ticked off for this browser tab.
-const DEMO_ORDER = ["u.co", "u.vo", "u.cmo", "u.cos", "u.ci", "u.co22"];
+const DEMO_ORDER = ["u.co", "u.vo", "u.cos", "u.cmo", "u.ci", "u.co22"];
 const DEMO_WHY = {
   "u.co": "Runs GS/AMBERLINE (A-017) · files the meeting package",
-  "u.vo": "Cleared for both assets · validates with AAVS and rules on flags",
-  "u.cmo": "Holds intelligence reports until validation is done",
-  "u.cos": "Accountable officer · countersigns dismissals, authorizes meetings",
-  "u.ci": "Same job as step 2, cleared for AMBERLINE only · shows need-to-know limits",
-  "u.co22": "Runs GS/TINDERBOX (A-022) only · sees nothing about AMBERLINE",
+  "u.vo": "Cleared for both assets · AAVS reads the package; rules on every flag",
+  "u.cos": "Accountable officer · second review of dismissals; decides the next meeting",
+  "u.cmo": "Decides whether each intelligence report goes out to customers",
+  "u.ci": "Optional · same job as step 2, cleared for AMBERLINE only · shows need-to-know limits",
+  "u.co22": "Optional · runs GS/TINDERBOX (A-022) only · sees nothing about AMBERLINE",
 };
 function demoDone() { try { return JSON.parse(sessionStorage.getItem("aavsDemoDone") || "[]"); } catch (_) { return []; } }
 function markDemoDone(uid) { try { const d = demoDone(); if (!d.includes(uid)) sessionStorage.setItem("aavsDemoDone", JSON.stringify([...d, uid])); } catch (_) {} }
