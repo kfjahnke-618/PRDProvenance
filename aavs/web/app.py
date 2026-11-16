@@ -97,7 +97,16 @@ def _package(package_id):
 @app.route("/")
 @app.route("/login")
 def workspace():
-    return render_template("workspace.html")
+    # Each page load names the current version of the CSS/JS, so a plain reload always picks up changes (no hard refresh).
+    import os
+    def asset_v(name):
+        try:
+            return int(os.path.getmtime(os.path.join(app.static_folder, name)))
+        except OSError:
+            return 0
+    resp = app.make_response(render_template("workspace.html", asset_v=asset_v))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 # ------------------------------------------------------------------ session
