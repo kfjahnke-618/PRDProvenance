@@ -3255,7 +3255,7 @@ function draftReason(it, decision) {
 const sentBullets = (t, max) => { const ss = String(t).split(/(?<=[.!?])(?<!\b(?:e\.g|i\.e|approx|St|Mr|Ms|Dr)\.)\s+(?=[A-Z(])/).map((x) => x.trim()).filter(Boolean);
   const li = (x) => `<li>${h(x)}</li>`;
   return `<ul class="bp-b">${ss.slice(0, max).map(li).join("")}</ul>${ss.length > max ? `<details class="facts-more"><summary>${plural(ss.length - max, "more point")}</summary><ul class="bp-b">${ss.slice(max).map(li).join("")}</ul></details>` : ""}`; };
-const wholeSentences = (t) => { t = String(t).trim(); if (/[.!?…]$/.test(t)) return t; const i = t.lastIndexOf(". "); return i > 40 ? t.slice(0, i + 1) : t + "…"; };
+const wholeSentences = (t) => { t = String(t).trim(); if (/[.!?…]$/.test(t)) return t; const i = t.lastIndexOf(". "); if (i > 40) return t.slice(0, i + 1); const c = t.lastIndexOf(", "); return (c > 80 ? t.slice(0, c) : t) + " …"; };      // a stored headline cut mid-word ends at its last whole clause
 function picturePanel() {
   const P = S.picture;
   if (!P || !(P.storylines || []).length) return "";
@@ -3576,7 +3576,7 @@ function scanConsole(p, st, tr, replay) {
   const lines = ev.map((e) => {
     if (e.kind === "check") return `<div class="sc-l q"><span>${stamp(e)}</span><b>QUERY</b> ${h((SRC_NAME[e.check] || e.check).toUpperCase())} · L${h(e.claim?.line ?? "?")} → ${plural(e.n || 0, "record")}<em>${h(_short(e.why || "", 120))}</em></div>`;
     if (e.kind === "claims") return `<div class="sc-l"><span>${stamp(e)}</span><b>EXTRACT</b> ${plural(e.items?.length || 0, "claim")} pulled out and tied to their lines</div>`;
-    if (e.kind === "rule") return `<div class="sc-l r"><span>${stamp(e)}</span><b>RULE CHECK</b> ${h(_short(e.text, 160))}</div>`;
+    if (e.kind === "rule") return `<div class="sc-l r"><span>${stamp(e)}</span><b>RULE CHECK</b> ${h(e.text)}</div>`;
     if (e.kind === "decide") return `<div class="sc-l d"><span>${stamp(e)}</span><b>WEIGH</b> ${h(e.title)}</div>`;
     if (e.kind === "end") return `<div class="sc-l e"><span>${stamp(e)}</span><b>HANDOFF</b> ${h(e.text)}</div>`;
     return `<div class="sc-l"><span>${stamp(e)}</span><b>${h((e.title || e.kind).toUpperCase())}</b> ${h(_short(e.text || "", 140))}</div>`; }).join("");
