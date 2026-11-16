@@ -3449,7 +3449,7 @@ function findingsPage(p, r) {
     ${scanReplayBar(r)}
     ${bigPictureStrip()}
     ${meetingClock()}
-    <div class="fl-list">${sorted.filter(fpMatch).map(findingRow).join("") || `<p class="hint">No claim in this group.</p>`}</div>
+    ${!S.fFilter || S.fFilter === "all" ? fpSections(sorted, flags, recCount, short) : `<div class="fl-list">${sorted.filter(fpMatch).map(findingRow).join("") || `<p class="hint">No claim in this group.</p>`}</div>`}
     ${S.fFilter && S.fFilter !== "all" ? `<p class="fl-shown">Showing ${sorted.filter(fpMatch).length} of ${its.length} claims. <button class="linkbtn" data-ff="all">Show all</button></p>` : ""}
     <details class="more-fold"><summary>${ic("down")} How AAVS worked: its decisions, every query, the work log</summary>
       ${decisionsPanel(r)}${workLogCard(r)}${coverageGrid()}</details>
@@ -3501,7 +3501,8 @@ function findingRow(it) {
       <button class="fl-toggle" data-act="fopen" data-cid="${h(cid)}" aria-expanded="${isOpen}" title="${isOpen ? "Hide" : "Show"} the evidence and how AAVS decided">${ic(isOpen ? "up" : "down")}</button>
       <div class="fl-v"><span class="badge s-${f.status}">${h(label(f.status))}</span>${unc ? "" : meter(st, false)}</div>
       <div class="fl-c"><b>${h(it.claim.text)}</b><span class="fl-vl t-${f.status}">${h(verdictLine)}${rec && !d ? ` · ${h(rec.why)}` : ""}</span><span class="fl-key">${h(keyText)}${key?.ids?.length ? ` <span class="fact-ids">${key.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</span>${isOpen ? "" : fpDepth(it)}</div>
-      <div class="fl-r">${right}</div></div>
+      <div class="fl-r ${flag ? `fl-decide ${d ? "ruled" : "need"}` : ""}">${flag ? `<span class="fd-k">${d ? `${ic("check")} Your ruling` : "Your ruling · decision required"}</span>` : ""}${right}</div></div>
+    ${unc ? "" : `<div class="fl-score">${scoreLine(it)}</div>`}
     ${o && !d ? `<div class="tr-confirm"><label>Your ruling: <b>${h(rulingLabel(o.dec, f.status, kind))}</b>${o.dec === "dismissed" && f.status === "DISCREPANCY" ? ` <span class="hint">(a dismissal goes to the Chief of Station for a second review)</span>` : ""}</label>
         <textarea id="trr-${h(cid)}" rows="2">${h(draftReason(it, o.dec).trim())}</textarea>
         <div class="tr-cact"><span class="hint">Drafted from the records. Edit it: the reason is yours.</span><button class="btn sm" data-act="tropen" data-cid="${h(cid)}" data-tdec="${o.dec}">Cancel</button><button class="btn primary sm" data-act="trrecord" data-cid="${h(cid)}">Record ruling</button></div></div>` : ""}
@@ -3521,6 +3522,36 @@ function findingDetail(it) {
       ${acc("ask", "Ask AAVS about this claim", "a follow-up question; it can run new checks", askBox(it), false)}
     </div>
     <p class="fl-full"><button class="linkbtn" data-act="trdetail" data-cid="${h(it.claim.claim_id)}">Open this claim on its own page: the source document, every record and citation ${ic("right")}</button></p>`;
+}
+
+// ------------------------------------------------------------------ v2: findings in three sections, with how each strength was scored
+function fpSections(sorted, flags, recCount, short) {
+  const fl = sorted.filter(isFlag), ok = sorted.filter((i) => i.finding?.status === "CORROBORATED"), un = sorted.filter((i) => ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(i.finding?.status));
+  const ruled = fl.filter(lastRuling).length;
+  return `${fl.length ? `<section class="fs fs-flags"><div class="fs-h"><span class="fs-n">1</span><div><b>Flags: your rulings</b><span>${ruled} of ${fl.length} ruled${fl.length - ruled ? ` · AAVS recommends ${Object.entries(recCount).map(([k, v]) => `${v} ${short[k]}`).join(", ")}` : ""}. Each flag's ruling is made in its <em>Your ruling</em> box.</span></div>
+        <span class="fs-prog"><i style="width:${Math.round((100 * ruled) / fl.length)}%"></i></span></div>
+      <div class="fl-list">${fl.map(findingRow).join("")}</div></section>` : ""}
+    ${ok.length ? `<section class="fs fs-ok"><div class="fs-h"><span class="fs-n">2</span><div><b>Supported by the records</b><span>${plural(ok.length, "claim")} AAVS could confirm, with how strongly and which records counted. No ruling needed.</span></div></div>
+      ${scoreLegend()}<div class="fl-list">${ok.map(findingRow).join("")}</div></section>` : ""}
+    ${un.length ? `<details class="fs fs-un"><summary class="fs-h"><span class="fs-n">3</span><div><b>Could not be verified</b><span>${plural(un.length, "claim")} no Station record can settle. Kept as open questions, never treated as true.</span></div>${ic("down")}</summary>
+      <div class="fl-list">${un.map(findingRow).join("")}</div></details>` : ""}`;
+}
+function scoreLegend() {
+  return `<div class="sc-legend"><b>How strength is scored</b> (counts only the records behind the verdict)
+    <span>${meter({ lvl: 3, t: "Strong", why: "" }, false)} two or more independent outside sources agree</span>
+    <span>${meter({ lvl: 2, t: "Moderate", why: "" }, false)} one direct outside source (e.g. countersurveillance), repeated records, or the asset's own earlier statements contradicting the claim</span>
+    <span>${meter({ lvl: 1, t: "Weak", why: "" }, false)} a single outside record</span></div>`;
+}
+// Which records counted toward the strength, from which source, and whether each is independent of the asset.
+function scoreLine(it) {
+  const f = it.finding || {}, st = strength(it), seen = new Set();
+  const want = f.status === "CORROBORATED" ? ["for"] : ["against", "concern"];
+  const backing = new Set(factsOf(it).filter((x) => want.includes(x.tone)).flatMap((x) => x.ids));
+  const all = (f.evidence || []).filter((e) => !seen.has(e.record_id) && seen.add(e.record_id));
+  const ev = backing.size ? all.filter((e) => backing.has(e.record_id)) : all;
+  const chip = (e) => { const own = e.check === "prior_reporting";
+    return `<span class="sc-rec ${own ? "own" : "out"}" title="${h(SRC_NAME[e.check] || e.check)}${own ? ": the asset's own earlier words" : ": a record independent of the asset"}">${ic(e.check)}<code>${h(e.record_id)}</code><em>${h(REC_SHORT[e.check] || e.check)}${own ? " · asset's own" : ""}</em></span>`; };
+  return `<span class="sc-k">Scored</span>${meter(st, false)}<span class="sc-recs">${ev.map(chip).join("") || `<span class="faint">no record</span>`}</span><span class="sc-why">${h(st.why)}</span>`;
 }
 
 // ------------------------------------------------------------------ v2: briefing view (one answer, one visual, details folded)
@@ -3850,7 +3881,8 @@ const GUIDE_V2 = [
       [".fp-head", "Every finding on one page. The bar shows how many conflict, are supported or can't be verified; click a part to filter."],
       [".card.mc", "The meeting on the clock: every timed record AAVS pulled (phone, transit card, countersurveillance) against the asset's account. Click the red marker, then open the map."],
       [".fl-row.todo .fpd-row", "What is behind each finding: the timeline or map, the records, innocent explanations, how AAVS checked. Click one to open the row there."],
-      ['.fl-row.todo [data-act="tropen"]', "Accept a recommendation: the reason is drafted from the records; edit it and record. Do two; the rest work the same way."]],
+      ['.fl-row.todo [data-act="tropen"]', "Accept a recommendation in the flag's Your ruling box: the reason is drafted from the records; edit it and record. Do two; the rest work the same way."],
+      [".fs-ok .sc-legend", "Supported claims: how strongly each was confirmed, and exactly which records counted toward it."]],
     say: "Each row is one claim: AAVS's verdict, how strong the evidence is, and its recommendation by fixed rules. Strong evidence against a claim means it doesn't hold up; one record means can't tell yet. Open any row to see why. A person confirms every ruling with a reason, and dismissing a flag needs a second officer." },
   { who: "u.vo", go: "pkg-latest:4", title: "Release", steps: [
       ['[data-act="saverelease"], .emptycard', "Release the rulings. Recipients are pre-ticked: can't-tell-yet rulings go to the CMO and the Chief, not the case officer, until they are settled. (Nothing to release until at least one flag has a ruling.)"]],
