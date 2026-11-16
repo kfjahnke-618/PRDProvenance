@@ -787,42 +787,63 @@ function evCard(e) {
       <details><summary>Record detail</summary><dl class="kv">${kv}</dl></details></div></div>`;
 }
 
-// Interactive ping map: street or satellite basemap, named places, and a time slider over the cited pings.
+// Interactive ping map: street or satellite basemap, the route the asset claimed vs where the phone actually was,
+// a timeline with the claim window shaded, play / step / speed controls, and a clickable ping list.
 function pingMap(pings, it) {
   const places = S.run.places || [];
-  const claimed = (it.claim.places || []).map((x) => x.toLowerCase());
+  const claimedNames = it.claim.places || [];
+  const norm = (x) => String(x).toLowerCase().split(" (")[0].trim();
+  const match = (pl, c) => { const a = norm(pl.name), b = norm(c); return a.includes(b) || b.includes(a); };
+  const isClaimed = (pl) => claimedNames.some((c) => match(pl, c));
   const named = new Set(pings.map((p) => p.record.nearest_place));
-  const isClaimed = (pl) => claimed.some((c) => pl.name.toLowerCase().includes(c) || c.includes(pl.name.toLowerCase().split(" (")[0]));
   const show = places.filter((pl) => named.has(pl.name) || isClaimed(pl));
-  const col = it.finding.status === "DISCREPANCY" ? "var(--disc)" : it.finding.status === "CORROBORATED" ? "var(--ok)" : "var(--match)";
+  const route = claimedNames.map((c) => places.find((pl) => match(pl, c))).filter(Boolean)
+    .map((pl) => ({ name: pl.name.replace(/\s*\(.*\)/, ""), lat: pl.lat, lon: pl.lon }));
   const mapData = JSON.stringify({
     pings: pings.map((p) => ({ lat: p.record.lat, lon: p.record.lon, ts: p.record.ts, place: p.record.nearest_place, id: p.record_id })),
     places: show.map((pl) => ({ name: pl.name.replace(/\s*\(.*\)/, ""), lat: pl.lat, lon: pl.lon, claimed: isClaimed(pl) })),
-    status: it.finding.status, window: [it.claim.window_start, it.claim.window_end],
+    route, status: it.finding.status, window: [it.claim.window_start, it.claim.window_end],
   });
   const n = pings.length;
-  const slider = n > 1 ? `<div class="map-time">
+  const controls = n > 1 ? `<div class="map-time">
+      <button type="button" class="btn ghost icon sm" id="mapPrev" title="Previous ping" aria-label="Previous ping">‹</button>
       <button type="button" class="btn ghost icon sm" id="mapPlay" title="Play the pings in time order" aria-label="Play">▶</button>
+      <button type="button" class="btn ghost icon sm" id="mapNext" title="Next ping" aria-label="Next ping">›</button>
+      <select id="mapSpeed" class="map-speed" aria-label="Playback speed"><option value="1600">Slow</option><option value="900" selected>Normal</option><option value="450">Fast</option></select>
       <input type="range" id="mapSlider" min="1" max="${n}" step="1" value="${n}" aria-label="Show pings up to">
-      <span class="map-time-label" id="mapTimeLabel" aria-live="polite"></span></div>` : "";
-  return `<div class="map-leaflet" id="ping-map" data-map="${h(mapData)}"></div>${slider}
-    <div class="legend">${it.claim.window_start ? `<span class="win">Claim window ${fmtTime(it.claim.window_start)}–${fmtTime(it.claim.window_end)}</span>` : ""}<span><i style="background:${col}"></i>Phone ping, numbered in time order</span><span><i style="border:2px dashed var(--accent);background:transparent"></i>Place the asset named</span><span class="legend-note">Basemap is real public geography · all plotted data is synthetic</span></div>`;
+      <button type="button" class="btn ghost sm" id="mapFit" title="Zoom to show everything">Fit all</button>
+      <span class="map-time-label" id="mapTimeLabel" aria-live="polite"></span></div>
+    <div class="map-tl" id="mapTl" aria-label="Timeline of pings"></div>` : `<div class="map-tl" id="mapTl"></div>`;
+  return `<div class="map-leaflet" id="ping-map" data-map="${h(mapData)}"></div>${controls}
+    <div class="legend">${it.claim.window_start ? `<span class="win">Claim window ${fmtTime(it.claim.window_start)}–${fmtTime(it.claim.window_end)}</span>` : ""}
+      <span><i style="background:#16a34a"></i>Ping at a place the asset named</span><span><i style="background:#dc2626"></i>Ping elsewhere, inside the claim window</span>
+      <span><i style="background:#8a94a6"></i>Ping outside the window</span>${route.length > 1 ? `<span><i class="lg-route"></i>Route the asset claimed</span>` : ""}
+      <span class="legend-note">Basemap is real public geography · all plotted data is synthetic</span></div>
+    <div class="map-list" id="mapList"></div>`;
+}
+
+const ROUTE_NEAR_M = 350;   // a ping within this distance of a claimed place counts as "on the claimed route"
+function metres(a, b) {
+  const R = 6371000, r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
 }
 
 function initLeafletMap() {
-  if (S.mapTimer) { clearInterval(S.mapTimer); S.mapTimer = null; }
+  if (S.mapTimer) { clearTimeout(S.mapTimer); S.mapTimer = null; }
   if (S.leafletMap) { S.leafletMap.remove(); S.leafletMap = null; }
   const container = $("#ping-map");
   if (!container) return;
   if (typeof L === "undefined") {
     container.innerHTML = `<div class="map-fallback">Map library didn't load (offline, or the page is stale — try a hard refresh).</div>`;
-    $(".map-time")?.remove();
+    $(".map-time")?.remove(); $("#mapTl")?.remove();
     return;
   }
   let data;
   try { data = JSON.parse(container.dataset.map); } catch (_) { return; }
-  const { pings, places, status } = data;
+  const { pings, places, route = [] } = data;
   if (!pings.length) return;
+  const w = data.window || [];
 
   // Basemaps: Esri street map and Esri satellite with labels; both work keyless.
   // (OSM's own tile servers serve "Access blocked" tiles to apps like this, and CARTO now needs an API key.)
@@ -836,61 +857,119 @@ function initLeafletMap() {
   const map = L.map(container, { layers: [street], scrollWheelZoom: true });
   S.leafletMap = map;
   map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
-  L.control.layers({ Street: street, Satellite: satellite }, null, { position: "topright" }).addTo(map);
+  const overlays = {};
   L.control.scale({ imperial: false }).addTo(map);
 
-  const col = ({ DISCREPANCY: "#d92d20", CORROBORATED: "#067647" })[status] || "#c4590b";
+  const fmt = (ts) => (ts ? String(ts).replace("T", " ").slice(0, 16) : "time unknown");
+  const hm = (ts) => (ts ? String(ts).replace("T", " ").slice(11, 16) : "?");
   const ordered = [...pings].sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
   const n = ordered.length;
-  const fmt = (ts) => (ts ? String(ts).replace("T", " ").slice(0, 16) : "time unknown");
-  map.fitBounds([...ordered.map((p) => [p.lat, p.lon]), ...places.map((p) => [p.lat, p.lon])], { padding: [36, 36], maxZoom: 17 });
+  const claimedPlaces = places.filter((p) => p.claimed);
+  // Judge each ping: inside the claim window? near a place the asset named?
+  ordered.forEach((p) => {
+    p.inWin = !!(w[0] && p.ts >= w[0] && p.ts <= w[1]);
+    const near = claimedPlaces.map((c) => ({ c, d: metres(p, c) })).sort((a, b) => a.d - b.d)[0];
+    p.nearClaim = near && near.d <= ROUTE_NEAR_M ? near.c.name : null;
+    p.dist = near ? Math.round(near.d) : null;
+    p.kind = !w[0] ? (p.nearClaim ? "on" : "off") : !p.inWin ? "out" : p.nearClaim ? "on" : "off";
+  });
+  const KCOL = { on: "#16a34a", off: "#dc2626", out: "#8a94a6" };
+  const KTXT = { on: "At a place the asset named", off: "Away from where the asset said, inside the claim window", out: "Outside the claim window" };
+  const verdict = (p) => KTXT[p.kind] + (p.nearClaim ? ` (near ${p.nearClaim})` : p.dist != null && claimedPlaces.length ? ` (${p.dist >= 1000 ? (p.dist / 1000).toFixed(1) + " km" : p.dist + " m"} from the nearest place the asset named)` : "");
 
+  const all = [...ordered.map((p) => [p.lat, p.lon]), ...places.map((p) => [p.lat, p.lon])];
+  const fitAll = () => map.fitBounds(all, { padding: [36, 36], maxZoom: 17 });
+  fitAll();
+
+  // Places: claimed ones dashed and labelled; others small grey dots.
+  const placeLayer = L.layerGroup().addTo(map);
   for (const pl of places) {
     const opts = pl.claimed
       ? { radius: 10, color: "#2f54eb", fillColor: "#2f54eb", fillOpacity: 0.08, weight: 2, dashArray: "4 3" }
       : { radius: 5, color: "#6b7686", fillColor: "#6b7686", fillOpacity: 0.6, weight: 1 };
-    L.circleMarker([pl.lat, pl.lon], opts).addTo(map).bindTooltip(h(pl.name) + (pl.claimed ? "" : ""), pl.claimed
+    L.circleMarker([pl.lat, pl.lon], opts).addTo(placeLayer).bindTooltip(h(pl.name) + (pl.claimed ? " · named by the asset" : ""), pl.claimed
       ? { permanent: true, direction: "right", offset: [12, 0], className: "plabel" } : { direction: "top" });
   }
+  overlays["Places"] = placeLayer;
+  // The route the asset claimed, in the order they gave it.
+  if (route.length > 1) {
+    const rl = L.layerGroup().addTo(map);
+    L.polyline(route.map((r) => [r.lat, r.lon]), { color: "#2f54eb", weight: 4, opacity: 0.55, dashArray: "2 8", lineCap: "round" })
+      .addTo(rl).bindTooltip("Route the asset claimed: " + route.map((r) => h(r.name)).join(" → "), { sticky: true });
+    route.forEach((r, i) => L.marker([r.lat, r.lon], { interactive: false, icon: L.divIcon({ className: "", iconSize: [18, 18], iconAnchor: [-6, 22],
+      html: `<div class="rt-badge">${String.fromCharCode(65 + i)}</div>` }) }).addTo(rl));
+    overlays["Claimed route"] = rl;
+  }
+  const trail = L.polyline([], { color: "#f59e0b", weight: 3, opacity: 0.9 });
+  const trailGroup = L.layerGroup([trail]).addTo(map);
+  overlays["Phone's path"] = trailGroup;
+  L.control.layers({ Street: street, Satellite: satellite }, overlays, { position: "topright" }).addTo(map);
 
-  const trail = L.polyline([], { color: col, weight: 2.5, dashArray: "5 5", opacity: 0.8 }).addTo(map);
   const markers = ordered.map((p, i) => {
     const icon = L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -16],
-      html: `<div style="width:30px;height:30px;border-radius:50%;background:${col};display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,.35);border:3px solid #fff">${i + 1}</div>` });
-    return L.marker([p.lat, p.lon], { icon, title: `Ping ${i + 1} · ${fmt(p.ts)}` })
-      .bindPopup(`<b>Ping ${i + 1} of ${n}</b> · ${h(fmt(p.ts))}${p.place ? "<br>Near " + h(p.place) : ""}<br><small>${h(p.id)}</small>`);
+      html: `<div class="ping-dot" style="background:${KCOL[p.kind]}">${i + 1}</div>` });
+    const body = `<b>Ping ${i + 1} of ${n}</b> · ${h(fmt(p.ts))}${p.place ? "<br>Near " + h(p.place) : ""}<br><span style="color:${KCOL[p.kind]};font-weight:600">${h(verdict(p))}</span><br><small>${h(p.id)} · synthetic location record</small>`;
+    return L.marker([p.lat, p.lon], { icon, title: `Ping ${i + 1} · ${fmt(p.ts)}` }).bindPopup(body)
+      .bindTooltip(`${i + 1} · ${hm(p.ts)} · ${KTXT[p.kind].split(",")[0]}`, { direction: "top", offset: [0, -14] });
   });
 
-  // Time slider: show pings 1..k, the latest one at full strength and the trail up to it.
-  const sl = $("#mapSlider"), label = $("#mapTimeLabel"), play = $("#mapPlay");
-  const showUpTo = (k) => {
+  // Timeline: claim window shaded, one dot per ping, click to jump.
+  const tl = $("#mapTl");
+  const tms = (ts) => Date.parse(String(ts).replace(" ", "T"));
+  const times = ordered.map((p) => tms(p.ts)).filter((x) => !isNaN(x));
+  let lo = Math.min(...times, w[0] ? tms(w[0]) : Infinity), hi = Math.max(...times, w[1] ? tms(w[1]) : -Infinity);
+  if (!(hi > lo)) { lo -= 30 * 60000; hi += 30 * 60000; }
+  const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
+  const pct = (t) => ((t - lo) / (hi - lo)) * 100;
+  const clk = (t) => { const d = new Date(t); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };   // same clock as tms
+  if (tl) tl.innerHTML = `<div class="tl-track">${w[0] ? `<div class="tl-win" style="left:${pct(tms(w[0]))}%;width:${pct(tms(w[1])) - pct(tms(w[0]))}%"><span>claim window</span></div>` : ""}
+      ${ordered.map((p, i) => `<button type="button" class="tl-dot" data-k="${i + 1}" style="left:${pct(tms(p.ts))}%;background:${KCOL[p.kind]}" title="Ping ${i + 1} · ${hm(p.ts)}">${i + 1}</button>`).join("")}</div>
+    <div class="tl-ax"><span>${clk(lo)}</span><span>${clk(hi)}</span></div>`;
+  // Ping list
+  const list = $("#mapList");
+  const inside = ordered.filter((p) => p.inWin), off = inside.filter((p) => p.kind === "off").length;
+  if (list) list.innerHTML = `<div class="ml-sum">${w[0] ? `<b>${plural(inside.length, "ping")}</b> inside the claim window: <b style="color:${KCOL.on}">${inside.length - off} where the asset said</b>, <b style="color:${off ? KCOL.off : "inherit"}">${off} away from it</b>.` : `${plural(n, "ping")} from the asset's phone.`} Click a row to see it on the map.</div>
+    <ol>${ordered.map((p, i) => `<li data-k="${i + 1}"><span class="ml-n" style="background:${KCOL[p.kind]}">${i + 1}</span><span class="ml-t">${h(hm(p.ts))}</span><span class="ml-p">${h(p.place || "unnamed spot")}</span><span class="ml-v">${h(verdict(p))}</span></li>`).join("")}</ol>`;
+
+  const sl = $("#mapSlider"), label = $("#mapTimeLabel"), play = $("#mapPlay"), speed = $("#mapSpeed");
+  const showUpTo = (k, focus) => {
     markers.forEach((m, i) => {
-      if (i < k) { if (!map.hasLayer(m)) m.addTo(map); m.setOpacity(i === k - 1 ? 1 : 0.55); m.setZIndexOffset(i === k - 1 ? 1000 : 0); }
+      if (i < k) { if (!map.hasLayer(m)) m.addTo(map); m.setOpacity(i === k - 1 ? 1 : 0.5); m.setZIndexOffset(i === k - 1 ? 1000 : 0); }
       else if (map.hasLayer(m)) m.remove();
     });
     trail.setLatLngs(ordered.slice(0, k).map((p) => [p.lat, p.lon]));
-    const ts = ordered[k - 1].ts, w = data.window || [], inWin = w[0] && ts >= w[0] && ts <= w[1];
-    if (label) label.textContent = `Ping ${k} of ${n} · ${fmt(ts)}${w[0] ? (inWin ? " · inside the claim window" : " · outside the claim window") : ""}`;
+    const p = ordered[k - 1];
+    if (label) label.textContent = `Ping ${k} of ${n} · ${hm(p.ts)} · ${KTXT[p.kind].split(",")[0]}`;
+    if (sl) sl.value = k;
+    tl?.querySelectorAll(".tl-dot").forEach((d) => d.classList.toggle("on", +d.dataset.k === k));
+    tl?.querySelectorAll(".tl-dot").forEach((d) => d.classList.toggle("dim", +d.dataset.k > k));
+    list?.querySelectorAll("li").forEach((li) => li.classList.toggle("on", +li.dataset.k === k));
+    if (focus) { map.panTo([p.lat, p.lon], { animate: true }); markers[k - 1].openPopup(); }
   };
   const stop = () => {
-    if (S.mapTimer) { clearInterval(S.mapTimer); S.mapTimer = null; }
+    if (S.mapTimer) { clearTimeout(S.mapTimer); S.mapTimer = null; }
     if (play) { play.textContent = "▶"; play.setAttribute("aria-label", "Play"); }
   };
-  if (sl) {
-    sl.addEventListener("input", () => { stop(); showUpTo(+sl.value); });
-    play.addEventListener("click", () => {
-      if (S.mapTimer) return stop();
-      if (+sl.value >= n) sl.value = 1;
-      showUpTo(+sl.value);
-      play.textContent = "❚❚"; play.setAttribute("aria-label", "Pause");
-      S.mapTimer = setInterval(() => {
-        if (!document.body.contains(sl)) return stop();
-        const k = +sl.value + 1;
-        if (k > n) return stop();
-        sl.value = k; showUpTo(k);
-      }, 1000);
-    });
-  }
+  const tick = () => {
+    if (!document.body.contains(container)) return stop();
+    const k = +(sl?.value || n) + 1;
+    if (k > n) return stop();
+    showUpTo(k, true);
+    S.mapTimer = setTimeout(tick, +(speed?.value || 900));
+  };
+  const jump = (k) => { stop(); showUpTo(Math.max(1, Math.min(n, k)), true); };
+  sl?.addEventListener("input", () => { stop(); showUpTo(+sl.value); });
+  $("#mapPrev")?.addEventListener("click", () => jump(+sl.value - 1));
+  $("#mapNext")?.addEventListener("click", () => jump(+sl.value + 1));
+  $("#mapFit")?.addEventListener("click", () => { stop(); map.closePopup(); fitAll(); });
+  tl?.addEventListener("click", (e) => { const d = e.target.closest(".tl-dot"); if (d) jump(+d.dataset.k); });
+  list?.addEventListener("click", (e) => { const li = e.target.closest("li[data-k]"); if (li) jump(+li.dataset.k); });
+  play?.addEventListener("click", () => {
+    if (S.mapTimer) return stop();
+    if (+sl.value >= n) { sl.value = 0; map.closePopup(); fitAll(); }
+    play.textContent = "❚❚"; play.setAttribute("aria-label", "Pause");
+    tick();
+  });
   showUpTo(n);
   setTimeout(() => S.leafletMap && S.leafletMap.invalidateSize(), 50);
 }
