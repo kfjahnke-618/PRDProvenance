@@ -62,6 +62,9 @@ Status key:
 | **Changed** | Open-source check | The PRD (§6.2) says the prototype "searches real Czech and English press by date". The built prototype uses a **synthetic press archive**, because the stories in our synthetic packages do not exist in real news, so a live search would test nothing. The code supports live search (Tavily, Brave, GDELT) when a key is set. |
 | **Built** | Location, countersurveillance, prior reporting, other sources | Synthetic, over real Prague streets, as specified. |
 | **Added** | Demo data | Five extra synthetic meetings and a Station Prague scenario (two assets whose reporting starts to echo), so the demo has a story. |
+| **Added** | Asset files and debrief history | A detailed synthetic file on each asset: background, family, career, recruitment, motivation, payments, access, routine, devices, past testing and the Station's watch points. Nine dated debrief statements (family, routine, access, colleagues) in the demo's prior-reporting records, so AAVS can catch small inconsistencies during a live read. Demo data only: the blind-test data is untouched. *(Branch)* |
+| **Added** | A ready-to-upload sample package | `data/demo/sample_upload/` (an urgent 14 Nov meeting) with matching records, so a live demo can run the whole flow: case officer upload → AAVS read → rulings → release → second review. *(Branch)* |
+| **Changed** | Demo reset | `./scripts/reset_demo.sh` now restores a saved state in which every package was read by Claude, so teammates see the AI panels without a Claude account. `--rules` rebuilds with rules-only reads. *(Branch)* |
 | **Dropped** | Satellite imagery | Not in the PRD's sources (it appears only in the Curveball background). A good future source. |
 
 ## 7. Success metrics and the blind test
