@@ -1212,11 +1212,21 @@ function threadBox(type, id, opts = {}) {
   return `<div class="fu ${opts.compact ? "compact" : ""}">
     ${opts.title === false ? "" : `<div class="fu-h"><b>${opts.title || "Follow-up"}</b>${status}${ctrl}</div>`}
     ${log ? `<div class="fu-log">${log}</div>` : `<p class="hint">${opts.empty || "No messages yet."}</p>`}
-    ${t?.status === "resolved" && !station ? "" : `<div class="fu-reply"><textarea id="fu_${key}" rows="2" placeholder="${isField() ? "Reply to the station…" : "Write to the case officer…"}"></textarea>
+    ${t?.status === "resolved" && !station ? "" : `<div class="fu-reply">${fuQuick(type, id, key)}<textarea id="fu_${key}" rows="2" placeholder="${isField() ? "Reply to the station…" : "Write to the case officer…"}"></textarea>
       <div class="fu-row"><span class="hint">${hint}</span><button class="btn primary sm" data-act="fusend" data-st="${type}" data-sid="${h(id)}" data-key="${key}">${ic("chat")} Send</button></div></div>`}
   </div>`;
 }
 
+// Quick replies: one click fills the box with a starter; you edit it and press Send. A person still sends every message.
+function fuQuick(type, id, key) {
+  const r = type === "finding" ? (S.released || []).find((x) => x.finding_id === id) : null;
+  const qs = isField()
+    ? (type === "package" ? ["Update from the field: ", "Question for the station: "]
+      : r?.decision === "dismissed" ? ["Thank you, noted. No further action from me.", "Understood. I'll keep watching for this at future meetings."]
+      : ["I'll re-debrief the asset on this at our next meeting and report back.", "The asset has context the station may not have: ", "Can the station say, in general terms, what the records show here?"])
+    : ["Thank you. The ruling stands on the records; please re-debrief the asset at the next meeting.", "Noted. That context changes the picture; we'll re-check and update the ruling.", "Please ask the asset where they were between "];
+  return `<div class="fu-quick"><span>Quick reply</span>${qs.map((q) => `<button type="button" class="nf-chip" data-act="fuchip" data-key="${key}" data-q="${h(q)}">${h(q.trim().replace(/:$/, "…").replace(/between$/, "between …"))}</button>`).join("")}</div>`;
+}
 function threadStatus(t) {
   if (!t) return "";
   const yours = t.status === "open" && t.waiting_on === (isField() ? "field" : "station");
@@ -1439,7 +1449,9 @@ const CHECK_ORDER = ["location_records", "transit_records", "ci_surveillance", "
 
 // ---- notifications: rulings released to you, messages from the other side, threads closed
 const seenKey = () => `aavs.seen.${meId()}`;
-const lastSeen = () => { try { return localStorage.getItem(seenKey()) || ""; } catch (_) { return ""; } };
+// Before someone first opens the bell, anything older than a week counts as already read.
+const weekAgo = () => new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 19).replace("T", " ");
+const lastSeen = () => { try { return localStorage.getItem(seenKey()) || weekAgo(); } catch (_) { return weekAgo(); } };
 function notifications() {
   const me = meId(), out = [];
   if (!can("view_packet")) (S.released || []).forEach((r) => out.push({ at: r.decided_at, icon: "file", tone: r.status === "DISCREPANCY" ? "disc" : "",
@@ -2266,6 +2278,7 @@ document.addEventListener("click", async (e) => {
   switch (t.dataset.act) {
     case "run": return startRun();
     case "source": return openSource(t.dataset.src);
+    case "fuchip": { const box = $(`#fu_${t.dataset.key}`); if (!box) return; box.value = t.dataset.q; box.focus(); box.setSelectionRange(box.value.length, box.value.length); return; }
     case "fusend": { const box = $(`#fu_${t.dataset.key}`), body = box?.value.trim(); if (!body) return toast("Write a message first.", true);
       try { S.threads = await api("/api/followups", { method: "POST", json: { subject_type: t.dataset.st, subject_id: t.dataset.sid, body } }); toast("Sent."); } catch (err) { return toast(err.message, true); }
       S._keepScroll = true; renderTop(); return renderMain(); }
