@@ -411,7 +411,7 @@ async function go(view) {
 async function openPackage(id, step) {
   if (!can("view_packet")) { S.relPkg = id; return go("released"); }
   clearInterval(S.poll);
-  Object.assign(S, { view: "pkg", pkgId: id, run: null, runId: null, docs: null, docTab: 0, claimId: null, relDraft: {}, progress: null, triage: undefined, fOpen: null, fFilter: "all", mcSel: null, trOpen: null });      // a package always opens on its findings list
+  Object.assign(S, { view: "pkg", pkgId: id, run: null, runId: null, docs: null, docTab: 0, claimId: null, relDraft: {}, progress: null, triage: undefined, fOpen: null, fFilter: "all", mcSel: null, trOpen: null, ckTab: null, ckSel: null, rpSel: null, rpOrder: null });      // a package always opens on its findings list
   const p = pkg();
   S.step = step || stageOf(p).step;
   $("#stage").innerHTML = loading; renderTop();
@@ -2328,6 +2328,10 @@ document.addEventListener("click", async (e) => {
     case "trdetail": S.triage = false; S.fullView = false; S.claimId = t.dataset.cid; return setStep(3);      // the claim's own page lives on step 3
     case "tropen": S.trOpen = S.trOpen?.cid === t.dataset.cid && S.trOpen?.dec === t.dataset.tdec ? null : { cid: t.dataset.cid, dec: t.dataset.tdec }; S._keepScroll = true; renderMain(); return setTimeout(() => $(`#trr-${t.dataset.cid}`)?.focus(), 30);
     case "trrecord": return triageRecord(t.dataset.cid);
+    case "cktab": S.ckTab = t.dataset.k; S.ckSel = null; S.fOpen = null; S._keepScroll = true; return renderMain();
+    case "cksel": S.ckSel = t.dataset.cid; S.fOpen = null; S._keepScroll = true; return renderMain();
+    case "rpsel": S.rpSel = t.dataset.cid; S.fOpen = null; S.trOpen = null; S._keepScroll = true; return renderMain();
+    case "torule": S.rpSel = t.dataset.cid; S.triage = true; S.trOpen = null; S.fOpen = null; return setStep(3);
     case "fopen": S.fOpen = S.fOpen === t.dataset.cid ? null : t.dataset.cid; S.trOpen = null; S._keepScroll = true; renderMain(); return setTimeout(() => document.getElementById(`fl-${t.dataset.cid}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 40);
     case "prestory": return preStory();
     case "docpreview": return docPreview(t.dataset.pid);
@@ -3435,7 +3439,7 @@ async function triageRecord(cid) {
   if (rationale.length < 20) return toast("Write at least 20 characters of reasoning.", true);
   try {
     const r = await api(`/api/findings/${it.finding.finding_id}/disposition`, { method: "POST", json: { decision: S.trOpen.dec, rationale, release_to: lastRuling(it)?.release_to || [] } });
-    it.finding.dispositions = r.dispositions; S.trOpen = null; loadPackages();
+    it.finding.dispositions = r.dispositions; S.trOpen = null; S.fOpen = null; if (S.step === 3 && S.triage !== false) S.rpSel = null; loadPackages();
     toast(openFlags().length ? "Ruling recorded." : "Ruling recorded. Every flag now has a ruling."); S._keepScroll = true; renderMain();
   } catch (e) { toast(e.message, true); }
 }
@@ -3615,41 +3619,61 @@ function checkLines(f) {
   }).join("");
 }
 const RESULT_LINE = { DISCREPANCY: "The records contradict this claim", SIGNIFICANT_MATCH: "The records match, but the match is a concern", CORROBORATED: "Supported by the records", UNCHECKED: "No Station record can settle this", NEEDS_CLARIFICATION: "Too ambiguous to check as written" };
-function checkCard(it) {
-  const f = it.finding || {}, cid = it.claim.claim_id, unc = ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status), isOpen = S.fOpen === cid;
-  const doc = S.run.documents[it.claim.doc_id], kind = flagKind(it);
-  return `<div class="ckc s-${f.status} ${isOpen ? "open" : ""}" id="fl-${h(cid)}">
-    <div class="ckc-h"><span class="badge s-${f.status}">${h(label(f.status))}</span>${unc ? "" : meter(strength(it), false)}
-      <span class="ckc-res t-${f.status}">${h(kind === "public" ? "Already public before the asset reported it" : RESULT_LINE[f.status] || "")}</span>
-      <span class="ckc-src">${doc?.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR"} line ${it.claim.line_no}</span></div>
-    <div class="ckc-claim"><span class="ckc-k">The asset said</span><b>${h(it.claim.text)}</b></div>
-    <div class="ckc-checks"><span class="ckc-k">What AAVS checked, and what it found</span><ul class="cks">${checkLines(f)}</ul></div>
-    <button class="ckc-more" data-act="fopen" data-cid="${h(cid)}" aria-expanded="${isOpen}">${ic(isOpen ? "up" : "down")} ${isOpen ? "Hide" : "Show"} the evidence: map, timeline, AAVS's reasoning, how this could be wrong</button>
+// Step 2: what AAVS checked. Tabs sort the claims; pick one on the left, read exactly what AAVS checked on the right; the full report is one click further.
+const CK_TABS = [["flag", "Flagged", "The records disagree with the claim or raise a concern. You rule on these."], ["ok", "Supported", "The records back the claim up. No ruling needed."],
+  ["un", "Couldn't be checked", "No Station record can settle these. They stay open questions, never treated as true."], ["all", "All claims", "Every claim AAVS pulled from the cable and FIR."]];
+function ckGroups() {
+  const its = items(), by = (a, b) => strength(b).lvl - strength(a).lvl, unc = (i) => ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(i.finding?.status);
+  const flag = its.filter(isFlag).sort((a, b) => (!!lastRuling(a) - !!lastRuling(b)) || (a.finding.status === "DISCREPANCY" ? 0 : 1) - (b.finding.status === "DISCREPANCY" ? 0 : 1) || by(a, b));
+  const ok = its.filter((i) => !isFlag(i) && i.finding?.status === "CORROBORATED").sort(by), un = its.filter((i) => !isFlag(i) && unc(i));
+  const rest = its.filter((i) => !flag.includes(i) && !ok.includes(i) && !un.includes(i));
+  return { flag, ok, un, all: [...flag, ...ok, ...rest, ...un] };
+}
+function keyFinding(it) {
+  const f = it.finding || {}, fx = factsOf(it);
+  const x = f.status === "CORROBORATED" ? fx.find((y) => y.tone === "for") : fx.find((y) => y.tone === "against" || y.tone === "concern");
+  return x ? x.text : firstSentence(f.summary) || "No Station record bears on this claim.";
+}
+function ckRow(it, on) {
+  const f = it.finding || {}, cid = h(it.claim.claim_id), unc = ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status), d = lastRuling(it);
+  return `<button class="ckr s-${f.status} ${on ? "on" : ""}" data-act="cksel" data-cid="${cid}" aria-pressed="${on}">
+    <span class="ckr-top"><span class="badge s-${f.status}">${h(label(f.status))}</span>${unc ? "" : meter(strength(it), false)}${isFlag(it) ? (d ? `<span class="ckr-st done">${ic("check")} Ruled</span>` : `<span class="ckr-st">To rule</span>`) : ""}</span>
+    <span class="ckr-claim">${h(it.claim.text)}</span><span class="ckr-find">${h(keyFinding(it))}</span></button>`;
+}
+function ckDetail(it) {
+  const f = it.finding || {}, cid = it.claim.claim_id, unc = ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status), kind = flagKind(it), isOpen = S.fOpen === cid;
+  const doc = S.run.documents[it.claim.doc_id], d = lastRuling(it), n = (f.checks_selected?.checks || []).length;
+  return `<div class="ckd s-${f.status}" id="fl-${h(cid)}">
+    <div class="ckd-h"><span class="badge s-${f.status}">${h(label(f.status))}</span>${unc ? "" : meter(strength(it), false)}
+      <span class="ckc-res t-${f.status}">${h(kind === "public" ? "Already public before the asset reported it" : RESULT_LINE[f.status] || "")}</span></div>
+    <div class="ckd-sec"><span class="ckc-k">The asset said <button class="linkbtn ckd-src" data-act="doc" data-doc="${h(it.claim.doc_id)}" data-line="${it.claim.line_no}">${doc?.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR"} line ${it.claim.line_no} ${ic("right")}</button></span>
+      <p class="ckd-claim">${h(it.claim.text)}</p></div>
+    <div class="ckd-sec"><span class="ckc-k">What AAVS checked${n ? ` · ${plural(n, "check")}` : ""}, and what each record showed</span><ul class="cks">${checkLines(f)}</ul></div>
+    ${!unc ? `<div class="ckd-sec"><span class="ckc-k">How strong the evidence is</span><div class="fl-score">${scoreLine(it)}</div></div>` : ""}
+    ${isFlag(it) ? (d ? `<div class="ckd-ruled"><span class="pill ${d.decision}">${ic("check")} You ruled: ${h(rulingLabel(d.decision, f.status, kind))}</span><span>“${h(d.rationale)}”</span></div>`
+      : `${recBlock(it)}<div class="ckd-go"><button class="btn primary" data-act="torule" data-cid="${h(cid)}">Rule on this flag ${ic("right")}</button></div>`) : ""}
+    <div class="ckd-more"><button class="btn sm" data-act="fopen" data-cid="${h(cid)}" aria-expanded="${isOpen}">${ic(isOpen ? "up" : "down")} ${isOpen ? "Hide the full report" : "Full report: map, timeline, AAVS's reasoning, how it could be wrong, ask AAVS"}</button></div>
     ${isOpen ? `<div class="fl-body">${findingDetail(it)}</div>` : ""}</div>`;
 }
 function checksPage(p, r) {
-  const its = items(), flags = its.filter(isFlag), open = openFlags().length;
-  const by = (a, b) => strength(b).lvl - strength(a).lvl;
-  const ok = its.filter((i) => i.finding?.status === "CORROBORATED").sort(by), un = its.filter((i) => ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(i.finding?.status));
-  const fl = flags.slice().sort((a, b) => (a.finding.status === "DISCREPANCY" ? 0 : 1) - (b.finding.status === "DISCREPANCY" ? 0 : 1) || by(a, b));
+  const its = items(), G = ckGroups(), open = openFlags().length;
+  let k = S.ckTab || (G.flag.length ? "flag" : "all"); if (!G[k].length) k = "all";
+  const list = G[k], sel = list.find((i) => i.claim.claim_id === S.ckSel) || list[0];
   const nChecks = its.reduce((a, i) => a + (i.finding?.checks_selected?.checks?.length || 0), 0);
   const runs = (p.runs || []).filter((x) => x.status === "complete");
   const next = open ? `<button class="btn primary lg" data-act="totriage" data-step="3">Next: rule on ${plural(open, "flag")} ${ic("right")}</button>`
-    : flags.length ? `<button class="btn primary lg" data-step="4">Every flag is ruled · go to release ${ic("right")}</button>` : `<button class="btn primary lg" data-step="4">No flags · go to release ${ic("right")}</button>`;
-  const sec = (cls, n, title, sub, list, fold) => !list.length ? "" : fold
-    ? `<details class="fs cks-sec ${cls}"><summary class="fs-h cks-h"><span class="fs-n">${n}</span><div><b>${title}</b><span>${sub}</span></div>${ic("down")}</summary>${list.map(checkCard).join("")}</details>`
-    : `<section class="fs cks-sec ${cls}"><div class="fs-h cks-h"><span class="fs-n">${n}</span><div><b>${title}</b><span>${sub}</span></div></div>${list.map(checkCard).join("")}</section>`;
+    : `<button class="btn primary lg" data-step="4">${G.flag.length ? "Every flag is ruled" : "No flags"} · go to release ${ic("right")}</button>`;
+  const tabs = CK_TABS.map(([key, t]) => `<button class="ck-tab k-${key} ${k === key ? "on" : ""}" role="tab" aria-selected="${k === key}" data-act="cktab" data-k="${key}" ${G[key].length ? "" : "disabled"}>${h(t)}<b>${G[key].length}</b></button>`).join("");
   return `<div class="fp ckp">
     <div class="fp-head"><div><span class="eyebrow">${pv("aavs")} Step 2 · What AAVS checked</span>
-        <h2>AAVS checked ${plural(its.length, "claim")} against the Station's records</h2>
-        <p class="ckp-lead">It ran ${plural(nChecks, "check")} in ${dur(r.duration_s)}. Each card shows what the asset said, which records AAVS looked at, and what each one showed. AAVS does not rule on anything: <b>the rulings are yours, in step 3.</b></p>
-        <div class="ckp-sum"><span class="s-DISCREPANCY"><b>${flags.length}</b> flagged</span><span class="s-CORROBORATED"><b>${ok.length}</b> supported</span><span class="s-UNCHECKED"><b>${un.length}</b> could not be checked</span></div></div>
-      <div class="fp-hact">${next}</div></div>
-    ${scanReplayBar(r)}
-    ${sec("fs-flags", 1, `Flagged: ${plural(flags.length, "claim")} the records disagree with or raise a concern about`, "You rule on these in step 3.", fl)}
-    ${sec("fs-ok", 2, `Supported: ${plural(ok.length, "claim")} the records back up`, "No ruling needed. Strength shows how much independent evidence backs each one.", ok)}
-    ${sec("fs-un", 3, `Could not be checked: ${plural(un.length, "claim")}`, "No Station record can settle these. They stay open questions, never treated as true.", un, true)}
-    <div class="actions"><span class="hint">${open ? "Next, rule on each flag. AAVS drafts a recommendation; you decide." : ""}</span>${next}</div>
+        <h2>${plural(its.length, "claim")} checked · ${G.flag.length ? `${plural(G.flag.length, "flag")} for your ruling` : "no flags"}</h2>
+        <p class="ckp-lead">AAVS ${isAI(r.mode) ? "(Claude, read-only, under your access) " : ""}ran ${plural(nChecks, "check")} against the Station's records in ${dur(r.duration_s)}. Choose a tab, then a claim, to see what AAVS checked and what it found. AAVS recommends; <b>you rule in step 3.</b></p></div>
+      <div class="fp-hact">${S.trace && isAI(r.mode) && !S.replay ? `<button class="btn" data-act="scan-replay" title="Play back AAVS's recorded read: every check it chose and why (about 15 seconds)">${ic("play")} Replay the scan</button>` : ""}${next}</div></div>
+    ${S.replay ? scanReplayBar(r) : ""}
+    <div class="ck-tabs" role="tablist">${tabs}</div>
+    <p class="ck-tabnote">${h(CK_TABS.find((x) => x[0] === k)[2])}</p>
+    <div class="ck-md"><div class="ck-list" role="tabpanel">${list.map((it) => ckRow(it, it === sel)).join("")}</div>
+      <div class="ck-detail">${sel ? ckDetail(sel) : ""}</div></div>
     <details class="more-fold"><summary>${ic("down")} More: the big picture, the meeting on a timeline, and how AAVS worked</summary>
       ${bigPictureStrip()}${meetingClock()}${decisionsPanel(r)}${workLogCard(r)}${coverageGrid()}</details>
     <details class="more"><summary>Run again or open an earlier read</summary><div class="more-b">
@@ -3657,44 +3681,67 @@ function checksPage(p, r) {
       ${can("run_validation") ? `<label>New read ${modeSelect()}</label><button class="btn" data-act="run">${ic("play")} Run again</button>` : ""}</div></details></div>`;
 }
 
-// Step 3: your rulings. One card per flag: why it was flagged, how strong that is, AAVS's recommendation, and your decision.
+// What a ruling means, in plain words, so the choice is clear before it is made.
+function rulingMeans(dec, it) {
+  const s = it.finding?.status, pub = flagKind(it) === "public";
+  if (dec === "confirmed") return pub ? "The report adds nothing new: it was public before the asset reported it. It stays on the asset's record." : s === "SIGNIFICANT_MATCH" ? "The concern stands and goes on the asset's record for the Chief and the CMO." : "The flag stands: the records contradict what the asset said. It goes on the asset's record for the Chief and the CMO.";
+  if (dec === "dismissed") return pub ? "You judge the asset had it first-hand, not from the press, and say why. A second officer (the Chief) must agree before it counts." : "You judge the claim holds up despite the records, and say why. A second officer (the Chief) must agree before it counts.";
+  return "Not settled yet: the Station checks further before relying on it. Held from the case officer until it is.";
+}
+function recBlock(it) {
+  const f = it.finding || {}, rec = recOf(it), kind = flagKind(it);
+  return `<div class="recb r-${rec.dec}"><div class="recb-h"><span class="recb-k">${pv("aavs")} AAVS recommends</span><b class="recb-dec r-${rec.dec}">${h(rulingLabel(rec.dec, f.status, kind))}</b></div>
+    <dl class="recb-dl"><dt>Why</dt><dd>${h(rec.why)}</dd><dt>If you accept</dt><dd>${h(rulingMeans(rec.dec, it))}</dd></dl>
+    <p class="recb-rule">${ic("info")} Set by a fixed rule on how strong the evidence is, never by the AI's opinion of the asset. The ruling is yours.</p></div>`;
+}
+
+// Step 3: your rulings. The flags on the left; the one you are on, with AAVS's recommendation and your decision, on the right.
 function rulingCard(it, n, total) {
-  const f = it.finding || {}, cid = it.claim.claim_id, st = strength(it), d = lastRuling(it), kind = flagKind(it), rec = recOf(it), isOpen = S.fOpen === cid;
+  const f = it.finding || {}, cid = it.claim.claim_id, d = lastRuling(it), kind = flagKind(it), rec = recOf(it), isOpen = S.fOpen === cid;
   const o = S.trOpen?.cid === cid ? S.trOpen : null, other = ["confirmed", "dismissed", "further_validation"].filter((k) => k !== rec.dec);
   const fx = factsOf(it), why = fx.filter((x) => x.tone === "against" || x.tone === "concern"), forx = fx.filter((x) => x.tone === "for");
   const li = (x) => `<li>${h(x.text)}${x.ids?.length ? ` <span class="fact-ids">${x.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</li>`;
   const decide = d
     ? `<div class="rc-done"><span class="pill ${d.decision}">${ic("check")} ${h(rulingLabel(d.decision, f.status, kind))}</span><span class="rc-why">“${h(d.rationale)}”</span>${secondReviewChip(f)}<button class="btn sm ghost" data-act="trdetail" data-cid="${h(cid)}">Change</button></div>`
-    : o ? `<div class="tr-confirm"><label>Your ruling: <b>${h(rulingLabel(o.dec, f.status, kind))}</b>${o.dec === "dismissed" && f.status === "DISCREPANCY" ? ` <span class="hint">(a dismissal goes to the Chief of Station for a second review)</span>` : ""}</label>
-        <textarea id="trr-${h(cid)}" rows="3">${h(draftReason(it, o.dec).trim())}</textarea>
+    : o ? `<div class="tr-confirm"><label>Your ruling: <b>${h(rulingLabel(o.dec, f.status, kind))}</b> <span class="hint">${h(rulingMeans(o.dec, it))}</span></label>
+        <textarea id="trr-${h(cid)}" rows="3" aria-label="Your reason">${h(draftReason(it, o.dec).trim())}</textarea>
         <div class="tr-cact"><span class="hint">Drafted from the records. Edit it: the reason is yours.</span><button class="btn sm" data-act="tropen" data-cid="${h(cid)}" data-tdec="${o.dec}">Cancel</button><button class="btn primary" data-act="trrecord" data-cid="${h(cid)}">${ic("check")} Record ruling</button></div></div>`
-    : `<div class="rc-rec"><span class="rc-k">AAVS recommends</span><b class="r-${rec.dec}">${h(rulingLabel(rec.dec, f.status, kind))}</b><span class="rc-rwhy">${h(rec.why)}</span></div>
-       <div class="rc-btns"><button class="btn primary" data-act="tropen" data-cid="${h(cid)}" data-tdec="${rec.dec}">${ic("check")} Accept: ${h(rulingLabel(rec.dec, f.status, kind))}</button>
-         <span class="rc-or">or rule</span>${other.map((k) => `<button class="btn sm" data-act="tropen" data-cid="${h(cid)}" data-tdec="${k}">${h(rulingLabel(k, f.status, kind))}</button>`).join("")}</div>`;
-  return `<div class="rc s-${f.status} ${d ? "ruled" : "todo"} ${isOpen ? "open" : ""}" id="fl-${h(cid)}">
-    <div class="rc-top"><span class="rc-n">Flag ${n} of ${total}</span><span class="badge s-${f.status}">${h(label(f.status))}</span>
-      <span class="rc-res t-${f.status}">${h(kind === "public" ? "Already public before the asset reported it" : RESULT_LINE[f.status])}</span>${d ? `<span class="rc-tick">${ic("check")} Ruled</span>` : `<span class="rc-need">Needs your ruling</span>`}</div>
-    <div class="rc-grid">
-      <div class="rc-l"><span class="ckc-k">The asset said</span><b class="rc-claim">${h(it.claim.text)}</b>
-        <span class="ckc-k">Why AAVS flagged it</span><ul class="rc-why-l">${why.map(li).join("") || `<li>${h(firstSentence(f.summary))}</li>`}</ul>
-        ${forx.length ? `<span class="ckc-k">What supports the asset</span><ul class="rc-for-l">${forx.map(li).join("")}</ul>` : ""}
-        <div class="rc-score"><span class="ckc-k">How strong the evidence is</span>${scoreLine(it)}</div></div>
-      <div class="rc-r ${d ? "ruled" : "need"}"><span class="fd-k">${d ? `${ic("check")} Your ruling` : "Your ruling · decision required"}</span>${decide}</div></div>
-    <button class="ckc-more" data-act="fopen" data-cid="${h(cid)}" aria-expanded="${isOpen}">${ic(isOpen ? "up" : "down")} ${isOpen ? "Hide" : "Show"} the evidence: map, timeline, AAVS's reasoning, how this could be wrong</button>
+    : `${recBlock(it)}<div class="rc-btns"><button class="btn primary lg" data-act="tropen" data-cid="${h(cid)}" data-tdec="${rec.dec}">${ic("check")} Accept: ${h(rulingLabel(rec.dec, f.status, kind))}</button></div>
+       <div class="rc-opts"><span class="rc-or">Or rule differently</span>${other.map((k) => `<button class="rc-opt" data-act="tropen" data-cid="${h(cid)}" data-tdec="${k}"><b>${h(rulingLabel(k, f.status, kind))}</b><span>${h(rulingMeans(k, it))}</span></button>`).join("")}</div>`;
+  return `<div class="rc s-${f.status} ${d ? "ruled" : "todo"}" id="fl-${h(cid)}">
+    <div class="rc-top"><span class="rc-n">Flag ${n} of ${total}</span><span class="badge s-${f.status}">${h(label(f.status))}</span>${meter(strength(it), false)}
+      <span class="rc-res t-${f.status}">${h(kind === "public" ? "Already public before the asset reported it" : RESULT_LINE[f.status])}</span></div>
+    <p class="ckd-claim">${h(it.claim.text)}</p>
+    <div class="rc-r ${d ? "ruled" : "need"}"><span class="fd-k">${d ? `${ic("check")} Your ruling` : "Your ruling · decision required"}</span>${decide}</div>
+    <div class="rc-ev"><div><span class="ckc-k">Why AAVS flagged it</span><ul class="rc-why-l">${why.map(li).join("") || `<li>${h(firstSentence(f.summary))}</li>`}</ul></div>
+      ${forx.length ? `<div><span class="ckc-k">What supports the asset</span><ul class="rc-for-l">${forx.map(li).join("")}</ul></div>` : ""}
+      <div><span class="ckc-k">How strong the evidence is</span><div class="fl-score">${scoreLine(it)}</div></div></div>
+    <div class="ckd-more"><button class="btn sm" data-act="fopen" data-cid="${h(cid)}" aria-expanded="${isOpen}">${ic(isOpen ? "up" : "down")} ${isOpen ? "Hide the full report" : "Full report: every check, map, timeline, AAVS's reasoning, how it could be wrong"}</button></div>
     ${isOpen ? `<div class="fl-body">${findingDetail(it)}</div>` : ""}</div>`;
 }
+function rpSorted() {
+  return items().filter(isFlag).sort((a, b) => (!!lastRuling(a) - !!lastRuling(b)) || strength(b).lvl - strength(a).lvl || importance(b).lvl - importance(a).lvl);
+}
 function rulingsPage() {
-  const its = items(), flags = its.filter(isFlag), open = openFlags().length, ruled = flags.length - open;
-  const sorted = flags.slice().sort((a, b) => (!!lastRuling(a) - !!lastRuling(b)) || strength(b).lvl - strength(a).lvl || importance(b).lvl - importance(a).lvl);
+  const flags = items().filter(isFlag), open = openFlags().length, ruled = flags.length - open;
   if (!flags.length) return `<div class="col-wrap slim"><div class="card emptycard"><h3>AAVS raised no flags</h3><p>Nothing needs a ruling. Release the read to close it.</p><button class="btn primary" data-step="4">Go to release ${ic("right")}</button></div></div>`;
+  const order = S.rpOrder && S.rpOrder.length === flags.length ? S.rpOrder.map((id) => flags.find((i) => i.claim.claim_id === id)).filter(Boolean) : rpSorted();
+  S.rpOrder = order.map((i) => i.claim.claim_id);           // keep the order steady while you work through it
+  const sel = order.find((i) => i.claim.claim_id === S.rpSel) || order.find((i) => !lastRuling(i)) || order[0], idx = order.indexOf(sel);
+  const row = (it, i) => { const d = lastRuling(it), f = it.finding, kind = flagKind(it);
+    return `<button class="rpr ${it === sel ? "on" : ""} ${d ? "done" : ""}" data-act="rpsel" data-cid="${h(it.claim.claim_id)}" aria-pressed="${it === sel}">
+      <span class="rpr-n">${d ? ic("check") : i + 1}</span><span class="rpr-t"><b>${h(it.claim.text)}</b>
+      <span>${d ? `Ruled: ${h(rulingLabel(d.decision, f.status, kind))}` : `AAVS recommends: ${h(rulingLabel(recOf(it).dec, f.status, kind))}`}</span></span></button>`; };
   return `<div class="fp rp">
     <div class="fp-head"><div><span class="eyebrow">${pv("you")} Step 3 · Your rulings</span>
         <h2>${open ? `${plural(open, "flag")} to rule on` : "Every flag has a ruling"}</h2>
-        <p class="ckp-lead">${open ? "For each flag: read why AAVS flagged it and how strong the evidence is, then <b>Accept</b> its recommendation or choose another ruling. AAVS drafts a reason from the records; you edit it and record it." : "Next, release your rulings to the case officer, the Chief of Station and the CMO."}</p>
+        <p class="ckp-lead">${open ? "For each flag, read AAVS's recommendation and why, then <b>Accept</b> it or rule differently. AAVS drafts the reason from the records; you edit it and record it." : "Next, release your rulings to the case officer, the Chief of Station and the CMO."}</p>
         <div class="rp-prog"><span class="fs-prog"><i style="width:${Math.round((100 * ruled) / flags.length)}%"></i></span><b>${ruled} of ${flags.length} ruled</b></div></div>
       <div class="fp-hact">${open ? `<button class="btn ghost" data-step="2">${ic("back")} What AAVS checked</button>` : `<button class="btn primary lg" data-step="4">Go to release ${ic("right")}</button>`}</div></div>
-    <div class="rc-list">${sorted.map((it, i) => rulingCard(it, i + 1, sorted.length)).join("")}</div>
-    ${open ? "" : `<div class="actions"><span class="hint">Every flag has a ruling.</span><button class="btn primary lg" data-step="4">Go to release ${ic("right")}</button></div>`}
+    <div class="ck-md rp-md"><div class="ck-list rp-list">${order.map(row).join("")}</div>
+      <div class="ck-detail">${rulingCard(sel, idx + 1, order.length)}
+        <div class="rp-nav">${idx > 0 ? `<button class="btn sm ghost" data-act="rpsel" data-cid="${h(order[idx - 1].claim.claim_id)}">${ic("back")} Previous flag</button>` : "<span></span>"}
+          ${idx < order.length - 1 ? `<button class="btn sm ghost" data-act="rpsel" data-cid="${h(order[idx + 1].claim.claim_id)}">Next flag ${ic("right")}</button>` : open ? "" : `<button class="btn primary" data-step="4">Go to release ${ic("right")}</button>`}</div></div></div>
   </div>`;
 }
 
@@ -3994,13 +4041,13 @@ const GUIDE = [
     say: "Checking one source at a time misses the biggest risk. These two reported the same story six separate times, some after the press and in near-identical words. That could be a shared sub-source, copying the press, or a hostile service feeding both. AAVS lays out the indicators; the judgment stays human." },
   { who: "u.vo", go: "pkg-latest:2", title: "What AAVS checked", steps: [
       [".route.compact", "The route of this report: the case officer filed it, AAVS checked it, now the validation officer rules; then the Chief and the CMO decide."],
-      [".ckp .fs-flags .ckc", "Each card is one claim: what the asset said, which records AAVS checked, and what each record showed, with its ID."],
-      [".ckp .fs-ok .ckc", "Supported claims, with how strong the evidence is. Every card opens to the map, the timeline and AAVS's reasoning."]],
-    say: "AAVS pulled every claim out of the cable and the intelligence report and checked each one against the Station's records. Each card says it plainly: what the asset said, what AAVS looked at, what it found. AAVS doesn't rule on anything; that comes next, and it's a person's job." },
+      [".ck-tabs", "Tabs sort the claims: flagged, supported, couldn't be checked. Click Supported to show what the records confirmed, then back to Flagged."],
+      [".ck-detail .cks", "For the selected claim: each record AAVS checked and what it showed, with the record IDs. Full report opens the map, timeline and AAVS's reasoning."]],
+    say: "AAVS pulled every claim out of the cable and the intelligence report and checked each one against the Station's records. Pick a claim and it says plainly what the asset said, what AAVS looked at and what it found. AAVS recommends; it does not rule. That is a person's job." },
   { who: "u.vo", go: "pkg-latest:3", title: "The validation officer rules", steps: [
-      [".rc.todo .rc-l", "Why AAVS flagged it, what supports the asset, and how strong the evidence is: the records that counted."],
-      [".rc.todo .rc-r", "The decision is made here. Accept AAVS's recommendation or choose another; the reason is drafted from the records; edit it and record. Do two."]],
-    say: "One card per flag. AAVS recommends a ruling by fixed rules on evidence strength: strong evidence against a claim means it doesn't hold up; one record means can't tell yet. A person confirms every ruling with a reason, and dismissing a flag needs a second officer." },
+      [".rp .recb", "AAVS's recommendation, why, and what accepting it means. It comes from a fixed rule on evidence strength, never from the AI's view of the asset."],
+      [".rp .rc-r", "The decision is made here: Accept, or rule differently (each option says what it means). The reason is drafted from the records; edit it and record. It moves to the next flag."]],
+    say: "One flag at a time. AAVS recommends by fixed rules: strong evidence against a claim means it doesn't hold up; a single record means can't tell yet. A person confirms every ruling with a reason, and dismissing a flag needs a second officer." },
   { who: "u.vo", go: "pkg-latest:4", title: "Release", steps: [
       ['[data-act="saverelease"]', "Release the rulings. The recommended recipients are already ticked."]],
     say: "The rulings go to the case officer, who acts on them, and to the collection management officer, who decides whether the intelligence goes to customers." },
