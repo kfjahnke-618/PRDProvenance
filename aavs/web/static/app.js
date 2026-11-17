@@ -616,7 +616,7 @@ function packageView() {
   return `<div class="pkgview">
     <div class="pkg-head"><div class="ph-row"><button class="crumb" data-view="packages">${ic("back")} Packages</button>
         <h1>${h(p.cryptonym || p.asset_id)} · ${h(fmtDate(p.meeting_date))}</h1><span class="mono ph-id hide-sm">${h(p.package_id)}</span>
-        ${can("run_validation") && !p.running && S.session.ai_reads !== false ? `<button class="btn live-btn" data-act="liveread" title="Start a new read with Claude and watch AAVS work live (about 3 minutes)"><i class="rec"></i>Live read with Claude</button>` : ""}</div>
+        ${can("run_validation") && !p.running && S.run && S.session.ai_reads !== false ? `<button class="btn live-btn" data-act="liveread" title="Start a new read with Claude and watch AAVS work live (about 3 minutes)"><i class="rec"></i>Live read with Claude</button>` : ""}</div>
       ${routeTracker(p)}</div>
     ${suspiciousBanner()}
     <div class="pkg-body ${S.step === 3 && run && S.triage === false ? "review" : ""}">${body}</div></div>`;
@@ -635,12 +635,16 @@ function stepIntake(p) {
   const next = S.run || p.running
     ? `<button class="btn primary" data-step="2">${p.running ? "View progress" : "See the AAVS read"} ${ic("right")}</button>`
     : "";
+  const canRun = !S.run && !p.running && can("run_validation");
   return `<div class="col-wrap">
+    ${canRun ? `<div class="card next-step go"><div class="ns-t"><span class="ns-k">Your next step</span><b>Run AAVS on this packet</b>
+        <span>AAVS reads the cable and FIR below, picks which of the Station's seven record sources can test each claim, and checks them. About 3 minutes with Claude; every query is logged.</span></div>
+        <div class="ns-run"><label class="hint" for="modeSel">Engine</label>${modeSelect()}<button class="btn primary lg" data-act="run">${ic("play")} Run AAVS</button></div></div>` : ""}
     <div class="lead"><h2>What was filed</h2><p>These are the original records for this meeting. They are read-only from the moment they are ingested, and every line is numbered so any later flag traces to the exact sentence.</p></div>
     <div class="doctabs">${tabs}</div>
     <div class="card">${d ? `${DOC_KEY}${S.run ? `<p class="hint doc-claims-hint">${pv("aavs")} Tags under a line show what AAVS made of it. Click one to open that claim.</p>` : ""}<div class="source full">${d.lines.map((l) => docLine(l, false) + lineClaims(d, l.line_no)).join("")}</div>
       <div class="source-foot"><span>${pv("filed")} ${ic("lock")} Original record · read-only</span><span>${d.lines.length} lines</span></div>` : ""}</div>
-    ${!S.run && !p.running && can("run_validation") ? runPanel() : `<div class="actions"><span class="hint"></span>${next}</div>`}
+    ${canRun ? "" : `<div class="actions"><span class="hint"></span>${next}</div>`}
   </div>`;
 }
 
@@ -1237,9 +1241,7 @@ function stepStrip(steps) {
       <span class="st-t"><b>${h(s.t)}</b><span>${s.sub}</span></span>${s.count != null ? `<span class="st-c ${s.count ? "hot" : ""}">${s.count}</span>` : ""}</button></li>`).join("")}</ol>`;
 }
 function hello(extra = "") {
-  const u = S.session.user, p = persona(u);
-  return `<div class="hello card">${avatarFor(u, "lg")}<div class="hello-t"><span class="eyebrow">${h(p.abbr)} · compartments ${h(u.compartments.join(", "))}</span>
-    <h1>${h(p.title)}${u.user_id === "u.co" || u.user_id === "u.co22" ? ` <span class="faint">· ${h(u.compartments.join(", "))}</span>` : ""}</h1><p>${h(p.job)}</p></div>${extra}</div>${homeRoutes()}`;
+  return `${whoBar(extra)}${nextStep()}${homeRoutes()}`;
 }
 function queueRow(icon, title, sub, btn, cls = "") {
   return `<div class="q-row ${cls}"><span class="q-ic">${ic(icon)}</span><div class="q-t"><b>${title}</b><span>${sub}</span></div>${btn}</div>`;
@@ -1527,8 +1529,8 @@ function fieldHome() {
   const fb = rel.slice().sort((a, b) => String(b.decided_at).localeCompare(String(a.decided_at))).map((r) => `<details class="card fb fb-line"><summary><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="fb-claim">${h(r.claim_text)}</span><span class="faint small">${h(fmtDate(r.decided_at))}</span>${threadFor("finding", r.finding_id) ? `<span class="fb-t">${ic("chat")}</span>` : ""}${ic("down")}</summary>
       <div class="fb-b"><p class="fb-why">${PM}<b>Station's reasoning:</b> “${h(r.rationale)}”</p>
       ${threadPreview("finding", r.finding_id, { title: "Your response", label: r.claim_text, asset: r.asset_id, empty: "Add context, confirm you will re-debrief, or ask the station a question." })}</div></details>`).join("");
-  return `<div class="page">${hello(`<button class="btn primary" data-act="upload">${ic("upload")} Upload meeting package</button>`)}
-    ${coIntro()}
+  return `<div class="page">${hello()}
+    <details class="card co-fold"><summary><b>Your asset: background and recent meetings</b><span>How you meet, their tradecraft and access, and what your cables recorded</span>${ic("down")}</summary>${coIntro()}</details>
     <details class="more-fold home-more"><summary>${ic("down")} More: your reporting record and the asset file</summary>
     ${coReportingPanel()}
     ${(S.myAssets || []).filter((a) => a.file).map((a) => assetFileCard({ file: { ...a.file, watch_points: null, testing: null } }).replace('<details class="card afile" open>', `<details class="card afile"><!-- ${h(a.asset_id)} -->`).replace("Asset file</b>", `Asset file · ${h(a.cryptonym || a.asset_id)}</b>`)).join("")}</details>
@@ -2325,6 +2327,7 @@ document.addEventListener("click", async (e) => {
     case "trdetail": S.triage = false; S.fullView = false; S.claimId = t.dataset.cid; return setStep(3);      // the claim's own page lives on step 3
     case "tropen": S.trOpen = S.trOpen?.cid === t.dataset.cid && S.trOpen?.dec === t.dataset.tdec ? null : { cid: t.dataset.cid, dec: t.dataset.tdec }; S._keepScroll = true; renderMain(); return setTimeout(() => $(`#trr-${t.dataset.cid}`)?.focus(), 30);
     case "trrecord": return triageRecord(t.dataset.cid);
+    case "scrollto": { const el = document.querySelector(t.dataset.sel); if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600); } return; }
     case "dwopen": { S.dw = t.dataset.cid; S.trOpen = null; S.chg = null; S._keepScroll = true;
       const bn = document.querySelector(".banner"); if (bn) document.documentElement.style.setProperty("--dw-top", `${Math.round(bn.getBoundingClientRect().bottom)}px`);
       renderMain(); return setTimeout(() => $(".dw-b")?.scrollTo(0, 0), 0); }
@@ -3577,6 +3580,12 @@ function scoreLine(it) {
 // Where one meeting's report is, from the case officer filing it to the CMO's decision. Every role sees the same five stops.
 const ROUTE_ROLE = { case_officer: 0, validation_officer: 2, chief_of_station: 3, cmo: 4 };
 function routeStages(p) {
+  if (p.pending) return [
+    { who: "Case officer", t: "Files the ops cable and FIR", st: "now", sub: "Not filed yet" },
+    { who: "AAVS", t: "Checks every claim against the records", st: "next", sub: "After filing" },
+    { who: "Validation officer", t: "Rules on each flag, then releases", st: "next", sub: "After AAVS" },
+    { who: "Chief of Station", t: "Decides the next meeting", st: "next", sub: "After the rulings" },
+    { who: "CMO", t: "Decides the intelligence report", st: "next", sub: "After the rulings" }];
   const L = p.latest, rt = p.route || {}, vrDone = !!rt.validated, docs = p.documents || [];
   const nCable = docs.filter((d) => d.doc_type === "OPS_CABLE").length, nFir = docs.length - nCable;
   const filed = [nCable && plural(nCable, "ops cable"), nFir && plural(nFir, "FIR")].filter(Boolean).join(" + ") || plural(docs.length, "document");
@@ -3602,12 +3611,13 @@ function routeTracker(p, o = {}) {
 }
 // On every home page: the latest report from each source the person covers, and where it is on its route.
 function homeRoutes() {
-  const pk = S.packages || [], seen = new Set();
-  const latest = pk.slice().sort((a, b) => String(b.meeting_date).localeCompare(String(a.meeting_date))).filter((p) => !seen.has(p.asset_id) && seen.add(p.asset_id)).slice(0, 3);
+  const pend = pendingFiling(), seen = new Set(pend.map((x) => x.asset_id));
+  const pk = S.packages || [];
+  const latest = [...pend, ...pk.slice().sort((a, b) => String(b.meeting_date).localeCompare(String(a.meeting_date))).filter((p) => !seen.has(p.asset_id) && seen.add(p.asset_id))].slice(0, 3);
   if (!latest.length) return "";
-  return `<div class="card routes"><div class="rts-h"><div><b>Where each report is</b><span>Case officer files → AAVS checks → validation officer rules → Chief and CMO decide. Your step is marked.</span></div>
+  return `<div class="card routes"><div class="rts-h"><div><b>Where each report is</b><span>Every meeting report goes through the same five steps, left to right. Your step is marked <i class="rt-me">You</i>.</span></div>
       <button class="linkbtn" data-view="flow">How the Station works ${ic("right")}</button></div>
-    ${latest.map((p) => `<div class="rts-row"><div class="rts-name">${assetBadge(p.asset_id, 22)}<b>${h(p.cryptonym || p.asset_id)}</b><span>Meeting ${h(fmtDate(p.meeting_date))}</span>${can("view_packet") ? `<button class="btn sm ${p.latest?.open_flags ? "primary" : ""}" data-pkg="${h(p.package_id)}">${p.latest?.open_flags ? `Open packet · ${plural(p.latest.open_flags, "flag")} to rule` : "Open packet"} ${ic("right")}</button>` : ""}</div>${routeTracker(p, { compact: true })}</div>`).join("")}</div>`;
+    ${latest.map((p) => `<div class="rts-row"><div class="rts-name">${assetBadge(p.asset_id, 22)}<b>${h(p.cryptonym || p.asset_id)}</b><span>Meeting ${h(fmtDate(p.meeting_date))}${p.pending ? " · not filed yet" : ""}</span>${can("view_packet") && !p.pending ? `<button class="btn sm ${p.latest?.open_flags ? "primary" : ""}" data-pkg="${h(p.package_id)}">${p.latest?.open_flags ? `Open packet · ${plural(p.latest.open_flags, "flag")} to rule` : "Open packet"} ${ic("right")}</button>` : ""}</div>${routeTracker(p, { compact: true })}</div>`).join("")}</div>`;
 }
 
 // Step 2: what AAVS checked, written out. For each claim: what the asset said, which records AAVS looked at and what each one showed.
@@ -3882,6 +3892,51 @@ async function releaseDefaults() {
   return saveRelease();
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.dw) { S.dw = null; S.trOpen = null; S._keepScroll = true; renderMain(); } });
+
+// ------------------------------------------------------------------ v5: a first-time viewer always sees what is happening and what to do next
+// PROTOTYPE: the meeting the demo story turns on. Until its package is filed, every pathway shows it as "not filed yet".
+const PENDING_MEETING = { "A-017": "2026-11-17" };
+function pendingFiling() {
+  return myComps().filter((a) => PENDING_MEETING[a] && !(S.packages || []).some((p) => p.asset_id === a && p.meeting_date === PENDING_MEETING[a]))
+    .map((a) => ({ pending: true, package_id: null, asset_id: a, cryptonym: BRIEF_ASSETS[a]?.name || (S.myAssets || []).find((x) => x.asset_id === a)?.cryptonym || srcName(a), meeting_date: PENDING_MEETING[a], documents: [], route: {}, latest: null }));
+}
+function latestPkg(a) { return (S.packages || []).filter((p) => p.asset_id === a).sort((x, y) => String(y.meeting_date).localeCompare(String(x.meeting_date)))[0]; }
+function nextStep() {
+  const role = S.session.user.role, pk = S.packages || [], pend = pendingFiling();
+  const nm = (p) => `${h(p.cryptonym || srcName(p.asset_id))} · ${h(fmtDate(p.meeting_date))}`;
+  const card = (title, text, btn, tone) => `<div class="card next-step ${tone || ""}"><div class="ns-t"><span class="ns-k">Your next step</span><b>${title}</b><span>${text}</span></div>${btn || ""}</div>`;
+  const open = (p, t) => `<button class="btn primary lg" data-pkg="${h(p.package_id)}">${t} ${ic("right")}</button>`;
+  if (role === "case_officer") {
+    if (pend.length) return card(`File your ${h(fmtDate(pend[0].meeting_date))} meeting`, "Upload the ops cable and the FIR you wrote after the meeting. AAVS and the station's validation officer check it next.", `<button class="btn primary lg" data-act="upload">${ic("upload")} Upload meeting package</button>`, "go");
+    const fresh = (S.released || []).filter((r) => isNewRuling(r.finding_id) && !threadFor("finding", r.finding_id)).length;
+    if (fresh) return card(`Read ${plural(fresh, "new ruling")} on your reporting`, "The station has ruled on claims from your meetings. Read each ruling and its reason, and reply if you have context.", `<button class="btn primary lg" data-act="jump" data-to="feedback">Read the rulings ${ic("right")}</button>`, "go");
+    return card("Nothing to do right now", "Your latest report is with the station. When the validation officer releases rulings to you, they appear below.");
+  }
+  if (role === "validation_officer") {
+    const by = pk.slice().sort((a, b) => String(b.meeting_date).localeCompare(String(a.meeting_date)));
+    let p = by.find((x) => x.running); if (p) return card(`AAVS is reading ${nm(p)}`, "Watch it work: it pulls out each claim, picks which Station records can test it, and runs the checks.", open(p, "Watch the read"), "go");
+    p = by.find((x) => !x.latest); if (p) return card(`New packet: ${nm(p)}`, "The case officer filed it. Open it and run AAVS: it checks every claim against the Station's records (about 3 minutes).", open(p, "Open the packet"), "go");
+    p = by.find((x) => x.latest?.open_flags); if (p) return card(`Rule on ${plural(p.latest.open_flags, "flag")}: ${nm(p)}`, "AAVS has checked the packet. Review each flag, then accept its suggested ruling or choose another.", open(p, "Open the packet"), "go");
+    p = by.find((x) => (x.latest?.ruled || 0) > (x.latest?.released || 0)); if (p) return card(`Send your rulings: ${nm(p)}`, "Every flag has a ruling. Send them to the case officer, the Chief and the CMO.", open(p, "Open the packet"), "go");
+    if (pend.length) return card("Waiting for the case officer", `The ${h(fmtDate(pend[0].meeting_date))} meeting with ${h(pend[0].cryptonym)} hasn't been filed yet. It will appear here when it is.`);
+    return card("Nothing waiting on you", "New packets, flags to rule on and replies from the field appear here.");
+  }
+  const kind = role === "chief_of_station" ? "meeting" : "report";
+  const what = kind === "meeting" ? "the next meeting" : "the intelligence report";
+  for (const a of myComps()) {
+    const pnd = pend.find((x) => x.asset_id === a); if (pnd) return card(`Waiting for the case officer: ${h(pnd.cryptonym)}`, `The ${h(fmtDate(pnd.meeting_date))} meeting hasn't been filed yet. After it is checked and ruled on, you decide ${what}.`);
+    const p = latestPkg(a); if (!p) continue;
+    if (p.route?.validated && !p.route?.[kind]) return card(`Decide ${what}: ${nm(p)}`, kind === "meeting" ? "Validation is finished. Choose Go, Go with conditions, Postpone or Stand down below, with a reason." : "Validation is finished. Choose Disseminate, Disseminate with a caveat, or Hold below.",
+      `<button class="btn primary lg" data-act="scrollto" data-sel="${kind === "meeting" ? ".card.mdec" : ".card.dissem"}">Decide ${ic("down")}</button>`, "go");
+    if (!p.route?.validated) return card(`Waiting on validation: ${nm(p)}`, `The validation officer is still ruling on this packet. You decide ${what} once the rulings are in${kind === "meeting" ? "; until then Go stays locked" : ""}.`);
+  }
+  return card("Nothing waiting on you", `Your ${kind === "meeting" ? "meeting" : "report"} decisions are up to date.`);
+}
+// The signed-in person, in one line.
+function whoBar(extra = "") {
+  const u = S.session.user, p = persona(u);
+  return `<div class="who-bar">${avatarFor(u)}<div><b>${h(p.title)}</b><span>${h(p.job)}</span></div>${extra}</div>`;
+}
 
 // ------------------------------------------------------------------ v2: briefing view (one answer, one visual, details folded)
 document.addEventListener("click", (e) => { if (!e.target.closest?.(".tab-more")) document.querySelectorAll(".more-menu").forEach((m) => (m.hidden = true)); }, true);
@@ -4200,9 +4255,9 @@ const GUIDE = [
 const GUIDE_V2 = [
   GUIDE[0],
   { who: "u.co", go: "home", title: "The case officer files the meeting", steps: [
-      [".co-intro", "The case officer's asset: background and their meetings so far. 17 Nov is the urgent one."],
+      [".next-step", "Every person's home starts with their next step. The case officer has to file the 17 Nov meeting."],
       [".routes", "Where each report is: the case officer files, AAVS checks, the validation officer rules, then the Chief and the CMO decide. Everyone sees the same route."],
-      ['[data-act="docpreview"]', "Open the filed 17 Nov cable and FIR so everyone sees what the case officer wrote."]],
+      ['[data-act="docpreview"], .co-fold', "Open Your asset to see their background, and the filed 17 Nov cable and FIR so everyone sees what the case officer wrote."]],
     say: "The case officer met AMBERLINE on 17 November at the asset's urgent request and filed the cable and the intelligence report. They never see the phone or surveillance records: validation is independent of the person running the asset." },
   { who: "u.vo", go: "pkg-latest:2", title: "AAVS reads it", steps: [
       ['[data-act="scan-replay"], .scan', "Replay the scan: AAVS's recorded read of the 17 Nov package plays back in about 15 seconds."]],
@@ -4235,7 +4290,7 @@ const GUIDE_V2 = [
     say: "And the intelligence itself: nothing goes to customers until validation is done, and the CMO sees what the station ruled. One meeting in; a safer meeting decision and a cleaner report out." },
 ];
 const GUIDE_LIVE = {
-  "The case officer files the meeting": { steps: [[".co-intro", "The case officer's asset: background and their meetings so far. 17 Nov is the urgent one."],
+  "The case officer files the meeting": { steps: [[".next-step", "Every person's home starts with their next step. The case officer has to file the 17 Nov meeting; the pathway below shows it not filed yet."],
     ['[data-act="upload"]', "Upload the 17 Nov package: both files from Desktop › AAVS-sample-packet, then submit."]] },
   "AAVS reads it": { go: "pkg-latest:1", steps: [['[data-act="run"], .scan', "Run AAVS live with Claude. It takes about 3 minutes; talk over the scan as the sources light up."]] },
 };
