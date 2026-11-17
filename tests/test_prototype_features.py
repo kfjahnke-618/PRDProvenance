@@ -212,6 +212,30 @@ def test_v2_command_decisions_follow_the_hold_rule(client):
     assert pk
 
 
+def test_v3_report_is_judged_on_its_own_package_meeting_on_all(client):
+    # A fully ruled report can go out while an OLDER package of the same asset still has open flags;
+    # the next meeting stays on HOLD until every package is settled. The route summary says so to every role.
+    as_user(client, "u.vo")
+    pk = client.get("/api/packages").get_json()
+    other = next(p for p in pk if p["asset_id"] == "A-017" and p["latest"] and p["latest"]["open_flags"] and p["package_id"] != "PKG-2026-1110")
+    assert any(p["package_id"] == "PKG-2026-1110" and p["latest"]["open_flags"] for p in pk)
+    run = client.get(f"/api/runs/{other['latest']['run_id']}").get_json()
+    for it in run["items"]:
+        if it["finding"] and it["finding"]["is_flag"]:
+            r = client.post(f"/api/findings/{it['finding']['finding_id']}/disposition",
+                            json={"decision": "confirmed", "rationale": f"Finding {it['finding']['finding_id']}: the cited records contradict this claim and the asset gave no reason.", "release_to": ["cmo"]})
+            assert r.status_code == 200, r.get_json()
+    as_user(client, "u.cmo")
+    mine = next(p for p in client.get("/api/packages").get_json() if p["package_id"] == other["package_id"])
+    assert mine["latest"] is None and mine["route"]["read"] and mine["route"]["validated"]          # no flag counts for the CMO
+    assert client.post(f"/api/packages/{other['package_id']}/command", json={"kind": "report", "decision": "disseminate"}).status_code == 200
+    mine = next(p for p in client.get("/api/packages").get_json() if p["package_id"] == other["package_id"])
+    assert mine["route"]["report"]["decision"] == "disseminate"
+    as_user(client, "u.cos")
+    r = client.post(f"/api/packages/{other['package_id']}/command", json={"kind": "meeting", "decision": "go", "note": ""})
+    assert r.status_code == 409 and "HOLD" in r.get_json()["error"]                                 # PKG-2026-1110 is still open
+
+
 def test_v2_new_sources_are_window_limited_and_audited():
     from aavs import tools
     claim = {"claim_id": "X", "asset_id": "A-017", "text": "took the tram", "window_start": "2026-11-10T17:00:00", "window_end": "2026-11-10T19:30:00"}

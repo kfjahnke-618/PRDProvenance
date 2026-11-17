@@ -13,7 +13,7 @@ from functools import wraps
 
 from flask import Flask, jsonify, render_template, request, session
 
-from .. import access, audit, config
+from .. import access, audit, command, config
 from ..db import app_tx
 from ..ingest import ingest_package, package_documents
 from ..packet import load_packet
@@ -226,6 +226,14 @@ def api_packages(user):
             p["synopsis"] = syn["text"].split("SUMMARY:", 1)[1].strip() if syn else None   # PROTOTYPE
             p["documents"] = c.execute("SELECT doc_id, doc_type, filename, doc_ref FROM documents WHERE package_id=? "
                                        "ORDER BY doc_type DESC, filename", (p["package_id"],)).fetchall()
+            # PROTOTYPE (v2): where the report is on its route, for the process tracker (Chief and CMO decisions).
+            p["route"] = {k: (lambda r: r and {"decision": r["decision"], "label": r["label"], "at": r["decided_at"]})(command.latest(c, k, p["package_id"]))
+                          for k in ("meeting", "report")}
+            # Every role learns only whether AAVS has read it and whether validation is finished (as the
+            # station-flow view already shows), never how many flags there are.
+            summ = _run_summary(c, done) if done else None
+            p["route"]["read"] = bool(done)
+            p["route"]["validated"] = bool(summ and not summ["open_flags"] and (summ["released"] or not summ["flags"]))
     return jsonify(pkgs)
 
 

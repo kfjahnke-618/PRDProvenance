@@ -69,10 +69,16 @@ def asset_open_state(c, asset_id):
 
 
 def _open_state(c, package_id):
+    """Meetings: open validation work across ALL of the asset's packages."""
     p = c.execute("SELECT asset_id FROM packages WHERE package_id=?", (package_id,)).fetchone()
     if p:
         t = asset_open_state(c, p["asset_id"])
         return {"read": t["read"], "open_flags": t["open_flags"], "awaiting": t["awaiting"] + t["returned"]}
+    return _package_state(c, package_id)
+
+
+def _package_state(c, package_id):
+    """Reports: a report is judged on its own package's validation (an older package's open flags do not hold it)."""
     run = c.execute("SELECT run_id FROM runs WHERE package_id=? AND status='complete' ORDER BY started_at DESC, rowid DESC LIMIT 1",
                     (package_id,)).fetchone()
     if not run:
@@ -110,7 +116,7 @@ def decide(user, kind, package_id, decision, note):
             access.require(user, "view_released", p["asset_id"])
             if decision not in REPORT:
                 raise Refused(f"Decision must be one of {', '.join(REPORT)}")
-            st = _open_state(c, package_id)
+            st = _package_state(c, package_id)
             if decision != "hold" and (not st["read"] or st["open_flags"]):
                 raise Refused("This report cannot go out yet: validation is not finished (PRD 3.1). Hold it for now.")
             if decision == "disseminate_caveat" and len(note.split()) < 4:
