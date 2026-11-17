@@ -1,4 +1,4 @@
-"""The five read-only check sources (PRD 5.2, 6.2).
+"""The seven read-only check sources (PRD 5.2, 6.2; transit and imagery added in v2).
 
 Each check:
   * runs only through ``run_check`` which enforces guardrails, records the
@@ -32,9 +32,11 @@ CHECK_TYPES = {
     "prior_reporting": "The asset's own earlier reporting: drift, contradictions, changes in claimed access.",
     "cross_source": "Reporting from OTHER Station sources and liaison: agreement, contradiction, possible common sourcing.",
     "ci_surveillance": "Independent counterintelligence / countersurveillance observation of the asset.",
+    "transit_records": "Public-transport smart-card taps (the Prague transit card registered to the asset), limited to the claim's time window: which stop, line and time the card was used.",
+    "imagery": "Station imagery holdings: dated overhead or fixed-camera observations of named sites (vehicles, loading, people, activity). Tests claims about what happened at a place.",
 }
 
-EXTERNAL_CHECKS = {"location_records", "open_source", "cross_source", "ci_surveillance"}
+EXTERNAL_CHECKS = {"location_records", "open_source", "cross_source", "ci_surveillance", "transit_records", "imagery"}
 
 
 class CheckDenied(Exception):
@@ -443,9 +445,46 @@ def _prior_reporting(claim, params):
     return records, signals
 
 
+_CTX = threading.local()          # the officer a check runs for (compartments for cross-asset comparison)
+CROSS_WINDOW_DAYS = 7               # other-source reporting is read within a week of the claim: later reports did not exist yet
+
+
+def _other_asset_fir_lines(claim):
+    """FIR paragraphs filed for the Station's OTHER assets that the officer is cleared for, up to the claim date.
+    Lets AAVS see when two of the Station's own sources report the same thing in the same words."""
+    from . import access
+    actor = getattr(_CTX, "actor", None)
+    user = access.get_user(actor) if actor else None
+    comps = [a for a in (user or {}).get("compartments") or [] if a != claim["asset_id"]]
+    if not comps:
+        return []
+    cutoff = (claim.get("claim_date") or "9999-12-31")[:10]
+    q = ",".join("?" * len(comps))
+    with app_tx() as c:
+        rows = c.execute(f"SELECT p.asset_id, p.meeting_date, d.doc_ref, dl.line_no, dl.text FROM document_lines dl "
+                         f"JOIN documents d ON d.doc_id = dl.doc_id JOIN packages p ON p.package_id = d.package_id "
+                         f"WHERE d.doc_type = 'FIR' AND p.asset_id IN ({q}) AND p.meeting_date <= ? ORDER BY p.meeting_date",
+                         (*comps, cutoff)).fetchall()
+    with holdings_conn_readonly() as h:
+        names = {a["asset_id"]: a["cryptonym"] for a in h.execute("SELECT asset_id, cryptonym FROM assets").fetchall()}
+    out = []
+    for r in rows:
+        m = re.match(r"^\s*\d+\.\s*(.*)$", r["text"] or "")
+        if not m or re.match(r"^(SUMMARY|SOURCE COMMENT)", m.group(1), re.I):
+            continue
+        out.append({"record_id": f"{r['doc_ref']}-L{r['line_no']}", "source_id": names.get(r["asset_id"], r["asset_id"]),
+                    "source_desc": f"Station source {names.get(r['asset_id'], r['asset_id'])} ({r['asset_id']}), filed report",
+                    "date": r["meeting_date"], "report_ref": r["doc_ref"], "topic": "", "text": m.group(1), "sub_source": None})
+    return out
+
+
 def _cross_source(claim, params):
     with holdings_conn_readonly() as h:
         rows = h.execute("SELECT * FROM cross_source_reporting ORDER BY date").fetchall()
+    if claim.get("claim_date"):
+        limit = (_dt(claim["claim_date"][:10]) + timedelta(days=CROSS_WINDOW_DAYS)).date().isoformat()
+        rows = [r for r in rows if str(r["date"])[:10] < limit]
+    rows = [dict(r) for r in rows] + _other_asset_fir_lines(claim)
     probe = f"{claim['text']} {params.get('keywords','')}"
     records = []
     for r in rows:
@@ -489,13 +528,106 @@ def _ci_surveillance(claim, params):
     if neg:
         signals.append({"type": "no_surveillance_observed", "severity": "support", "record_ids": [r["record_id"] for r in neg],
                         "text": "Station countersurveillance covered part of the route and saw no surveillance indicators."})
+    try:
+        named = [fold(x) for x in json.loads(claim.get("places") or "[]")] if isinstance(claim.get("places"), str) else [fold(x) for x in claim.get("places") or []]
+    except ValueError:
+        named = []
+    named = [n.replace(" park", "").replace(" metro station", "").strip() for n in named if n]
+    seen_at = [r for r in rows if any(n and n in fold(r["location"] or "") for n in named)]
+    if seen_at:
+        signals.append({"type": "ci_saw_asset_at_claimed_place", "severity": "support", "record_ids": [r["record_id"] for r in seen_at],
+                        "text": "Station countersurveillance saw the asset at a place they named: " + "; ".join(
+                            f"{r['record_id']} {r['start'][11:16]}-{r['end'][11:16]} {r['location']}" for r in seen_at)})
     if not rows:
         signals.append({"type": "no_ci_coverage", "severity": "info", "record_ids": [],
                         "text": "No CI surveillance coverage of the asset in this window."})
     return rows, signals
 
 
+TRANSIT_NEAR_M = 600
+
+
+def _transit(claim, params):
+    """The asset's own transit card only, and only inside the claim window (same minimization as location, Guardrail 7)."""
+    if not claim.get("window_start") or not claim.get("window_end"):
+        raise CheckDenied("Claim has no time window; transit queries are only permitted inside a claim's window (Guardrail 7).")
+    start, end = _dt(params.get("start") or claim["window_start"]), _dt(params.get("end") or claim["window_end"])
+    cw_s, cw_e = _dt(claim["window_start"]), _dt(claim["window_end"])
+    slack = timedelta(hours=1)
+    if start < cw_s - slack or end > cw_e + slack or end <= start:
+        raise CheckDenied(f"Requested window {start}..{end} falls outside the claim window {cw_s}..{cw_e} (Guardrail 7).")
+    with holdings_conn_readonly() as h:
+        taps = h.execute("SELECT * FROM transit_taps WHERE asset_id=? AND ts BETWEEN ? AND ? ORDER BY ts",
+                         (claim["asset_id"], start.isoformat(), end.isoformat())).fetchall()
+    records = [dict(t) for t in taps]
+    signals = []
+    stops = [s for s in (params.get("claimed_stops") or []) if s]
+    if stops and records:
+        resolved = [(s, resolve_place(s)) for s in stops]
+        def at(r, name, pl):
+            if fold(name) in fold(r["stop"]) or fold(r["stop"]) in fold(name):
+                return True
+            return bool(pl) and r["lat"] is not None and _haversine_m(r["lat"], r["lon"], pl["lat"], pl["lon"]) <= TRANSIT_NEAR_M
+        hits = [r for r in records if any(at(r, n, pl) for n, pl in resolved)]
+        others = [r for r in records if r not in hits]
+        if hits:
+            signals.append({"type": "card_used_at_claimed_stop", "severity": "support", "record_ids": [r["record_id"] for r in hits],
+                            "text": "The asset's transit card was used at the stop(s) the asset named: " + "; ".join(
+                                f"{r['record_id']} {r['ts'][11:16]} {r['stop']} (line {r['line']})" for r in hits)
+                                    + ". It shows the card was used there, not who used it."})
+        if others and not hits:
+            # A tap at a stop the asset did not name is not a contradiction: people rarely name the stop where they boarded.
+            # It is context for the officer (does it fit the claimed route?), never a flag on its own.
+            signals.append({"type": "card_used_elsewhere", "severity": "info", "record_ids": [r["record_id"] for r in others],
+                            "text": "In the claim window the asset's transit card was used at stops the asset did not name: " + "; ".join(
+                                f"{r['record_id']} {r['ts'][11:16]} {r['stop']} (line {r['line']})" for r in others)
+                                    + ". Check whether these fit the claimed route; an unnamed boarding stop is not a contradiction."})
+    elif stops:
+        signals.append({"type": "no_transit_taps", "severity": "info", "record_ids": [],
+                        "text": "No taps on the asset's transit card in the window. The asset may have paid cash or used a paper ticket; this neither confirms nor contradicts the claim."})
+    elif records:
+        signals.append({"type": "transit_taps_found", "severity": "info", "record_ids": [r["record_id"] for r in records],
+                        "text": f"{len(records)} tap(s) on the asset's transit card in the window."})
+    return records, signals
+
+
+IMG_NEG = ("no activity", "no vehicles", "no vehicle", "no loading", "no movement", "nothing observed", "site inactive", "empty")
+
+
+def _imagery(claim, params):
+    site = params.get("site") or ""
+    probe = f"{claim['text']} {params.get('keywords', '')} {site}"
+    d_from, d_to = params.get("date_from") or "0000", params.get("date_to") or "9999"
+    with holdings_conn_readonly() as h:
+        rows = h.execute("SELECT * FROM imagery WHERE date BETWEEN ? AND ? ORDER BY date, ts", (d_from, d_to)).fetchall()
+    records = []
+    pl = resolve_place(site) if site else None
+    for r in rows:
+        score = overlap(probe, f"{r['site']} {r['observation']}")
+        site_hit = bool(site) and (fold(site) in fold(r["site"]) or fold(r["site"]) in fold(site)
+                                   or (pl and r["lat"] is not None and _haversine_m(r["lat"], r["lon"], pl["lat"], pl["lon"]) <= 500))
+        if score >= 0.25 or (site_hit and score >= 0.12):
+            records.append(dict(r, relevance=round(score, 2)))
+    signals = []
+    neg = [r for r in records if any(k in fold(r["observation"]) for k in IMG_NEG)]
+    pos = [r for r in records if r not in neg]
+    if pos:
+        signals.append({"type": "imagery_shows_activity", "severity": "support", "record_ids": [r["record_id"] for r in pos],
+                        "text": "Station imagery shows related activity: " + "; ".join(
+                            f"{r['record_id']} {r['date']} {r['site']}: {r['observation'][:140]}" for r in pos)})
+    if neg and params.get("asset_claimed_activity"):
+        signals.append({"type": "imagery_shows_no_activity", "severity": "discrepancy", "record_ids": [r["record_id"] for r in neg],
+                        "text": "Station imagery of the site shows no such activity: " + "; ".join(
+                            f"{r['record_id']} {r['date']} {r['site']}: {r['observation'][:140]}" for r in neg)})
+    if not records:
+        signals.append({"type": "no_imagery", "severity": "info", "record_ids": [],
+                        "text": "No Station imagery of this site or activity in the period."})
+    return records, signals
+
+
 CHECKS = {
+    "transit_records": _transit,
+    "imagery": _imagery,
     "location_records": _location,
     "open_source": _open_source,
     "prior_reporting": _prior_reporting,
@@ -515,6 +647,7 @@ def run_check(run_id: str, actor: str, claim: dict, check_type: str, params: dic
         status, error = "denied", "Every check must state why it was selected (M2)."
     else:
         try:
+            _CTX.actor = actor
             records, signals = CHECKS[check_type](claim, params)
             if not records:
                 status = "no_records"
@@ -529,7 +662,7 @@ def run_check(run_id: str, actor: str, claim: dict, check_type: str, params: dic
                   (rid, run_id, claim["claim_id"], check_type, reason, json.dumps(params, ensure_ascii=False),
                    status, json.dumps(records, ensure_ascii=False, default=str), json.dumps(signals, ensure_ascii=False), error))
     # Location pulls are logged as collection acts (PRD 9.1).
-    action = "collection:location_query" if check_type == "location_records" else f"query:{check_type}"
+    action = "collection:location_query" if check_type in ("location_records", "transit_records") else f"query:{check_type}"
     audit.log(actor, action, {"result_id": rid, "claim_id": claim["claim_id"], "reason": reason, "params": params,
                               "records_returned": len(records), "error": error},
               outcome=status, asset_id=claim["asset_id"], target=claim["claim_id"])

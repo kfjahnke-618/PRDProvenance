@@ -10,7 +10,8 @@ from datetime import datetime
 from .db import app_tx
 
 KIND = {"location_records": "location records", "open_source": "open-source press", "prior_reporting": "the asset's prior reporting",
-        "cross_source": "other Station sources", "ci_surveillance": "CI surveillance logs"}
+        "cross_source": "other Station sources", "ci_surveillance": "CI surveillance logs",
+        "transit_records": "transit card records", "imagery": "Station imagery"}
 
 
 def _secs(a, b):

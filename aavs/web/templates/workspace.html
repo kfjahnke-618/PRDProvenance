@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Share+Tech+Mono&family=Rajdhani:wght@500;600;700&display=swap">
-<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=asset_v('app.css')) }}">
 </head>
 <body class="cmd">
 <div class="banner">Unclassified // Synthetic data · training and demonstration use only</div>
@@ -25,6 +25,6 @@
 <div class="scrim" id="scrim" hidden></div>
 <div class="toast-host" id="toasts" aria-live="polite"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="{{ url_for('static', filename='app.js') }}"></script>
+<script src="{{ url_for('static', filename='app.js', v=asset_v('app.js')) }}"></script>
 </body>
 </html>

@@ -120,6 +120,12 @@ CREATE TABLE IF NOT EXISTS asks (
     question TEXT NOT NULL, answer TEXT NOT NULL, checks TEXT NOT NULL DEFAULT '[]', asked_by TEXT NOT NULL,
     asked_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS pictures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, mode TEXT NOT NULL, body TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TRIGGER IF NOT EXISTS pictures_no_update BEFORE UPDATE ON pictures BEGIN SELECT RAISE(ABORT, 'pictures are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS pictures_no_delete BEFORE DELETE ON pictures BEGIN SELECT RAISE(ABORT, 'pictures are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS asks_no_update BEFORE UPDATE ON asks BEGIN SELECT RAISE(ABORT, 'asks are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS asks_no_delete BEFORE DELETE ON asks BEGIN SELECT RAISE(ABORT, 'asks are append-only'); END;
 """
@@ -137,6 +143,11 @@ CREATE TABLE ci_surveillance (record_id TEXT PRIMARY KEY, asset_id TEXT, date TE
     location TEXT, observation TEXT);
 CREATE TABLE press_corpus (article_id TEXT PRIMARY KEY, outlet TEXT, language TEXT, published TEXT, url TEXT,
     title TEXT, snippet TEXT);
+CREATE TABLE transit_taps (record_id TEXT PRIMARY KEY, asset_id TEXT, card_id TEXT, ts TEXT, stop TEXT, line TEXT,
+    lat REAL, lon REAL);
+CREATE INDEX transit_asset_ts ON transit_taps(asset_id, ts);
+CREATE TABLE imagery (record_id TEXT PRIMARY KEY, date TEXT, ts TEXT, site TEXT, lat REAL, lon REAL, sensor TEXT,
+    observation TEXT);
 """
 
 
@@ -178,7 +189,7 @@ def init_app_db():
 HOLDINGS_LISTS = {   # list name -> id field
     "assets": "asset_id", "devices": "device_id", "places": "place_id", "location_pings": "ping_id",
     "prior_reporting": "record_id", "cross_source_reporting": "record_id", "ci_surveillance": "record_id",
-    "users": "user_id",
+    "transit_taps": "record_id", "imagery": "record_id", "users": "user_id",
 }
 
 
@@ -231,6 +242,8 @@ def build_holdings(holdings_json, press_json, extra_json=None):
     ins("cross_source_reporting", h["cross_source_reporting"],
         ["record_id", "source_id", "source_desc", "date", "report_ref", "topic", "text", "sub_source"])
     ins("ci_surveillance", h["ci_surveillance"], ["record_id", "asset_id", "date", "start", "end", "location", "observation"])
+    ins("transit_taps", h.get("transit_taps", []), ["record_id", "asset_id", "card_id", "ts", "stop", "line", "lat", "lon"])
+    ins("imagery", h.get("imagery", []), ["record_id", "date", "ts", "site", "lat", "lon", "sensor", "observation"])
     ins("press_corpus", p["articles"], ["article_id", "outlet", "language", "published", "url", "title", "snippet"])
     conn.commit()
     conn.close()

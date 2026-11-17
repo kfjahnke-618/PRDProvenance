@@ -13,9 +13,10 @@ import re
 from datetime import datetime
 
 from . import access
+from .command import latest as command_latest
 from .db import app_tx
 
-EXTERNAL = {"location_records", "open_source", "cross_source", "ci_surveillance"}
+EXTERNAL = {"location_records", "open_source", "cross_source", "ci_surveillance", "transit_records", "imagery"}
 MONTHS = {m: i for i, m in enumerate(["january", "february", "march", "april", "may", "june", "july", "august",
                                       "september", "october", "november", "december"], 1)}
 
@@ -66,7 +67,8 @@ def _parse_next(line, year_hint):
 
 
 def next_meetings(user):
-    access.require(user, "view_packet")
+    if user["role"] != "chief_of_station":
+        access.require(user, "view_packet")
     comps = user["compartments"] or ["__none__"]
     out = []
     with app_tx() as c:
@@ -92,12 +94,19 @@ def next_meetings(user):
                 awaiting = returned = 0
             out.append({**nm, "package_id": r["package_id"], "asset_id": r["asset_id"], "from_meeting": r["meeting_date"],
                         "read": bool(r["run_id"]), "open_flags": open_flags, "discrepancies": disc,
-                        "awaiting_second_review": awaiting, "returned_by_chief": returned})
-    # Only the latest cable's plan for each asset is current.
+                        "awaiting_second_review": awaiting, "returned_by_chief": returned,
+                        "decision": command_latest(c, "meeting", r["package_id"])})
+    # Only the latest cable's plan for each asset is current; open work counts across ALL of that asset's packages.
     latest = {}
     for m in out:
         if m["asset_id"] not in latest or m["from_meeting"] > latest[m["asset_id"]]["from_meeting"]:
             latest[m["asset_id"]] = m
+    from .command import asset_open_state
+    with app_tx() as c:
+        for m in latest.values():
+            t = asset_open_state(c, m["asset_id"])
+            m.update(open_flags=t["open_flags"], awaiting_second_review=t["awaiting"], returned_by_chief=t["returned"],
+                     read=m["read"] and t["read"], packages_open=t["packages_open"], ruled=t.get("ruled", {}))
     return sorted(latest.values(), key=lambda m: (m["date"] or "9999"))
 
 
@@ -118,9 +127,16 @@ def dissemination(user):
                 state = "under_review" if open_n else "complete"
             released = c.execute("SELECT COUNT(DISTINCT d.finding_id) AS n FROM dispositions d JOIN findings f ON f.finding_id=d.finding_id "
                                  "WHERE f.run_id=? AND d.release_to LIKE ?", (r["run_id"] or "", f'%"{user["role"]}"%')).fetchone()["n"]
+            # What the station ruled, among the rulings released to this officer (latest ruling per finding).
+            rulings = {}
+            for d in c.execute("SELECT d.decision FROM dispositions d JOIN findings f ON f.finding_id=d.finding_id WHERE f.run_id=? "
+                               "AND d.release_to LIKE ? AND d.disposition_id = (SELECT MAX(d2.disposition_id) FROM dispositions d2 "
+                               "WHERE d2.finding_id=d.finding_id)", (r["run_id"] or "", f'%"{user["role"]}"%')).fetchall():
+                rulings[d["decision"]] = rulings.get(d["decision"], 0) + 1
             out.append({"package_id": r["package_id"], "asset_id": r["asset_id"], "meeting_date": r["meeting_date"],
                         "uploaded_at": r["uploaded_at"], "firs": [f["doc_ref"] or f["filename"] for f in firs],
-                        "state": state, "released_to_you": released})
+                        "state": state, "released_to_you": released, "decision": command_latest(c, "report", r["package_id"]),
+                        "rulings": rulings})
     return out
 
 

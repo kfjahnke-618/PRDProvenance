@@ -85,7 +85,9 @@ def test_case_officer_asset_view_is_bio_only(client):
     as_user(client, "u.co")
     rows = client.get("/api/my-assets").get_json()
     assert [r["asset_id"] for r in rows] == ["A-017"]
-    assert set(rows[0]) == {"asset_id", "cryptonym", "cover_position", "station", "recruited"}
+    assert set(rows[0]) == {"asset_id", "cryptonym", "cover_position", "station", "recruited", "file"}
+    f = rows[0]["file"] or {}
+    assert "watch_points" not in f and "testing" not in f      # v2: the case officer gets the bio, not the CI watch points
     assert client.get("/api/sources-catalog").status_code == 403
 
 
@@ -94,7 +96,7 @@ def test_oversight_views_respect_roles(client):
     assert client.get("/api/next-meetings").status_code == 403
     assert client.get("/api/metrics").status_code == 403
     d = client.get("/api/dissemination").get_json()
-    assert d and all(set(x) == {"package_id", "asset_id", "meeting_date", "uploaded_at", "firs", "state", "released_to_you"} for x in d)
+    assert d and all(set(x) == {"package_id", "asset_id", "meeting_date", "uploaded_at", "firs", "state", "released_to_you", "decision", "rulings"} for x in d)
     assert {x["state"] for x in d} <= {"not_read", "under_review", "complete"}
 
     as_user(client, "u.vo")
@@ -157,7 +159,7 @@ def test_what_aavs_decided_is_for_validation_officers_and_honest_about_mode(clie
     run = next(p for p in client.get("/api/packages").get_json() if p["package_id"] == "PKG-2026-1110")["latest"]["run_id"]
     d = client.get(f"/api/runs/{run}/decisions").get_json()
     assert d["ai"] is False and d["compare"] is None          # a rules-only read never claims AI decisions
-    assert d["chosen"] > 0 and d["possible"] == d["claims"] * 5
+    assert d["chosen"] > 0 and d["possible"] == d["claims"] * 7          # seven sources (v2: transit, imagery)
     kinds = {e["kind"]: e.get("who") for e in client.get(f"/api/runs/{run}/trace").get_json()["events"]}
     assert kinds["check"] == "rules" and kinds["end"] == "human"
     as_user(client, "u.co")
@@ -187,3 +189,117 @@ def test_behaviour_notes_are_limited_and_never_scored(client):
     assert client.get("/api/assets/A-017/observations").status_code == 403
     as_user(client, "u.co22")                      # other compartment
     assert client.get("/api/assets/A-017/observations").status_code == 403
+
+
+def test_v2_command_decisions_follow_the_hold_rule(client):
+    # Chief of Station: no "go" while flags are open; postpone needs a reason; only the Chief decides meetings.
+    as_user(client, "u.vo")
+    pk = next(p for p in client.get("/api/packages").get_json() if p["package_id"] == "PKG-2026-1110")
+    as_user(client, "u.cos")
+    r = client.post("/api/packages/PKG-2026-1110/command", json={"kind": "meeting", "decision": "go", "note": ""})
+    assert r.status_code == 409 and "HOLD" in r.get_json()["error"]
+    assert client.post("/api/packages/PKG-2026-1110/command", json={"kind": "meeting", "decision": "postpone", "note": "x"}).status_code == 409
+    r = client.post("/api/packages/PKG-2026-1110/command", json={"kind": "meeting", "decision": "postpone", "note": "until the flags are ruled and countersigned"})
+    assert r.status_code == 200 and r.get_json()["label"] == "Postpone"
+    m = next(x for x in client.get("/api/next-meetings").get_json() if x["package_id"] == "PKG-2026-1110")
+    assert m["decision"]["decision"] == "postpone"
+    as_user(client, "u.vo")
+    assert client.post("/api/packages/PKG-2026-1110/command", json={"kind": "meeting", "decision": "postpone", "note": "a b c d e"}).status_code == 403
+    # CMO: cannot disseminate a report whose flags are unruled; can hold it.
+    as_user(client, "u.cmo")
+    assert client.post("/api/packages/PKG-2026-1110/command", json={"kind": "report", "decision": "disseminate"}).status_code == 409
+    assert client.post("/api/packages/PKG-2026-1110/command", json={"kind": "report", "decision": "hold"}).status_code == 200
+    assert pk
+
+
+def test_v2_new_sources_are_window_limited_and_audited():
+    from aavs import tools
+    claim = {"claim_id": "X", "asset_id": "A-017", "text": "took the tram", "window_start": "2026-11-10T17:00:00", "window_end": "2026-11-10T19:30:00"}
+    r = tools.run_check("RUN-T", "u.vo", claim, "transit_records", {"start": "2026-11-09T08:00:00", "end": "2026-11-09T09:00:00"}, "test")
+    assert r["status"] == "denied"                                                    # outside the claim window
+    r = tools.run_check("RUN-T", "u.vo", dict(claim, window_start=None), "transit_records", {}, "test")
+    assert r["status"] == "denied"                                                    # no window, no query
+    r = tools.run_check("RUN-T", "u.vo", claim, "imagery", {"site": "Karlovy Vary consulate"}, "")
+    assert r["status"] == "denied"                                                    # every check needs a reason (M2)
+
+
+def test_v2_ci_indicators_are_for_network_roles_and_never_label_a_source(client):
+    as_user(client, "u.vo")
+    d = client.get("/api/network/indicators").get_json()
+    assert sorted(d["assets"]) == ["A-017", "A-022"] and d["shared_stories"] >= 1
+    assert len(d["readings"]) == 3 and "never labels" in d["caveat"]
+    for a, rows in d["per_asset"].items():                       # counts only: no verdict or score per source
+        assert set(rows) >= {"after_press", "common_wording", "access_change", "phone_lapse"} and "score" not in rows
+    for u in ("u.co", "u.cmo"):
+        as_user(client, u)
+        assert client.get("/api/network/indicators").status_code == 403
+
+
+def test_v2_since_read_feeds_the_ruling_not_the_read(client):
+    from aavs import tools
+    from aavs.db import app_tx
+    as_user(client, "u.vo")
+    run = next(p for p in client.get("/api/packages").get_json() if p["package_id"] == "PKG-2026-1110")["latest"]["run_id"]
+    with app_tx() as c:
+        cl = c.execute("SELECT * FROM claims WHERE run_id=? AND text LIKE '%surveillance%' LIMIT 1", (run,)).fetchone()
+        before = c.execute("SELECT status, summary FROM findings WHERE claim_id=?", (cl["claim_id"],)).fetchone()
+    tools.run_check(f"ASK-{run}", "u.vo", cl, "ci_surveillance", {"asset_claimed_no_surveillance": True}, "officer question")
+    d = client.get(f"/api/runs/{run}/since-read").get_json()
+    assert cl["claim_id"] in d and d[cl["claim_id"]]["facts"]          # new evidence is reported for the ruling box
+    with app_tx() as c:
+        after = c.execute("SELECT status, summary FROM findings WHERE claim_id=?", (cl["claim_id"],)).fetchone()
+    assert after == before                                              # the read's finding is unchanged
+    as_user(client, "u.co")
+    assert client.get(f"/api/runs/{run}/since-read").status_code == 403
+
+
+def test_v2_cross_asset_comparison_respects_clearance():
+    from aavs import tools
+    from aavs.db import app_tx
+    with app_tx() as c:
+        cl = c.execute("SELECT c.* FROM claims c JOIN runs r ON r.run_id = c.run_id WHERE r.package_id = 'PKG-2026-1110' "
+                       "AND c.text LIKE '%consular section%' LIMIT 1").fetchone()
+    if not cl:
+        return
+    narrow = tools.run_check("RUN-T", "u.ci", cl, "cross_source", {"keywords": "consular section"}, "t")
+    assert not any(r["record_id"].startswith("PRAGUE-FIR") and "A-022" in (r.get("source_desc") or "") for r in narrow["records"])
+
+
+def test_agent_controls_answer_the_three_questions_and_keep_counts_from_field_roles(client):
+    """What the agent decides, what catches it, whose access it runs under. Counts only for audit-log roles (Guardrail 5)."""
+    as_user(client, "u.vo")
+    d = client.get("/api/agent-controls").get_json()
+    assert len(d["sources"]) == 7 and d["decides"] and d["never_decides"] and d["cannot_reach"]
+    assert d["runs_as"]["user_id"] == "u.vo" and d["runs_as"]["can_start"] is True
+    assert d["identity"]["mode"] == "offline" and "no AI" in d["identity"]["now"]
+    m = d["measured"]
+    assert m["basis"] == "rules_only" and m["reads"]["ai"] == 0          # a rules-only deployment never claims AI reads
+    assert m["possible_checks"] == m["claims"] * 7 and 0 < m["checks_chosen"] <= m["possible_checks"]
+    assert sum(b["queries"] for b in m["by_source"].values()) == m["checks_chosen"]
+    assert m["flags"]["raised"] == m["flags"]["ruled"] + m["flags"]["open"]
+    assert m["logged"]["queries"] >= m["logged"]["collection"] > 0          # every query is in the audit log, location as collection
+    blob = json.dumps(d).lower()
+    assert not any(w in blob for w in ("reliab", "fabricat", "double agent", "liar"))          # Guardrail 1: no label for an asset
+    as_user(client, "u.ci")                    # a one-compartment officer sees counts for that compartment only
+    n = client.get("/api/agent-controls").get_json()["measured"]
+    assert n["claims"] < m["claims"]
+    as_user(client, "u.cos")
+    assert client.get("/api/agent-controls").get_json()["measured"] is not None
+    for uid in ("u.co", "u.cmo"):                    # field roles get the fixed description, never query or flag counts
+        as_user(client, uid)
+        f = client.get("/api/agent-controls").get_json()
+        assert f["measured"] is None and len(f["sources"]) == 7 and f["runs_as"]["can_start"] is False
+    client.delete("/api/session")
+    assert client.get("/api/agent-controls").status_code == 401
+
+
+def test_audit_log_keeps_collection_acts_however_many_views_follow(client):
+    """Oversight counts must not fall as routine views pile up: the log is returned whole, never just its newest rows."""
+    from aavs import audit
+    as_user(client, "u.cos")
+    before = sum(1 for r in client.get("/api/audit").get_json() if r["action"].startswith("collection:"))
+    assert before > 0
+    for _ in range(1600):
+        audit.log("u.cos", "view_released", {}, asset_id="A-017")
+    after = sum(1 for r in client.get("/api/audit").get_json() if r["action"].startswith("collection:"))
+    assert after == before

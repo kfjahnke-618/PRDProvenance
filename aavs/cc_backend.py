@@ -4,10 +4,10 @@ Uses the Claude Agent SDK, which runs Claude Code headless and authenticates wit
 the account signed in via ``claude auth login``. Intended for personal development
 and the class demo; a deployment for other users would use an API key ("claude" mode).
 
-Same prompt, same five check tools, same packet guardrails as the API mode. The SDK
+Same prompt, same check tools, same packet guardrails as the API mode. The SDK
 session is locked down so the agent cannot do anything else:
   * ``tools=[]``             - no built-in tools: no shell, file access, web search or fetch;
-  * the only tools are our five read-only checks + submit_finding (an in-process MCP server);
+  * the only tools are our read-only checks + submit_finding (an in-process MCP server);
   * ``setting_sources=[]``   - the user's personal Claude settings, hooks and CLAUDE.md are not loaded;
   * ``strict_mcp_config``    - no other MCP servers;
   * ``permission_mode="dontAsk"`` - anything not pre-approved is denied rather than prompted.

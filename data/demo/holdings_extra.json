@@ -1,5 +1,5 @@
 {
- "_note": "PROTOTYPE demo overlay. ALL SYNTHETIC. Invented people, devices, pings, reports and articles. Neighbourhood-level coordinates only (3 decimals).",
+ "_note": "PROTOTYPE demo overlay. ALL SYNTHETIC. Invented people, devices, pings, reports and articles. Neighbourhood-level coordinates only (3 decimals). v2: transit card taps (TT-), Station imagery (IMG-), more TINDERBOX history (CI-072x, PR-062x, XS-0702). All synthetic.",
  "places": [
   {
    "place_id": "PL-HOLESOVICE",
@@ -22,6 +22,29 @@
    ],
    "lat": 50.083,
    "lon": 14.453
+  },
+  {
+   "place_id": "PL-KV-CONSULATE",
+   "name": "Russian consulate general, Karlovy Vary",
+   "aliases": [
+    "Karlovy Vary consulate",
+    "Karlovy Vary consulate general",
+    "Karlovy Vary"
+   ],
+   "lat": 50.2305,
+   "lon": 12.8711
+  },
+  {
+   "place_id": "PL-CZERNIN",
+   "name": "Czech foreign ministry, Czernin Palace",
+   "aliases": [
+    "foreign ministry",
+    "Czech foreign ministry",
+    "Czernin Palace",
+    "ministry entrance"
+   ],
+   "lat": 50.0889,
+   "lon": 14.3925
   }
  ],
  "location_pings": [
@@ -206,6 +229,24 @@
    "end": "2026-11-17T18:50:00",
    "location": "Letná Park",
    "observation": "Countersurveillance team observed an unidentified woman photographing the asset near the Letná Park metronome, then following on foot for about ten minutes."
+  },
+  {
+   "record_id": "CI-0721",
+   "asset_id": "A-022",
+   "date": "2026-10-02",
+   "start": "2026-10-02T18:05:00",
+   "end": "2026-10-02T19:35:00",
+   "location": "Holešovice Market to Karlín (on foot)",
+   "observation": "Countersurveillance team covered the asset's walk from Holešovice Market to Karlín. No surveillance indicators observed."
+  },
+  {
+   "record_id": "CI-0722",
+   "asset_id": "A-022",
+   "date": "2026-11-06",
+   "start": "2026-11-06T18:35:00",
+   "end": "2026-11-06T19:30:00",
+   "location": "Holešovice Market to Karlín (on foot)",
+   "observation": "Countersurveillance team covered the asset's walk to Karlín. No surveillance indicators observed."
   }
  ],
  "prior_reporting": [
@@ -288,6 +329,30 @@
    "doc_ref": "PRAGUE-OPS-2026-0118 line 10",
    "topic": "consular",
    "text": "Asset said mission staff rarely talk about the embassy's consular section and he hears nothing about it."
+  },
+  {
+   "record_id": "PR-0621",
+   "asset_id": "A-022",
+   "date": "2026-07-14",
+   "doc_ref": "OPS-2026-0714",
+   "topic": "routine",
+   "text": "Asset drives the trade mission director and parks mission vehicles at the Holešovice Market lot on evenings off."
+  },
+  {
+   "record_id": "PR-0622",
+   "asset_id": "A-022",
+   "date": "2026-08-20",
+   "doc_ref": "OPS-2026-0820",
+   "topic": "family",
+   "text": "Asset lives in Žižkov with a partner who works at a hotel; no plans to travel this year."
+  },
+  {
+   "record_id": "PR-0623",
+   "asset_id": "A-022",
+   "date": "2026-09-03",
+   "doc_ref": "OPS-2026-0903",
+   "topic": "devices",
+   "text": "Asset says he usually leaves his personal phone in the mission vehicle when he walks to meetings."
   }
  ],
  "press_articles": [
@@ -329,6 +394,180 @@
    "topic": "security inquiry",
    "text": "Mission staff say the embassy security officer spent last Friday questioning consular employees one by one about missing documents.",
    "sub_source": "trade mission colleague"
+  },
+  {
+   "record_id": "XS-0702",
+   "source_id": "LIAISON-CZ",
+   "source_desc": "Czech liaison service",
+   "date": "2026-11-09",
+   "report_ref": "LIA-2026-1109",
+   "topic": "expulsions",
+   "text": "The Czech foreign ministry has drafted expulsion orders for three Russian diplomats, to be served around the middle of November.",
+   "sub_source": "Czech MFA official"
+  }
+ ],
+ "transit_taps": [
+  {
+   "record_id": "TT-8101",
+   "asset_id": "A-017",
+   "card_id": "LC-017",
+   "ts": "2026-09-15T17:50:00",
+   "stop": "Hradčanská",
+   "line": "tram 1",
+   "lat": 50.0975,
+   "lon": 14.403
+  },
+  {
+   "record_id": "TT-8111",
+   "asset_id": "A-017",
+   "card_id": "LC-017",
+   "ts": "2026-10-13T17:48:00",
+   "stop": "Hradčanská",
+   "line": "tram 1",
+   "lat": 50.0975,
+   "lon": 14.403
+  },
+  {
+   "record_id": "TT-8112",
+   "asset_id": "A-017",
+   "card_id": "LC-017",
+   "ts": "2026-10-13T18:41:00",
+   "stop": "Můstek",
+   "line": "metro A",
+   "lat": 50.0838,
+   "lon": 14.424
+  },
+  {
+   "record_id": "TT-8121",
+   "asset_id": "A-017",
+   "card_id": "LC-017",
+   "ts": "2026-10-27T17:31:00",
+   "stop": "Hradčanská",
+   "line": "tram 2",
+   "lat": 50.0975,
+   "lon": 14.403
+  },
+  {
+   "record_id": "TT-8122",
+   "asset_id": "A-017",
+   "card_id": "LC-017",
+   "ts": "2026-10-27T18:44:00",
+   "stop": "Vyšehrad",
+   "line": "tram 7",
+   "lat": 50.0645,
+   "lon": 14.418
+  },
+  {
+   "record_id": "TT-8131",
+   "asset_id": "A-017",
+   "card_id": "LC-017",
+   "ts": "2026-11-10T17:28:00",
+   "stop": "Hradčanská",
+   "line": "tram 2",
+   "lat": 50.0975,
+   "lon": 14.403
+  },
+  {
+   "record_id": "TT-8132",
+   "asset_id": "A-017",
+   "card_id": "LC-017",
+   "ts": "2026-11-10T18:52:00",
+   "stop": "Vyšehrad",
+   "line": "metro C",
+   "lat": 50.0645,
+   "lon": 14.418
+  },
+  {
+   "record_id": "TT-8141",
+   "asset_id": "A-017",
+   "card_id": "LC-017",
+   "ts": "2026-11-17T18:58:00",
+   "stop": "Letenské náměstí (Letná)",
+   "line": "tram 22",
+   "lat": 50.0995,
+   "lon": 14.4245
+  }
+ ],
+ "imagery": [
+  {
+   "record_id": "IMG-0801",
+   "date": "2026-09-25",
+   "ts": "2026-09-25T18:40:00",
+   "site": "Embassy of the Russian Federation (Pod Kaštany)",
+   "lat": 50.0997,
+   "lon": 14.4045,
+   "sensor": "Station fixed camera",
+   "observation": "About forty guests in business dress arriving by car for an evening reception at the embassy; several cars with Czech company plates."
+  },
+  {
+   "record_id": "IMG-0802",
+   "date": "2026-10-02",
+   "ts": "2026-10-02T17:58:00",
+   "site": "Holešovice Market parking",
+   "lat": 50.099,
+   "lon": 14.444,
+   "sensor": "Station fixed camera",
+   "observation": "Vehicle registered to the Russian trade mission parked; the driver locked it and left on foot toward Karlín."
+  },
+  {
+   "record_id": "IMG-0803",
+   "date": "2026-10-12",
+   "ts": "2026-10-12T10:15:00",
+   "site": "Russian consulate general, Karlovy Vary",
+   "lat": 50.2305,
+   "lon": 12.8711,
+   "sensor": "Commercial satellite image (synthetic)",
+   "observation": "Two vans with Prague diplomatic plates at the consulate's rear entrance; staff unloading sealed crates, consistent with an archive or records move."
+  },
+  {
+   "record_id": "IMG-0804",
+   "date": "2026-10-20",
+   "ts": "2026-10-20T11:05:00",
+   "site": "Czech foreign ministry, Czernin Palace",
+   "lat": 50.0889,
+   "lon": 14.3925,
+   "sensor": "Liaison camera image shared with the Station",
+   "observation": "Two men in a car registered to the Russian embassy photographing the ministry entrance for about ten minutes."
+  },
+  {
+   "record_id": "IMG-0805",
+   "date": "2026-10-23",
+   "ts": "2026-10-23T18:47:00",
+   "site": "Holešovice Market parking",
+   "lat": 50.099,
+   "lon": 14.444,
+   "sensor": "Station fixed camera",
+   "observation": "Russian trade mission vehicle parked at 18:47; the driver left on foot toward Karlín."
+  },
+  {
+   "record_id": "IMG-0806",
+   "date": "2026-11-06",
+   "ts": "2026-11-06T18:33:00",
+   "site": "Holešovice Market parking",
+   "lat": 50.099,
+   "lon": 14.444,
+   "sensor": "Station fixed camera",
+   "observation": "Russian trade mission vehicle parked at 18:33; the driver left on foot toward Karlín."
+  },
+  {
+   "record_id": "IMG-0807",
+   "date": "2026-11-07",
+   "ts": "2026-11-07T19:10:00",
+   "site": "Embassy of the Russian Federation (Pod Kaštany)",
+   "lat": 50.0997,
+   "lon": 14.4045,
+   "sensor": "Station fixed camera",
+   "observation": "Small evening event at the embassy: about a dozen cars, none with Czech government plates."
+  },
+  {
+   "record_id": "IMG-0808",
+   "date": "2026-11-13",
+   "ts": "2026-11-13T10:30:00",
+   "site": "Embassy of the Russian Federation (Pod Kaštany)",
+   "lat": 50.0997,
+   "lon": 14.4045,
+   "sensor": "Station fixed camera",
+   "observation": "Security staff escorting consular employees one at a time between the consular annex and the main building throughout the morning."
   }
  ]
 }

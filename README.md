@@ -5,7 +5,7 @@ observations are invented; only the Prague street locations are real. The map's 
 satellite) are public reference geography; every ping and place plotted on them comes from the synthetic data.
 
 AAVS takes an asset meeting package (Ops Cable + FIRs), extracts discrete claims, lets a Claude planning agent
-choose read-only checks claim by claim across five sources, and compiles a line-traceable **evidence packet**
+choose read-only checks claim by claim across seven sources, and compiles a line-traceable **evidence packet**
 for an independent validation officer, who rules on every finding with a written rationale. It never scores or
 labels the asset.
 
@@ -39,6 +39,11 @@ python3.12 -m venv .venv
 Then open **http://127.0.0.1:5051**. **Every time after that:** `cd PRDProvenance && .venv/bin/python -m aavs.web.app --port 5051`.
 Run `./scripts/reset_demo.sh` again whenever you want the demo back to its clean starting state
 (`./scripts/reset_demo.sh --rules` rebuilds it with fast rules-only reads instead).
+
+**For the class demo, use `./scripts/reset_demo.sh --with-sample`.** The 17 Nov meeting is then already filed and read by
+Claude (recorded with this version), so the demo never waits 3 minutes: press **Replay the scan** on the 17 Nov package to
+play back the real recorded read in about 15 seconds. Every screen shows a "BACKUP DEMO STATE" banner saying when it was
+recorded, so nobody mistakes it for a live read. Click **Demo tips** (bottom right) for the step-by-step walkthrough.
 
 **To try the full flow live:** sign in as the Case Officer and upload the two files in `data/demo/sample_upload/`
 (asset A-017, meeting date 17 Nov 2026), then as the Validation / CI Officer click **Run AAVS** (needs a Claude
@@ -84,29 +89,45 @@ python -m aavs.web.app             # web UI on http://127.0.0.1:5050
 pytest -q                          # acceptance (M1–M10), guardrail and agent tests; no API key needed
 ```
 
-### The web app: a four-step workflow
+### The web app: three steps per meeting package
 
 The home screen lists meeting packages, each showing which step it is on and its next action. Opening a package
 walks the validation officer through:
 
-1. **Intake** – the Ops Cable and FIRs as filed, read-only, every line numbered.
-2. **Agent read** – live progress while the agent works, then a summary of what came back by status.
-3. **Review** – one claim at a time: what the asset said, then what the records show (with a map for phone
-   pings). The agent's own reading and its choice of checks are collapsed until asked for. Record a ruling with a
-   written reason and the app moves to the next open flag.
-4. **Release** – decide who sees each ruling (Case Officer, CMO, Chief of Station). Releasing never changes the
+1. **Intake** – the Ops Cable and FIRs as filed, read-only, every line numbered, with a tag under each line for
+   the claim AAVS made of it.
+2. **AAVS findings** – one page for the whole read. A verdict bar (conflict / concern / supported / can't be
+   verified) that filters the list; the big picture across claims; **the meeting on the clock** (every timed
+   record AAVS pulled, against the window the asset's account covers, with a map one click away); then every
+   claim as a row: verdict, evidence strength, key evidence, AAVS's rule-based recommendation and **Accept**
+   (a drafted reason the officer edits and records). Chips on each row say what is behind it (map, timeline,
+   records, innocent explanations, how AAVS checked, Ask AAVS) and open the row at that section. "Open this claim
+   on its own page" gives the source document, every record and every citation. **Replay the scan** plays the
+   saved work log; "How AAVS worked" lists its decisions, every query and the coverage grid.
+3. **Release** – decide who sees each ruling (Case Officer, CMO, Chief of Station). Releasing never changes the
    ruling; unverified claims are listed and stay marked unchecked.
 
-Case Officers and the CMO see only rulings released to them; the Chief of Station also gets the network view and
-audit log. Light and dark mode follow the system; it works at phone width; a reload returns to the same step.
+The **Chief of Station** decides each next meeting (Go stays locked while any of the asset's flags are open or a
+dismissal awaits second review); each decision shows the asset's meetings in order with their rulings, and tiles
+lead to the network view, the audit log and agent controls. The **CMO** decides each report. **Case Officers** see
+their asset's background, their filed documents and the rulings released to them, never location or CI records.
+A reload returns to the same step.
 
-Keyboard in Review: `j`/`k` next/previous claim · `1` `2` `3` confirm/dismiss/more validation · `r` write the
-reason · `⌘↵` record and move on · `o` open the source document.
+### Agent controls: three questions about the AI
+
+**Agent controls** (a tab for every role, and the "AAVS agent · read-only" chip in the status bar) answers, on
+screen: (1) what the agent decides, and the five decisions that stay with named officers; (2) what catches it when
+it is confidently wrong: two layers of code and three of people, with this deployment's counts, and what those
+layers do not catch (RT-8, RT-11); (3) whose access a read runs under (the officer who starts it; the audit log
+shows AAVS's queries under that officer's name), which model identity did the reading (a personal Claude Code
+login is called out as development-only), the seven read-only sources with their limits, and what the agent
+cannot reach. The fixed text describes the code (`aavs/agent_card.py`); every number is counted from the app's own
+tables. Case officers and the CMO see the description without query or flag counts.
 
 ### Claude without an API key (your Claude Code login)
 
 Sign the Claude Code CLI into your Claude account once, then run in `claude_code` mode. AAVS drives Claude
-through the Claude Agent SDK with every built-in tool switched off: the agent's only tools are the five read-only
+through the Claude Agent SDK with every built-in tool switched off: the agent's only tools are the seven read-only
 checks and `submit_finding`, and your personal Claude settings are not loaded. Usage counts against your Claude
 plan. This is for personal development and the class demo; a deployment for other users needs an API key.
 
@@ -199,6 +220,9 @@ evidence traceability (100%), unchecked claims reported as unchecked (100%), and
 | 7 | Location queries limited to asset devices and claim window; never CO devices | `tools._location` window / device checks; pulls logged as `collection:location_query` |
 | 8 | Chief of Station accountable | COS role sees audit log and released summaries |
 
+All eight, and the agent's own limits, are summarised with live counts on the **Agent controls** page
+(`/api/agent-controls`, `aavs/agent_card.py`).
+
 Other PRD requirements: model never raises a flag on its own (flags rest on tool records or deterministic tool
 signals); retrieved content is passed to Claude as data; failed sources leave claims unchecked; dual-use limit:
 only assets already on the Station roster can be processed, attempts on other names are logged.
@@ -206,7 +230,7 @@ only assets already on the Station roster can be processed, attempts on other na
 ## Layout
 
 ```
-aavs/config.py      settings          aavs/tools.py     five read-only checks + signals
+aavs/config.py      settings          aavs/tools.py     seven read-only checks + signals
 aavs/db.py          SQLite schemas    aavs/agent.py     Claude planner + offline planner
 aavs/ingest.py      documents/lines   aavs/packet.py    finding guardrails + packet assembly
 aavs/extract.py     claim extraction  aavs/review.py    dispositions + controlled release

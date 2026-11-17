@@ -56,6 +56,8 @@ ALTERNATIVES = {
                                 "A hostile service may have leaked it to the press to make the asset look copied (PRD 8)."],
     "names_differ": ["The press may have the names wrong, or the list may have changed after the asset heard it."],
     "possible_common_sourcing": ["Both sources may have heard the same genuine rumor inside the embassy."],
+    "card_used_elsewhere": ["Someone else may have used the asset's transit card.", "The asset may have misremembered the stop."],
+    "imagery_shows_no_activity": ["The activity may have happened outside the imagery's time or field of view."],
 }
 CHECK_ALTERNATIVES = {
     "prior_reporting": ["The asset's position may really have changed (a promotion is plausible); confirm through another source.",
@@ -95,6 +97,10 @@ def cite(e):
         return f"Asset's prior report {r.get('record_id')}, {r.get('doc_ref')}, dated {r.get('date')}. Station holdings."
     if k == "cross_source":
         return f"{r.get('source_desc') or r.get('source_id')}, report {r.get('report_ref')} ({r.get('record_id')}), dated {r.get('date')}. Station or liaison holdings."
+    if k == "transit_records":
+        return f"Transit card record {r.get('record_id')} (synthetic): card {r.get('card_id')}, {str(r.get('ts', ''))[:16].replace('T', ' ')}, {r.get('stop')}, line {r.get('line')}. Obtained by a query inside the claim window; logged as a collection act."
+    if k == "imagery":
+        return f"Station imagery {r.get('record_id')} (synthetic), {r.get('sensor')}, {r.get('date')} {str(r.get('ts') or '')[11:16]}, {r.get('site')}. Station holdings."
     if k == "open_source":
         return f"{r.get('outlet')}, \u201c{r.get('title')}\u201d, published {r.get('published') or 'undated'}, {r.get('url') or ''}. Open source."
     return f"Record {e.get('record_id')} ({k})."
@@ -202,6 +208,8 @@ def load_packet(run_id: str) -> dict:
         findings = {f["claim_id"]: f for f in c.execute("SELECT * FROM findings WHERE run_id=?", (run_id,)).fetchall()}
         disp = c.execute("SELECT * FROM dispositions WHERE finding_id IN (SELECT finding_id FROM findings WHERE run_id=?) "
                          "ORDER BY disposition_id", (run_id,)).fetchall()
+        # v2 transparency: each query's inputs and the tool's own mechanical comparisons (signals), for "Show the analysis".
+        cres = {r["result_id"]: r for r in c.execute("SELECT result_id, params, signals, created_at FROM check_results WHERE run_id=?", (run_id,)).fetchall()}
     latest = {}
     for d in disp:
         d["release_to"] = json.loads(d["release_to"])
@@ -217,6 +225,12 @@ def load_packet(run_id: str) -> dict:
             f["sources_cited"] = [{"n": i + 1, "record_id": e["record_id"], "check": e["check"], "reference": cite(e)}
                                   for i, e in enumerate(x for x in f["evidence"] if not (x["record_id"] in seen or seen.add(x["record_id"])))]
             f["dispositions"] = latest.get(f["finding_id"], [])
+            for ch in (f["checks_selected"] or {}).get("checks", []) if isinstance(f["checks_selected"], dict) else []:
+                r = cres.get(ch.get("result_id"))
+                if r:
+                    ch["params"] = json.loads(r["params"] or "{}")
+                    ch["signals"] = [{k: sg.get(k) for k in ("type", "severity", "text", "record_ids")} for sg in json.loads(r["signals"] or "[]")]
+                    ch["at"] = r["created_at"]
         cl["places"] = json.loads(cl["places"] or "[]")
         items.append({"claim": cl, "finding": f})
     order = {"DISCREPANCY": 0, "SIGNIFICANT_MATCH": 1, "NEEDS_CLARIFICATION": 2, "UNCHECKED": 3, "CORROBORATED": 4}

@@ -97,7 +97,16 @@ def _package(package_id):
 @app.route("/")
 @app.route("/login")
 def workspace():
-    return render_template("workspace.html")
+    # Each page load names the current version of the CSS/JS, so a plain reload always picks up changes (no hard refresh).
+    import os
+    def asset_v(name):
+        try:
+            return int(os.path.getmtime(os.path.join(app.static_folder, name)))
+        except OSError:
+            return 0
+    resp = app.make_response(render_template("workspace.html", asset_v=asset_v))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 # ------------------------------------------------------------------ session
@@ -109,9 +118,25 @@ def api_users():
 def _demo_state():
     """PROTOTYPE: when a saved backup state is loaded (reset_demo.sh --with-sample), say so on every screen."""
     try:
-        return json.loads((config.INSTANCE_DIR / "demo_state.json").read_text())
+        ds = json.loads((config.INSTANCE_DIR / "demo_state.json").read_text())
     except (OSError, ValueError):
         return None
+    # If a live read of the sample has been run since, say that instead: the banner must never call a live read "recorded".
+    pkg = ds.get("package_id") or "PKG-2026-1118"
+    with app_tx() as c:
+        runs = c.execute("SELECT run_id, status, started_at FROM runs WHERE package_id=? AND mode IN ('claude', 'claude_code') "
+                         "ORDER BY started_at", (pkg,)).fetchall()
+    if len(runs) > 1:
+        last = runs[-1]
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+        try:
+            t = datetime.fromisoformat(last["started_at"][:19]).replace(tzinfo=timezone.utc).astimezone(ZoneInfo("America/New_York"))
+            when = t.strftime("%-I:%M %p ET").replace("AM", "am").replace("PM", "pm")
+        except ValueError:
+            when = "just now"
+        ds = dict(ds, live=True, short=f"17 Nov read {'running live' if last['status'] == 'running' else 'run live'} with Claude at {when} · other reads saved earlier")
+    return ds
 
 
 @app.get("/api/session")
@@ -324,6 +349,27 @@ def api_run_decisions(user, run_id):
     return jsonify(d)
 
 
+@app.get("/api/runs/<run_id>/picture")
+@api
+def api_run_picture(user, run_id):
+    """PROTOTYPE (v2) - the big picture across claims. Packet roles only."""
+    from ..synthesis import latest
+    with app_tx() as c:
+        r = c.execute("SELECT p.asset_id FROM runs r JOIN packages p ON p.package_id=r.package_id WHERE r.run_id=?", (run_id,)).fetchone()
+    if not r:
+        return jsonify({"error": "not found"}), 404
+    access.require(user, "view_packet", r["asset_id"])
+    return jsonify(latest(run_id))
+
+
+@app.get("/api/runs/<run_id>/since-read")
+@api
+def api_since_read(user, run_id):
+    """PROTOTYPE (v2) - evidence found after the read (Ask AAVS checks), per claim, for the ruling box."""
+    from ..ask import since_read
+    return jsonify(since_read(user, run_id))
+
+
 @app.get("/api/runs/<run_id>/trace")
 @api
 def api_run_trace(user, run_id):
@@ -445,6 +491,15 @@ def api_my_assets(user):
     with holdings_conn_readonly() as h:
         rows = h.execute(f"SELECT asset_id, cryptonym, cover_position, station, recruited FROM assets "
                          f"WHERE asset_id IN ({','.join('?' * len(comps))}) ORDER BY asset_id", comps).fetchall()
+    # v2: the case officer handles the asset, so they hold its file (background, family, routine). Still no records.
+    if user["role"] in ("case_officer", "validation_officer", "chief_of_station"):
+        from ..asset_files import asset_file
+        for r in rows:
+            f = asset_file(r["asset_id"])
+            if f and user["role"] == "case_officer":      # the Station's own CI watch points stay with validation
+                f.pop("watch_points", None)
+                f.pop("testing", None)
+            r["file"] = f
     return jsonify(rows)
 
 
@@ -464,6 +519,8 @@ def api_sources_catalog(user):
             "prior_reporting": {"records": n("prior_reporting"), "span": span("prior_reporting", "date")},
             "cross_source": {"records": n("cross_source_reporting"), "span": span("cross_source_reporting", "date")},
             "ci_surveillance": {"records": n("ci_surveillance"), "span": span("ci_surveillance", "date")},
+            "transit_records": {"records": n("transit_taps"), "span": span("transit_taps", "ts")},
+            "imagery": {"records": n("imagery"), "span": span("imagery", "date")},
         }
     with app_tx() as c:
         for k in out:
@@ -485,6 +542,18 @@ def api_next_meetings(user):
     return jsonify(next_meetings(user))
 
 
+@app.post("/api/packages/<package_id>/command")
+@api
+def api_command_decision(user, package_id):
+    """PROTOTYPE (v2) - Chief of Station meeting decision / CMO dissemination decision."""
+    from ..command import Refused, decide
+    b = request.get_json(force=True, silent=True) or {}
+    try:
+        return jsonify(decide(user, b.get("kind"), package_id, b.get("decision"), b.get("note")))
+    except Refused as e:
+        return jsonify({"error": str(e)}), 409
+
+
 @app.get("/api/my-reporting")
 @api
 def api_my_reporting(user):
@@ -497,6 +566,14 @@ def api_my_reporting(user):
 def api_dissemination(user):
     from ..oversight import dissemination
     return jsonify(dissemination(user))
+
+
+@app.get("/api/agent-controls")
+@api
+def api_agent_controls(user):
+    """PROTOTYPE - what the agent decides, what catches it, whose access it runs under. Counts only for audit-log roles."""
+    from ..agent_card import agent_card
+    return jsonify(agent_card(user))
 
 
 @app.get("/api/standards")
@@ -518,6 +595,14 @@ def api_released(user):
     return jsonify(released_for(user))
 
 
+@app.get("/api/network/indicators")
+@api
+def api_ci_indicators(user):
+    """PROTOTYPE (v2) - counterintelligence indicators across the two sources. Network roles only."""
+    from ..ci_indicators import indicators
+    return app.response_class(json.dumps(indicators(user), default=str, ensure_ascii=False), mimetype="application/json")
+
+
 @app.get("/api/network")
 @api
 def api_network(user):
@@ -536,7 +621,9 @@ def api_source(user, source_id):
 @api
 def api_audit(user):
     access.require(user, "view_audit")
-    rows = [r for r in audit.entries(1500) if r["asset_id"] is None or r["asset_id"] in user["compartments"]]
+    # The whole log, not the newest 1,500 rows: page views alone pushed the reads' location pulls out of the window,
+    # and the oversight counts (location pulls, refusals) then dropped to zero.
+    rows = [r for r in audit.entries(100000) if r["asset_id"] is None or r["asset_id"] in user["compartments"]]
     # PROTOTYPE: add readable names and package links so the log can be shown in plain language.
     with app_tx() as c:
         users = {u["user_id"]: u for u in c.execute("SELECT user_id, name, role FROM users").fetchall()}
