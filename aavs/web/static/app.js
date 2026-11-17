@@ -1481,12 +1481,13 @@ const lastSeen = () => { try { return localStorage.getItem(seenKey()) || weekAgo
 function notifications() {
   const me = meId(), out = [];
   if (!can("view_packet")) (S.released || []).forEach((r) => out.push({ at: r.decided_at, icon: "file", tone: r.status === "DISCREPANCY" ? "disc" : "",
-    title: `New ruling: ${DECISION_SHORT[r.decision]}`, text: r.claim_text, go: isField() ? `data-act="jump" data-to="fb-need"` : `data-view="released"` }));
+    fid: r.finding_id, title: `New ruling: ${DECISION_SHORT[r.decision]}`, text: r.claim_text, go: isField() ? `data-act="jump" data-to="fb-need"` : `data-view="released"` }));
   (S.threads || []).forEach((t) => t.messages.forEach((m) => {
     if (m.author === me) return;
     const who = persona(userById(m.author)).title;
-    if (m.kind === "message") out.push({ at: m.created_at, icon: "chat", title: `${who} wrote`, text: m.body, go: `data-view="followups"` });
-    else out.push({ at: m.created_at, icon: "check", title: `${who} ${m.kind === "resolved" ? "resolved a thread" : "reopened a thread"}`, text: t.claim_text || t.subject_id, go: `data-view="followups"` });
+    const fid = t.subject_type === "finding" ? t.subject_id : null;
+    if (m.kind === "message") out.push({ at: m.created_at, icon: "chat", fid, title: `${who} wrote`, text: m.body, go: `data-view="followups"` });
+    else out.push({ at: m.created_at, icon: "check", fid, title: `${who} ${m.kind === "resolved" ? "resolved a thread" : "reopened a thread"}`, text: t.claim_text || t.subject_id, go: `data-view="followups"` });
   }));
   const seen = lastSeen();
   out.forEach((n) => (n.unread = String(n.at) > seen));
@@ -2342,6 +2343,10 @@ document.addEventListener("click", async (e) => {
       catch (err) { return toast(err.message, true); }
       S._keepScroll = true; return renderMain(); }
     case "fufilter": S.fuFilter = t.dataset.k; S.fuFocus = null; return renderMain();
+    case "cofocus": { const el = document.getElementById(`fb-${t.dataset.fid}`); if (!el) return go("followups");
+      document.querySelectorAll(".cfd-r[open]").forEach((d) => { if (d !== el) d.open = false; });
+      if (el.tagName === "DETAILS") el.open = true;
+      el.scrollIntoView({ behavior: "smooth", block: "center" }); el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); return; }
     case "fuopen": S.fuFocus = { type: t.dataset.st, id: t.dataset.sid, label: t.dataset.label || "", asset: t.dataset.asset || "" }; S.fuFilter = "all";
       await go("followups"); { const el = $(".fthread.focused"); el?.scrollIntoView({ block: "center" }); el?.querySelector("textarea")?.focus({ preventScroll: true }); } return;
     case "fupkg": await go("followups"); if ($("#fuNewPkg")) { $("#fuNewPkg").value = t.dataset.sid; $("#fuNewBody").focus(); } return;
@@ -4055,7 +4060,7 @@ function coReplyState(r) {
 function coNotesBoard() {
   const ns = notifications(), unread = ns.filter((n) => n.unread).length;
   return `<div class="card co-notes"><div class="co-notes-h"><b>${ic("bell")} Notifications</b>${unread ? `<span class="co-badge">${unread} new</span>` : `<span class="faint">all read</span>`}</div>
-    ${ns.length ? `<div class="co-notes-l">${ns.slice(0, 7).map((n) => `<button class="co-note-i ${n.unread ? "unread" : ""} ${n.tone || ""}" ${n.go}><span class="co-note-ic">${ic(n.icon || "info")}</span>
+    ${ns.length ? `<div class="co-notes-l">${ns.slice(0, 7).map((n) => `<button class="co-note-i ${n.unread ? "unread" : ""} ${n.tone || ""}" ${n.fid ? `data-act="cofocus" data-fid="${h(n.fid)}"` : n.go}><span class="co-note-ic">${ic(n.icon || "info")}</span>
       <span class="co-note-t"><b>${h(n.title)}</b><span>${h(n.text || "")}</span></span><span class="co-note-d">${h(fmtDate(n.at))}</span></button>`).join("")}</div>` : `<p class="hint">Nothing yet. Rulings and messages from the station appear here.</p>`}
     <button class="linkbtn" data-view="followups">All conversations ${ic("right")}</button></div>`;
 }
@@ -4077,14 +4082,14 @@ function coFeedbackParts() {
   const src = (r) => /fir/i.test(r.filename || r.doc_ref || "") ? "FIR" : "Ops cable";
   const btn = (r, st) => st === "none" ? "" : `<button class="btn sm ${st === "you" ? "primary" : ""}" data-act="fuopen" data-st="finding" data-sid="${h(r.finding_id)}" data-label="${h(r.claim_text)}" data-asset="${h(r.asset_id)}">${ic("chat")} ${st === "you" ? "Reply to the station" : "Open the conversation"}</button>`;
   const full = (r) => { const [st, stt] = coReplyState(r);
-    return `<div class="cfb-r d-${r.decision}">
+    return `<div class="cfb-r d-${r.decision}" id="fb-${h(r.finding_id)}">
       <div class="cfb-said"><span class="cfb-k">Meeting ${h(fmtDate(meet(r)))} · your asset said · ${h(src(r))} ${h(r.doc_ref || "")}${r.line_no ? `, line ${r.line_no}` : ""}</span><p class="cfb-q">“${h(r.claim_text)}”</p></div>
       <div class="cfb-stat"><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="cfb-mean">${h(mean(r))}</span><span class="cfb-st s-${st}">${h(stt)}</span></div>
       <div class="cfb-why"><span>Station's reason</span><p>${h(r.rationale)}</p></div>
       <div class="cfb-do"><span>What to do</span><p>${h(coDo(r))}</p></div>
       <div class="cfb-reply">${btn(r, st)}</div></div>`; };
   const line = (r) => { const [st, stt] = coReplyState(r);
-    return `<details class="cfd-r d-${r.decision}"><summary><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="cfd-q">“${h(r.claim_text)}”</span><span class="cfd-m">${h(fmtDate(meet(r)))}</span><span class="cfb-st s-${st}">${h(stt)}</span>${ic("down")}</summary>
+    return `<details class="cfd-r d-${r.decision}" id="fb-${h(r.finding_id)}"><summary><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="cfd-q">“${h(r.claim_text)}”</span><span class="cfd-m">${h(fmtDate(meet(r)))}</span><span class="cfb-st s-${st}">${h(stt)}</span>${ic("down")}</summary>
       <div class="cfd-b"><div class="cfb-why"><span>Station's reason</span><p>${h(r.rationale)}</p></div><div class="cfb-do"><span>What to do</span><p>${h(coDo(r))}</p></div><div class="cfb-reply">${btn(r, st)}</div></div></details>`; };
   const byDate = (a, b) => String(meet(b)).localeCompare(String(meet(a))) || String(b.decided_at).localeCompare(String(a.decided_at));
   const open = rel.filter((r) => ["you", "sent"].includes(coReplyState(r)[0])).sort((a, b) => (coReplyState(a)[0] === "you" ? 0 : 1) - (coReplyState(b)[0] === "you" ? 0 : 1) || byDate(a, b));
