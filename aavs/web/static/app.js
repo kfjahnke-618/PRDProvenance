@@ -1567,16 +1567,13 @@ function fieldHome() {
   const fb = rel.slice().sort((a, b) => String(b.decided_at).localeCompare(String(a.decided_at))).map((r) => `<details class="card fb fb-line"><summary><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="fb-claim">${h(r.claim_text)}</span><span class="faint small">${h(fmtDate(r.decided_at))}</span>${threadFor("finding", r.finding_id) ? `<span class="fb-t">${ic("chat")}</span>` : ""}${ic("down")}</summary>
       <div class="fb-b"><p class="fb-why">${PM}<b>Station's reasoning:</b> “${h(r.rationale)}”</p>
       ${threadPreview("finding", r.finding_id, { title: "Your response", label: r.claim_text, asset: r.asset_id, empty: "Add context, confirm you will re-debrief, or ask the station a question." })}</div></details>`).join("");
-  const pend = pendingFiling().length, fbk = coFeedbackParts();
+  const fbk = coFeedbackParts(), ns = nextStep();
   return `<div class="page co-home">${whoBar()}
-    ${coOverview()}
-    ${pend ? nextStep() : ""}
-    <div class="co-grid"><div class="co-main">${fbk.need}</div><aside class="co-side" id="as-co">${assetStrip()}</aside></div>
+    ${assetStrip()}
+    <div class="co-top"><div class="co-top-l">${ns}${coReportingPanel()}</div>${coNotesBoard()}</div>
+    ${fbk.need}
     ${homeRoutes()}
     ${fbk.done}
-    <details class="more-fold home-more"><summary>${ic("down")} More: your reporting record and the asset file</summary>
-    ${coReportingPanel()}
-    ${(S.myAssets || []).filter((a) => a.file).map((a) => assetFileCard({ file: { ...a.file, watch_points: null, testing: null } }).replace('<details class="card afile" open>', `<details class="card afile"><!-- ${h(a.asset_id)} -->`).replace("Asset file</b>", `Asset file · ${h(a.cryptonym || a.asset_id)}</b>`)).join("")}</details>
   </div>`;
 }
 
@@ -4055,6 +4052,13 @@ function coReplyState(r) {
   if (t.status !== "open") return ["done", "Resolved"];
   return t.waiting_on === "field" ? ["you", "The station is waiting for your reply"] : ["sent", "You replied · waiting for the station"];
 }
+function coNotesBoard() {
+  const ns = notifications(), unread = ns.filter((n) => n.unread).length;
+  return `<div class="card co-notes"><div class="co-notes-h"><b>${ic("bell")} Notifications</b>${unread ? `<span class="co-badge">${unread} new</span>` : `<span class="faint">all read</span>`}</div>
+    ${ns.length ? `<div class="co-notes-l">${ns.slice(0, 7).map((n) => `<button class="co-note-i ${n.unread ? "unread" : ""} ${n.tone || ""}" ${n.go}><span class="co-note-ic">${ic(n.icon || "info")}</span>
+      <span class="co-note-t"><b>${h(n.title)}</b><span>${h(n.text || "")}</span></span><span class="co-note-d">${h(fmtDate(n.at))}</span></button>`).join("")}</div>` : `<p class="hint">Nothing yet. Rulings and messages from the station appear here.</p>`}
+    <button class="linkbtn" data-view="followups">All conversations ${ic("right")}</button></div>`;
+}
 function coOverview() {
   const rel = S.released || [], st = rel.map((r) => coReplyState(r)[0]);
   const need = st.filter((x) => x === "you").length, sent = st.filter((x) => x === "sent").length, done = rel.length - need - sent, B = BRIEF_ASSETS[myComps()[0]] || {};
@@ -4473,6 +4477,11 @@ function watchAct(act, t) {
   if (act === "upstep") upStep(t.closest(".up-tk"), +t.dataset.d);
 }
 
+// Places the case officer already knows from their own file and cables (not Station location records).
+const CO_PLACES = {
+  "A-017": [{ n: "Home · Na Hutích (Dejvice)", lat: 50.1003, lon: 14.3968, c: "#a78bfa", d: "left" }, { n: "Work · Russian embassy", lat: 50.0997, lon: 14.4045, c: "#94a3b8", d: "right" }, { n: "Meetings · safe house SH-VINOHRADY", lat: 50.0772, lon: 14.4425, c: "#f59e0b", d: "left" }],
+  "A-022": [{ n: "Home · Žižkov", lat: 50.083, lon: 14.453, c: "#a78bfa", d: "bottom" }, { n: "Parks at · Holešovice Market", lat: 50.099, lon: 14.444, c: "#94a3b8" }, { n: "Meetings · Karlín", lat: 50.0925, lon: 14.45, c: "#f59e0b" }],
+};
 async function profileModal(aid) {
   if (!S.myAssets) await loadMyAssets();
   const B = BRIEF_ASSETS[aid] || {}, r = (S.myAssets || []).find((x) => x.asset_id === aid) || {}, f = r.file || {}, st = assetStatus(aid);
@@ -4495,7 +4504,9 @@ async function profileModal(aid) {
       </div><div>
         ${canLoc ? sec("Last known location", seen ? `<div id="prof-loc" data-lat="${seen.lat}" data-lon="${seen.lon}" data-label="${h(seen.near || "")}"></div>
             <p class="pf-loc"><b>${h(seen.near || `${(+seen.lat).toFixed(4)}, ${(+seen.lon).toFixed(4)}`)}</b> · ${h(fmtDate(seen.ts))} ${h(String(seen.ts).slice(11, 16))}<br><span>From phone record <code>${h(seen.ping_id)}</code> (${h(seen.description)}). It shows where the phone was, not who carried it. This view was logged as a collection act.</span></p><button class="btn sm" data-act="watch" data-aid="${h(aid)}">${ic("pin")} Open Live watch</button>` : `<p class="hint">No location record held.</p>`)
-          : `<section class="pf-s"><h4>Location</h4><p class="hint">${ic("lock")} Location records are not shown to ${isField() ? "case officers: validation stays independent of the officer who runs the asset" : "this role"}.</p></section>`}
+          : isField() && CO_PLACES[aid] ? sec("Where you meet", `<div id="prof-loc" data-pts='${h(JSON.stringify(CO_PLACES[aid]))}'></div>
+            <p class="pf-loc"><span>From your own asset file and meeting cables: where the asset lives, works and meets you. The Station's location records (phone, transit, countersurveillance) stay with validation and are never shown to case officers.</span></p>`)
+          : `<section class="pf-s"><h4>Location</h4><p class="hint">${ic("lock")} Location records are not shown to this role.</p></section>`}
         ${sec("Career", tl(f.career))}
         ${sec("Known contacts", f.contacts?.length ? `<ul class="af-ul">${f.contacts.map((x) => `<li>${h(x)}</li>`).join("")}</ul>` : "")}
         ${sec("Past testing", tl(f.testing))}
@@ -4510,8 +4521,14 @@ async function profileModal(aid) {
     const m = L.map(el, { scrollWheelZoom: false, keyboard: false, zoomControl: true }), esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
     L.tileLayer(esri + "Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", { attribution: "Tiles &copy; Esri", maxZoom: 18, maxNativeZoom: 16 }).addTo(m);
     L.tileLayer(esri + "Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxZoom: 18, maxNativeZoom: 16 }).addTo(m);
-    L.circleMarker([+el.dataset.lat, +el.dataset.lon], { radius: 9, color: "#fff", weight: 2, fillColor: "#38bdf8", fillOpacity: 1 }).addTo(m).bindTooltip(el.dataset.label || "Last phone record");
-    m.setView([+el.dataset.lat, +el.dataset.lon], 15); el.classList.add("map-dark"); [250, 700, 1500].forEach((t) => setTimeout(() => m.invalidateSize(), t)); };
+    if (el.dataset.pts) {      // case officer: their own known places, labelled
+      const pts = JSON.parse(el.dataset.pts);
+      pts.forEach((q) => L.circleMarker([q.lat, q.lon], { radius: 8, color: "#fff", weight: 2, fillColor: q.c, fillOpacity: 1 }).addTo(m).bindTooltip(q.n, { permanent: true, direction: q.d || "top", offset: q.d === "left" ? [-8, 0] : q.d === "right" ? [8, 0] : q.d === "bottom" ? [0, 8] : [0, -8], className: "pf-tip" }));
+      m.fitBounds(pts.map((q) => [q.lat, q.lon]), { paddingTopLeft: [190, 40], paddingBottomRight: [60, 30] });
+    } else {
+      L.circleMarker([+el.dataset.lat, +el.dataset.lon], { radius: 9, color: "#fff", weight: 2, fillColor: "#38bdf8", fillOpacity: 1 }).addTo(m).bindTooltip(el.dataset.label || "Last phone record");
+      m.setView([+el.dataset.lat, +el.dataset.lon], 15);
+    } el.classList.add("map-dark"); [250, 700, 1500].forEach((t) => setTimeout(() => m.invalidateSize(), t)); };
   setTimeout(initLoc, 80);
 }
 
