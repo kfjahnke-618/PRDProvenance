@@ -351,3 +351,20 @@ def test_class_demo_recorded_read_attaches_only_to_the_identical_sample_packet(c
     assert any(a["action"] == "demo_recorded_read_attached" and a["target"] == same for a in client.get("/api/audit").get_json())
     st = client.get("/api/session").get_json()["demo_state"]
     assert st and st["package_id"] == same and not st.get("live")                        # every screen says RECORDED
+
+
+def test_profile_last_seen_is_for_validation_and_chief_only_and_logged(client):
+    for u in ("u.co", "u.cmo"):
+        as_user(client, u)
+        assert client.get("/api/assets/A-017/last-seen").status_code == 403            # never the case officer or the CMO
+    as_user(client, "u.co22")
+    assert client.get("/api/assets/A-017/last-seen").status_code == 403                 # other compartment
+    as_user(client, "u.vo")
+    r = client.get("/api/assets/A-017/last-seen").get_json()
+    assert r["ping_id"].startswith("LP-") and r["lat"] and r["ts"]
+    assert any(a["action"] == "collection:last_seen_view" and a["target"] == r["ping_id"] for a in client.get("/api/audit").get_json())
+
+
+def test_demo_restart_only_from_the_machine_running_aavs(client):
+    r = client.post("/api/demo/restart", json={"mode": "fresh"}, environ_base={"REMOTE_ADDR": "10.0.0.8"})
+    assert r.status_code == 403

@@ -51,6 +51,7 @@ const roleColor = (role) => ({ validation_officer: "#2f54eb", case_officer: "#0e
 
 const ICON = {
   upload: '<path d="M12 16V4m0 0l-4 4m4-4l4 4"/><path d="M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/>',
+  refresh: '<path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/>',
   play: '<path d="M7 5l12 7-12 7V5z"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   right: '<path d="M9 6l6 6-6 6"/>', back: '<path d="M15 6l-6 6 6 6"/>',
   up: '<path d="M6 15l6-6 6 6"/>', down: '<path d="M6 9l6 6 6-6"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -328,6 +329,7 @@ function renderPicker() {
       <button class="t-story" data-act="prestory">${ic("book")}<span><b>Start here: the story</b><span>Two sources, what changed this autumn, and the question the Station faces</span></span><i aria-hidden="true">›</i></button>
       <div class="t-list">${opts}</div>
       ${done.length ? `<button class="linkbtn t-reset" data-act="demoreset">Start the demo order over</button>` : ""}
+      <button class="t-restart" data-act="restartdemo">${ic("refresh")} Restart demo <span>clear everything done in this demo and start again</span></button>
       <button class="linkbtn t-back" data-act="tolanding">‹ Back</button></div>`, "auth");
   setTimeout(() => guideRender(), 50);
 }
@@ -1205,6 +1207,7 @@ async function loadHomeData() {
   if (can("view_released")) jobs.push(api("/api/released").then((r) => (S.released = r)).catch(() => (S.released = [])));
   if (can("view_network") && !S.network?.clusters?.length) jobs.push(api("/api/network").then((r) => (S.network = r)).catch(() => {}));
   if (can("view_audit")) jobs.push(api("/api/audit").then((r) => (S.audit = r)).catch(() => {}));
+  if (!isField()) jobs.push(loadMyAssets());
   if (isField()) jobs.push(loadMyAssets(), api("/api/my-reporting").then((r) => (S.myReporting = r)).catch(() => (S.myReporting = [])));
   if (can("view_network")) jobs.push(loadAssetProfiles());
   jobs.push(loadOversight());
@@ -1274,7 +1277,7 @@ function stepStrip(steps) {
       <span class="st-t"><b>${h(s.t)}</b><span>${s.sub}</span></span>${s.count != null ? `<span class="st-c ${s.count ? "hot" : ""}">${s.count}</span>` : ""}</button></li>`).join("")}</ol>`;
 }
 function hello(extra = "") {
-  return `${whoBar(extra)}${nextStep()}${homeRoutes()}`;
+  return `${whoBar(extra)}${assetStrip()}${nextStep()}${homeRoutes()}`;
 }
 function queueRow(icon, title, sub, btn, cls = "") {
   return `<div class="q-row ${cls}"><span class="q-ic">${ic(icon)}</span><div class="q-t"><b>${title}</b><span>${sub}</span></div>${btn}</div>`;
@@ -1282,10 +1285,8 @@ function queueRow(icon, title, sub, btn, cls = "") {
 function homeDash() {
   if (!S.session) return loading;
   const u = S.session.user;
-  if (u.role === "validation_officer") return officerHome(true);
-  if (u.role === "chief_of_station") return chiefHome();
-  if (u.role === "cmo") return cmoHome();
-  return fieldHome();
+  const html = u.role === "validation_officer" ? officerHome(true) : u.role === "chief_of_station" ? chiefHome() : u.role === "cmo" ? cmoHome() : fieldHome();
+  return html.replace('<div class="page">', '<div class="page home">');      // the home-only tidy rules apply here, not on other pages
 }
 function officerHome(ci) {
   const pk = S.packages || [];
@@ -1566,7 +1567,6 @@ function fieldHome() {
       ${threadPreview("finding", r.finding_id, { title: "Your response", label: r.claim_text, asset: r.asset_id, empty: "Add context, confirm you will re-debrief, or ask the station a question." })}</div></details>`).join("");
   return `<div class="page">${hello()}
     ${coFeedback()}
-    <details class="card co-fold"><summary><b>Your asset: background and recent meetings</b><span>How you meet, their tradecraft and access, and what your cables recorded</span>${ic("down")}</summary>${coIntro()}</details>
     <details class="more-fold home-more"><summary>${ic("down")} More: your reporting record and the asset file</summary>
     ${coReportingPanel()}
     ${(S.myAssets || []).filter((a) => a.file).map((a) => assetFileCard({ file: { ...a.file, watch_points: null, testing: null } }).replace('<details class="card afile" open>', `<details class="card afile"><!-- ${h(a.asset_id)} -->`).replace("Asset file</b>", `Asset file · ${h(a.cryptonym || a.asset_id)}</b>`)).join("")}</details>
@@ -2300,6 +2300,15 @@ document.addEventListener("click", async (e) => {
   }
   switch (t.dataset.act) {
     case "run": return S.run ? startRun() : runChoice();
+    case "profile": return profileModal(t.dataset.aid);
+    case "restartdemo": return overlay(`<div class="modal run-choice" role="alertdialog" aria-labelledby="rd-t"><header><h3 id="rd-t">Restart the demo?</h3><button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
+      <div class="body"><p class="rd-warn">${ic("alert")} <span>This clears everything done since the last restart: uploads, reads, rulings, messages and decisions. The earlier meetings' history stays.</span></p>
+        <div class="rc-grid"><button class="rc-card live" data-act="restartgo" data-mode="fresh"><span class="rc-ic">${ic("upload")}</span><b>Start fresh</b><span>The 17 Nov meeting is not filed yet. You upload the packet as the case officer and run AAVS.</span><em>For the full demo</em></button>
+          <button class="rc-card rec" data-act="restartgo" data-mode="sample"><span class="rc-ic">${ic("play")}</span><b>Start with the 17 Nov packet already read</b><span>Backup: the packet is filed and read by AAVS (recorded). Go straight to the validation officer's findings.</span><em>If time is short · marked RECORDED</em></button></div>
+        <div class="rd-act"><button class="btn" data-act="close">Cancel</button></div></div></div>`);
+    case "restartgo": { t.disabled = true; try { await api("/api/demo/restart", { method: "POST", json: { mode: t.dataset.mode } }); } catch (e) { t.disabled = false; return toast(e.message, true); }
+      try { localStorage.removeItem("aavsGuide2"); sessionStorage.removeItem("aavsDemoDone"); } catch (_) {}
+      toast("Demo restarted."); return setTimeout(() => location.reload(), 500); }
     case "runlive": { const m = $("#modeSel")?.value || null; closeOverlays(); return startRun(m); }
     case "runrec": return attachRecorded(t);
     case "source": return openSource(t.dataset.src);
@@ -4141,6 +4150,73 @@ function pkBrief(flags, ok, un) {
     ${grp("g-un", `Not verifiable yet · ${un.length}`, "no Station record covers these: open questions, not evidence against the asset", un)}</div>`;
 }
 
+// ------------------------------------------------------------------ v9: the asset at a glance on every home, and the full profile one click away
+// The portrait is a drawn illustration of a fictional person: the scenario is synthetic and no real person is depicted.
+const PORTRAIT = { "A-017": { bg: "#3a2a12", skin: "#e0b08a", hair: "#5a3b22", shirt: "#b7791f", top: "M25 33c0-13 6-20 15-20s15 7 15 20c-2-7-7-11-15-11s-13 4-15 11z" },
+  "A-022": { bg: "#0d3535", skin: "#c99572", hair: "#26252b", shirt: "#0f766e", top: "M26 30c1-11 6-16 14-16s13 5 14 16c-4-4-8-6-14-6s-10 2-14 6z", glasses: true } };
+function portrait(aid, size = 64) {
+  const p = PORTRAIT[aid] || { bg: "#1e293b", skin: "#cfa07c", hair: "#333", shirt: "#475569", top: PORTRAIT["A-017"].top };
+  return `<svg class="portrait" viewBox="0 0 80 80" width="${size}" height="${size}" role="img" aria-label="Illustrated portrait of a fictional person">
+    <rect width="80" height="80" rx="14" fill="${p.bg}"/><path d="M12 80c2-15 13-23 28-23s26 8 28 23z" fill="${p.shirt}"/>
+    <rect x="35" y="45" width="10" height="12" rx="3" fill="${p.skin}"/><ellipse cx="40" cy="34" rx="14" ry="16.5" fill="${p.skin}"/><path d="${p.top}" fill="${p.hair}"/>
+    <circle cx="34.5" cy="35" r="1.6" fill="#2b2118"/><circle cx="45.5" cy="35" r="1.6" fill="#2b2118"/><path d="M36 43c2.5 1.6 5.5 1.6 8 0" stroke="#8a5a44" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+    ${p.glasses ? `<g fill="none" stroke="#111" stroke-width="1.3"><circle cx="34.5" cy="35" r="4.2"/><circle cx="45.5" cy="35" r="4.2"/><path d="M38.7 35h2.6"/></g>` : ""}</svg>`;
+}
+function assetStatus(aid) {
+  const pk = (S.packages || []).filter((p) => p.asset_id === aid), open = pk.reduce((a, p) => a + (p.latest?.open_flags || 0), 0);
+  const seesFlags = can("view_packet") || S.session.user.role === "chief_of_station";
+  return { open, hold: seesFlags && (open > 0 || pk.some((p) => p.route && !p.route.validated)), seesFlags };
+}
+function assetStrip() {
+  const mine = myComps(); if (!mine.length) return "";
+  return `<div class="as-strip">${mine.map((a) => {
+    const B = BRIEF_ASSETS[a] || {}, r = (S.myAssets || []).find((x) => x.asset_id === a) || {}, st = assetStatus(a);
+    return `<button class="card as-card" data-act="profile" data-aid="${h(a)}" style="--ac:${(ASSET_STYLE[a] || {}).color || "var(--accent)"}">
+      <span class="as-pic">${portrait(a, 64)}<em>Illustration</em></span>
+      <span class="as-t"><span class="as-k">Your ${mine.length > 1 ? "source" : "asset"}</span><b>${h(B.name || r.cryptonym || a)} <span class="mono faint">${h(a)}</span></b>
+        <span class="as-job">${h(B.job || r.cover_position || "")}</span>
+        <span class="as-chips"><span class="chip ok">Active source</span>${B.recruited ? `<span class="chip">since ${h(B.recruited)}</span>` : ""}
+          ${B.nextShort ? `<span class="chip ${st.hold ? "hold" : ""}">Next meeting ${h(B.nextShort)}${st.hold ? " · HOLD" : ""}</span>` : ""}${st.seesFlags && st.open ? `<span class="chip disc">${plural(st.open, "flag")} open</span>` : ""}</span></span>
+      <span class="as-go">Full profile ${ic("right")}</span></button>`; }).join("")}</div>`;
+}
+async function profileModal(aid) {
+  if (!S.myAssets) await loadMyAssets();
+  const B = BRIEF_ASSETS[aid] || {}, r = (S.myAssets || []).find((x) => x.asset_id === aid) || {}, f = r.file || {}, st = assetStatus(aid);
+  const canLoc = ["validation_officer", "chief_of_station"].includes(S.session.user.role);
+  let seen = null; if (canLoc) { try { seen = await api(`/api/assets/${aid}/last-seen`); } catch (_) { seen = null; } }
+  const kv = (rows) => `<dl class="pf-kv">${rows.filter(([, v]) => v).map(([k, v]) => `<dt>${h(k)}</dt><dd>${h(v)}</dd>`).join("")}</dl>`;
+  const tl = (rows) => rows?.length ? `<ol class="af-tl">${rows.map(([d, t]) => `<li><span class="mono">${h(d)}</span><span>${h(t)}</span></li>`).join("")}</ol>` : "";
+  const sec = (t, body) => body ? `<section class="pf-s"><h4>${t}</h4>${body}</section>` : "";
+  overlay(`<div class="modal profile" role="dialog" aria-labelledby="pf-t"><header><div class="pf-h">${portrait(aid, 88)}<div><span class="as-k">Asset profile · ${h(aid)}</span><h3 id="pf-t">${h(B.name || r.cryptonym || aid)}</h3>
+        <span class="as-job">${h(B.job || r.cover_position || "")}</span>
+        <span class="as-chips"><span class="chip ok">Active source</span>${B.recruited ? `<span class="chip">recruited ${h(B.recruited)}</span>` : ""}${B.next ? `<span class="chip ${st.hold ? "hold" : ""}">Next meeting: ${h(B.next)}${st.hold ? " · HOLD" : ""}</span>` : ""}</span></div></div>
+      <button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
+    <div class="body pf-b">
+      ${f.summary ? `<p class="pf-sum">${h(f.summary)}</p>` : ""}
+      <div class="pf-grid"><div>
+        ${sec("Personal", kv([["Born", f.born], ["Family", f.family], ["Temperament", f.temperament]]))}
+        ${sec("How they were recruited, and why they report", kv([["Recruitment", f.recruitment], ["Motivation", f.motivation], ["Payments", f.compensation]]))}
+        ${sec("Access, as the Station understands it", kv([["Access", f.access || B.access], ["What they report", B.reports]]))}
+        ${sec("Routine and tradecraft", kv([["Routine", f.routine], ["Devices", f.devices], ["Tradecraft", f.tradecraft || B.tradecraft], ["How you meet", B.meets], ["Meetings", f.meetings]]))}
+      </div><div>
+        ${canLoc ? sec("Last known location", seen ? `<div id="prof-loc" data-lat="${seen.lat}" data-lon="${seen.lon}" data-label="${h(seen.near || "")}"></div>
+            <p class="pf-loc"><b>${h(seen.near || `${(+seen.lat).toFixed(4)}, ${(+seen.lon).toFixed(4)}`)}</b> · ${h(fmtDate(seen.ts))} ${h(String(seen.ts).slice(11, 16))}<br><span>From phone record <code>${h(seen.ping_id)}</code> (${h(seen.description)}). It shows where the phone was, not who carried it. This view was logged as a collection act.</span></p>` : `<p class="hint">No location record held.</p>`)
+          : `<section class="pf-s"><h4>Location</h4><p class="hint">${ic("lock")} Location records are not shown to ${isField() ? "case officers: validation stays independent of the officer who runs the asset" : "this role"}.</p></section>`}
+        ${sec("Career", tl(f.career))}
+        ${sec("Known contacts", f.contacts?.length ? `<ul class="af-ul">${f.contacts.map((x) => `<li>${h(x)}</li>`).join("")}</ul>` : "")}
+        ${sec("Past testing", tl(f.testing))}
+        ${f.watch_points ? sec(`${ic("alert")} Station watch points`, `<ul class="af-ul af-w">${f.watch_points.map((x) => `<li>${h(x)}</li>`).join("")}</ul>`) : ""}
+      </div></div>
+      ${isField() ? `<section class="pf-s"><h4>Your recent meetings</h4>${coIntro().replace(/<div class="card co-intro">/g, '<div class="co-intro">')}</section>` : ""}
+      <p class="hint pf-note">${ic("info")} Fictional training scenario: every person, record and report is invented. The portrait is an illustration.</p></div></div>`);
+  setTimeout(() => { const el = $("#prof-loc"); if (!el || typeof L === "undefined") return;
+    const m = L.map(el, { scrollWheelZoom: false, keyboard: false, zoomControl: true }), esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+    L.tileLayer(esri + "Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", { attribution: "Tiles &copy; Esri", maxZoom: 18, maxNativeZoom: 16 }).addTo(m);
+    L.tileLayer(esri + "Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxZoom: 18, maxNativeZoom: 16 }).addTo(m);
+    L.circleMarker([+el.dataset.lat, +el.dataset.lon], { radius: 9, color: "#fff", weight: 2, fillColor: "#38bdf8", fillOpacity: 1 }).addTo(m).bindTooltip(el.dataset.label || "Last phone record");
+    m.setView([+el.dataset.lat, +el.dataset.lon], 15); el.classList.add("map-dark"); }, 60);
+}
+
 // ------------------------------------------------------------------ v2: briefing view (one answer, one visual, details folded)
 document.addEventListener("click", (e) => { if (!e.target.closest?.(".tab-more")) document.querySelectorAll(".more-menu").forEach((m) => (m.hidden = true)); }, true);
 document.addEventListener("toggle", (e) => {
@@ -4460,7 +4536,7 @@ const GUIDE_V2 = [
   { who: "u.co", go: "home", title: "The case officer files the meeting", steps: [
       [".next-step", "Every person's home starts with their next step. The case officer has to file the 17 Nov meeting."],
       [".routes", "Where each report is: the case officer files, AAVS checks, the validation officer rules, then the Chief and the CMO decide. Everyone sees the same route."],
-      ['[data-act="docpreview"], .co-fold', "Open Your asset to see their background, and the filed 17 Nov cable and FIR so everyone sees what the case officer wrote."]],
+      ['.as-card', "The asset at a glance: click for the full profile (background, recruitment, access, routine and the case officer's recent meetings)."]],
     say: "The case officer met AMBERLINE on 17 November at the asset's urgent request and filed the cable and the intelligence report. They never see the phone or surveillance records: validation is independent of the person running the asset." },
   { who: "u.vo", go: "pkg-latest:2", title: "AAVS reads it", steps: [
       ['[data-act="scan-replay"], .scan', "Replay the scan: AAVS's recorded read of the 17 Nov package plays back in about 15 seconds."]],

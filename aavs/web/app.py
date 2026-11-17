@@ -263,6 +263,35 @@ def api_upload(user):
     return jsonify(package_id=package_id), 201
 
 
+@app.post("/api/demo/restart")
+def api_demo_restart():
+    """PROTOTYPE (class demo): restart the demo from a saved state, from the sign-in screen.
+    Only on the machine running the app (localhost), and only when the saved demo states exist. Mirrors
+    scripts/reset_demo.sh: "fresh" = the 7 saved packages, the 17 Nov meeting not yet filed;
+    "sample" = BACKUP state with the 17 Nov packet already filed and read (marked as recorded on every screen)."""
+    import sqlite3
+    if request.remote_addr not in ("127.0.0.1", "::1"):
+        return jsonify({"error": "Restarting the demo is only allowed on the machine running AAVS."}), 403
+    mode = (request.get_json(silent=True) or {}).get("mode", "fresh")
+    demo = config.ROOT / "data" / "demo"
+    src = demo / ("demo_snapshot_with_sample.db" if mode == "sample" else "demo_snapshot.db")
+    if not src.exists():
+        return jsonify({"error": "No saved demo state on this copy. Use scripts/reset_demo.sh."}), 409
+    a, b = sqlite3.connect(f"file:{src}?mode=ro", uri=True), sqlite3.connect(config.INSTANCE_DIR / "aavs.db")
+    try:
+        a.backup(b)
+    finally:
+        a.close(); b.close()
+    st = config.INSTANCE_DIR / "demo_state.json"
+    if mode == "sample":
+        st.write_text((demo / "demo_snapshot_with_sample.json").read_text())
+    elif st.exists():
+        st.unlink()
+    session.clear()
+    audit.log("system", "demo_restarted", {"mode": mode})
+    return jsonify(ok=True, mode=mode)
+
+
 @app.post("/api/packages/<package_id>/recorded-read")
 @api
 def api_recorded_read(user, package_id):
@@ -522,6 +551,29 @@ def api_my_assets(user):
                 f.pop("testing", None)
             r["file"] = f
     return jsonify(rows)
+
+
+@app.get("/api/assets/<asset_id>/last-seen")
+@api
+def api_last_seen(user, asset_id):
+    """PROTOTYPE: the last place the Station's records put the asset's own phone, for the profile view.
+    Validation officer and Chief of Station only, inside their compartments; never the case officer (Guardrail 5).
+    Every view is logged as a collection act, like any location pull."""
+    import math
+    if user["role"] not in ("validation_officer", "chief_of_station"):
+        raise access.AccessDenied("Location records are not shown to this role.")
+    access.require(user, "view_released", asset_id)
+    from ..db import holdings_conn_readonly
+    with holdings_conn_readonly() as h:
+        r = h.execute("SELECT p.ping_id, p.device_id, p.ts, p.lat, p.lon, d.description FROM location_pings p JOIN devices d ON d.device_id=p.device_id "
+                      "WHERE d.asset_id=? AND d.owner_type='asset' ORDER BY p.ts DESC LIMIT 1", (asset_id,)).fetchone()
+        places = h.execute("SELECT name, lat, lon FROM places").fetchall()
+    if not r:
+        return jsonify(None)
+    near = min(places, key=lambda q: math.hypot(q["lat"] - r["lat"], (q["lon"] - r["lon"]) * 0.64), default=None)
+    dist = near and math.hypot(near["lat"] - r["lat"], (near["lon"] - r["lon"]) * 0.64) * 111000
+    audit.log(user["user_id"], "collection:last_seen_view", {"asset_id": asset_id, "record": r["ping_id"]}, asset_id=asset_id, target=r["ping_id"])
+    return jsonify({**r, "near": near["name"] if near and dist < 500 else None})
 
 
 @app.get("/api/sources-catalog")
