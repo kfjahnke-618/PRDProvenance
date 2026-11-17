@@ -365,6 +365,19 @@ def test_profile_last_seen_is_for_validation_and_chief_only_and_logged(client):
     assert any(a["action"] == "collection:last_seen_view" and a["target"] == r["ping_id"] for a in client.get("/api/audit").get_json())
 
 
+def test_live_watch_is_for_validation_and_chief_only_and_logged(client):
+    for u in ("u.co", "u.cmo", "u.co22"):
+        as_user(client, u)
+        assert client.get("/api/assets/A-017/movements").status_code == 403            # Guardrail 5, and compartments
+    as_user(client, "u.vo")
+    r = client.get("/api/assets/A-017/movements").get_json()
+    kinds = {e["kind"] for e in r["events"]}
+    assert {"phone", "transit", "ci"} <= kinds and "2026-11-17" in r["days"]
+    assert all(e["ts"] <= f["ts"] for e, f in zip(r["events"], r["events"][1:]))      # in time order
+    assert not any("CO" in (e.get("ref") or "") for e in r["events"])                    # never the case officer's device
+    assert any(a["action"] == "collection:live_watch_view" for a in client.get("/api/audit").get_json())
+
+
 def test_demo_restart_only_from_the_machine_running_aavs(client):
     r = client.post("/api/demo/restart", json={"mode": "fresh"}, environ_base={"REMOTE_ADDR": "10.0.0.8"})
     assert r.status_code == 403

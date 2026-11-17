@@ -576,6 +576,55 @@ def api_last_seen(user, asset_id):
     return jsonify({**r, "near": near["name"] if near and dist < 500 else None})
 
 
+@app.get("/api/assets/<asset_id>/movements")
+@api
+def api_movements(user, asset_id):
+    """PROTOTYPE (class demo): the Live watch page. Every Station record that places the asset, by evening:
+    the asset's own phones, transit card taps and countersurveillance sightings. Synthetic records only.
+    Validation officer and Chief of Station only, inside their compartments; never the case officer (Guardrail 5).
+    Read-only, and logged as one collection act per view. The page's "live" ticks after the last record are
+    simulated in the browser and never stored."""
+    import math
+    if user["role"] not in ("validation_officer", "chief_of_station"):
+        raise access.AccessDenied("Location records are not shown to this role.")
+    access.require(user, "view_released", asset_id)
+    from ..db import holdings_conn_readonly
+    with holdings_conn_readonly() as h:
+        places = h.execute("SELECT name, aliases, lat, lon FROM places").fetchall()
+        pings = h.execute("SELECT p.ping_id AS ref, p.ts, p.lat, p.lon, d.device_id, d.description FROM location_pings p "
+                          "JOIN devices d ON d.device_id=p.device_id WHERE d.asset_id=? AND d.owner_type='asset'", (asset_id,)).fetchall()
+        taps = h.execute("SELECT record_id AS ref, ts, stop, line, lat, lon FROM transit_taps WHERE asset_id=?", (asset_id,)).fetchall()
+        cis = h.execute("SELECT record_id AS ref, start AS ts, end, location, observation FROM ci_surveillance WHERE asset_id=?", (asset_id,)).fetchall()
+
+    def near(lat, lon):
+        q = min(places, key=lambda q: math.hypot(q["lat"] - lat, (q["lon"] - lon) * 0.64), default=None)
+        return q["name"] if q and math.hypot(q["lat"] - lat, (q["lon"] - lon) * 0.64) * 111000 < 500 else None
+
+    def place_for(text):
+        t = (text or "").lower()
+        for q in places:
+            names = [q["name"].lower()] + [a.lower() for a in json.loads(q["aliases"] or "[]")]
+            if any(n and n in t for n in names):
+                return q
+        return None
+
+    ev = []
+    for r in pings:
+        work = r["device_id"].endswith("-W1")
+        ev.append({"ts": r["ts"], "kind": "work" if work else "phone", "ref": r["ref"], "lat": r["lat"], "lon": r["lon"],
+                   "near": near(r["lat"], r["lon"]), "detail": r["description"]})
+    for r in taps:
+        ev.append({"ts": r["ts"], "kind": "transit", "ref": r["ref"], "lat": r["lat"], "lon": r["lon"],
+                   "near": r["stop"], "detail": f"Transit card tap · {r['line']}"})
+    for r in cis:
+        q = place_for(r["location"])
+        ev.append({"ts": r["ts"], "kind": "ci", "ref": r["ref"], "lat": q and q["lat"], "lon": q and q["lon"],
+                   "near": r["location"], "detail": r["observation"], "end": r["end"]})
+    ev.sort(key=lambda e: e["ts"])
+    audit.log(user["user_id"], "collection:live_watch_view", {"asset_id": asset_id, "records": len(ev)}, asset_id=asset_id, target=asset_id)
+    return jsonify({"asset_id": asset_id, "events": ev, "days": sorted({e["ts"][:10] for e in ev})})
+
+
 @app.get("/api/sources-catalog")
 @api
 def api_sources_catalog(user):

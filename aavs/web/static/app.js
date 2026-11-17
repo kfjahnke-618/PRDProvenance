@@ -372,7 +372,7 @@ async function authenticate() {
 }
 async function signIn(userId, sess) {
   closeOverlays(); clearInterval(S.poll);
-  S.session = sess || await api("/api/session");
+  S.session = sess || await api("/api/session"); S.moves = {}; if (typeof watchStop === "function") watchStop();
   if (!S.session?.user) return renderPicker();
   // Leave the sign-in screen on every path in (the demo tips' "Go" signs in without the passphrase form).
   document.body.classList.remove("pre"); cancelAnimationFrame(globeRAF); clearInterval(clockTimer);
@@ -388,6 +388,7 @@ async function signIn(userId, sess) {
 
 // ------------------------------------------------------------------ navigation
 async function go(view) {
+  if (view === "watch") return openWatch();
   S.view = view;
   if (view === "network" && !S._keepNetFilter) S.netFilter = null;
   if (view === "audit") S.auditF = { cat: S.session.user.role === "chief_of_station" ? "sensitive" : "all", who: "", asset: "", period: "all", hideRoutine: true };
@@ -517,7 +518,7 @@ function restoreFromHash() {
   const [, view, id, step] = location.hash.split("/");
   if (view === "pkg" && can("view_packet") && S.packages.some((p) => p.package_id === id)) return openPackage(id, +step || undefined);
   if (["released", "network", "audit"].includes(view) && can(`view_${view}`)) return go(view);
-  if (["packages", "followups", "standards", "sources", "brief", "flow", "story", "agent"].includes(view)) return go(view);
+  if (["packages", "followups", "standards", "sources", "brief", "flow", "story", "agent", "watch"].includes(view)) return go(view);
   if (view === "source" && id && can("view_network")) return openSource(decodeURIComponent(id));
   render();
 }
@@ -528,12 +529,12 @@ function renderTop() {
     ["home", "Home"], ["brief", "Briefing"], ["flow", "Operations"], can("view_packet") && ["packages", "Packets"],
     !can("view_packet") && !field && can("view_released") && ["released", "Released to you"],
     ["followups", `Follow-ups${waiting ? `<span class="tcount">${waiting}</span>` : ""}`],
-    can("view_network") && ["network", "Network view"], (can("view_packet") || can("view_network")) && ["sources", "Sources"], can("view_audit") && ["audit", "Audit log"], ["agent", "Agent controls"], ["standards", "Guardrails and standards"],
+    can("view_network") && ["network", "Network view"], (can("view_packet") || can("view_network")) && ["sources", "Sources"], can("view_audit") && ["audit", "Audit log"], (S.session.user.role === "validation_officer" || S.session.user.role === "chief_of_station") && ["watch", "Live watch"], ["agent", "Agent controls"], ["standards", "Guardrails and standards"],
   ].filter(Boolean);
   const active = S.view === "pkg" ? "packages" : S.view === "source" ? "network" : S.view;
   // v2: each role keeps its two or three working tabs; everything else sits under "More".
   const role = S.session.user.role;
-  const main = { validation_officer: ["home", "packages", "agent"], case_officer: ["home", "followups", "agent"], chief_of_station: ["home", "network", "audit", "agent"], cmo: ["home", "released", "agent"] }[role] || ["home"];
+  const main = { validation_officer: ["home", "packages", "watch", "agent"], case_officer: ["home", "followups", "agent"], chief_of_station: ["home", "network", "watch", "audit", "agent"], cmo: ["home", "released", "agent"] }[role] || ["home"];
   const prim = tabs.filter(([v]) => main.includes(v)), more = tabs.filter(([v]) => !main.includes(v));
   const moreOn = more.some(([v]) => v === active);
   $("#nav").innerHTML = prim.map(([v, t]) => `<button class="tab ${active === v ? "on" : ""}" data-view="${v}">${t}</button>`).join("")
@@ -560,11 +561,12 @@ function renderMain() {
     if ($(".navlist")) $(".navlist").scrollTop = keepNav;
     S._keepScroll = false;
     $(".nrow.on")?.scrollIntoView({ block: "nearest" });
-  } else st.innerHTML = { released: releasedPage, network: networkPage, audit: auditPage, source: sourcePage, packages: packagesPage, followups: followupsPage, brief: briefPage, story: storyPage, flow: flowPage, standards: standardsPage, sources: sourcesPage, agent: agentPage }[S.view]();
+  } else st.innerHTML = { released: releasedPage, network: networkPage, audit: auditPage, source: sourcePage, packages: packagesPage, followups: followupsPage, brief: briefPage, story: storyPage, flow: flowPage, standards: standardsPage, sources: sourcesPage, agent: agentPage, watch: watchPage }[S.view]();
   initLeafletMap();
   initProfileMap();
   initCoMap();
   initMeetMap();
+  if (S.view === "watch") { initWatch(); } else if (W.timer) watchStop();
 }
 
 // ------------------------------------------------------------------ home
@@ -2301,6 +2303,7 @@ document.addEventListener("click", async (e) => {
   switch (t.dataset.act) {
     case "run": return S.run ? startRun() : runChoice();
     case "profile": return profileModal(t.dataset.aid);
+    case "watch": case "wtday": case "wtrestart": case "wtplay": case "wtspeed": case "wtfly": case "upstep": return watchAct(t.dataset.act, t);
     case "restartdemo": return overlay(`<div class="modal run-choice" role="alertdialog" aria-labelledby="rd-t"><header><h3 id="rd-t">Restart the demo?</h3><button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
       <div class="body"><p class="rd-warn">${ic("alert")} <span>This clears everything done since the last restart: uploads, reads, rulings, messages and decisions. The earlier meetings' history stays.</span></p>
         <div class="rc-grid"><button class="rc-card live" data-act="restartgo" data-mode="fresh"><span class="rc-ic">${ic("upload")}</span><b>Start fresh</b><span>The 17 Nov meeting is not filed yet. You upload the packet as the case officer and run AAVS.</span><em>For the full demo</em></button>
@@ -4152,33 +4155,276 @@ function pkBrief(flags, ok, un) {
 
 // ------------------------------------------------------------------ v9: the asset at a glance on every home, and the full profile one click away
 // The portrait is a drawn illustration of a fictional person: the scenario is synthetic and no real person is depicted.
-const PORTRAIT = { "A-017": { bg: "#3a2a12", skin: "#e0b08a", hair: "#5a3b22", shirt: "#b7791f", top: "M25 33c0-13 6-20 15-20s15 7 15 20c-2-7-7-11-15-11s-13 4-15 11z" },
-  "A-022": { bg: "#0d3535", skin: "#c99572", hair: "#26252b", shirt: "#0f766e", top: "M26 30c1-11 6-16 14-16s13 5 14 16c-4-4-8-6-14-6s-10 2-14 6z", glasses: true } };
+const PORTRAIT = {
+  "A-017": { bg: ["#c9cfd6", "#8e98a3"], skin: ["#f0c9a8", "#d9a27c", "#b97f5c"], lip: "#b9756a", hair: ["#4b3424", "#2c1d13"], iris: "#5b6b4a",
+    suit: ["#3b4552", "#1f262f"], shirt: "#eef1f4", tie: ["#7b2f35", "#5a2027"], age: 42,
+    hair_d: "M32.4 46.5 C30.4 36 31.6 26 38 21.4 C42.6 17.6 49 16.8 54.6 17.6 C62.4 18.8 68.6 24.6 69 33.4 C69.2 38 68.6 42.4 67.8 46.5 C67.2 40.6 66.2 36.4 64.2 33.6 C61.6 30.4 57.4 29.6 53.4 29.2 C48.4 28.6 43.6 27.6 40.4 26.2 C38.4 29.6 36.4 32 35.2 35.6 C34 38.8 33 42.4 32.4 46.5 Z",
+    part: "M40.4 26.2 C44 22.2 50 20.6 56 21" },
+  "A-022": { bg: ["#cfd3cb", "#8f978d"], skin: ["#e6b896", "#c98f6a", "#a46c4b"], lip: "#a8685c", hair: ["#9a958f", "#5e5a55"], iris: "#3f4a57",
+    suit: ["#4a4f45", "#272a24"], shirt: "#dfe3e6", tie: null, age: 54, glasses: true, stubble: true, heavy: true,
+    hair_d: "M32.4 46 C31 33 35 24 42 21.6 C46 22.6 49 25.2 50.4 24.6 C52 25.2 55 22.6 58.6 21.8 C65.6 24.4 69.4 33 67.8 46 C67 40 65.6 35.4 63.4 32.6 C62.4 30 60 28.6 57 28.4 C53 30.2 47 30.2 43.4 28.4 C40.2 28.6 38 30.2 36.8 32.6 C34.6 35.6 33.2 40 32.4 46 Z" },
+};
+let _pn = 0;
 function portrait(aid, size = 64) {
-  const p = PORTRAIT[aid] || { bg: "#1e293b", skin: "#cfa07c", hair: "#333", shirt: "#475569", top: PORTRAIT["A-017"].top };
-  return `<svg class="portrait" viewBox="0 0 80 80" width="${size}" height="${size}" role="img" aria-label="Illustrated portrait of a fictional person">
-    <rect width="80" height="80" rx="14" fill="${p.bg}"/><path d="M12 80c2-15 13-23 28-23s26 8 28 23z" fill="${p.shirt}"/>
-    <rect x="35" y="45" width="10" height="12" rx="3" fill="${p.skin}"/><ellipse cx="40" cy="34" rx="14" ry="16.5" fill="${p.skin}"/><path d="${p.top}" fill="${p.hair}"/>
-    <circle cx="34.5" cy="35" r="1.6" fill="#2b2118"/><circle cx="45.5" cy="35" r="1.6" fill="#2b2118"/><path d="M36 43c2.5 1.6 5.5 1.6 8 0" stroke="#8a5a44" stroke-width="1.4" fill="none" stroke-linecap="round"/>
-    ${p.glasses ? `<g fill="none" stroke="#111" stroke-width="1.3"><circle cx="34.5" cy="35" r="4.2"/><circle cx="45.5" cy="35" r="4.2"/><path d="M38.7 35h2.6"/></g>` : ""}</svg>`;
+  const p = PORTRAIT[aid] || PORTRAIT["A-017"], u = `p${++_pn}`, [s0, s1, s2] = p.skin, w = p.heavy ? 1.06 : 1;
+  const face = `M${50 - 17 * w} 44 C${50 - 17 * w} 28 41 20.5 50 20.5 C59 20.5 ${50 + 17 * w} 28 ${50 + 17 * w} 44 C${50 + 17.2 * w} 52 ${50 + 15.6 * w} 60 ${50 + 10.6 * w} 65.4 C${50 + 7 * w} 68.8 54 69.6 50 69.6 C46 69.6 ${50 - 7 * w} 68.8 ${50 - 10.6 * w} 65.4 C${50 - 15.6 * w} 60 ${50 - 17.2 * w} 52 ${50 - 17 * w} 44 Z`;
+  const eye = (x, d) => `<path d="M${x - 3.6} 45.3 C${x - 2} 43.5 ${x + 2} 43.5 ${x + 3.6} 45.3 C${x + 2} 46.6 ${x - 2} 46.6 ${x - 3.6} 45.3 Z" fill="#f3ede6"/>
+    <circle cx="${x + d}" cy="45.1" r="1.55" fill="${p.iris}"/><circle cx="${x + d}" cy="45.1" r=".7" fill="#141414"/><circle cx="${x + d + .5}" cy="44.6" r=".35" fill="#fff" opacity=".85"/>
+    <path d="M${x - 3.8} 45.2 C${x - 2} 43.1 ${x + 2} 43.1 ${x + 3.8} 45.2" stroke="#3a2a22" stroke-width=".6" fill="none" stroke-linecap="round"/>
+    <path d="M${x - 3.4} 43.6 C${x - 1.6} 42.4 ${x + 1.6} 42.4 ${x + 3.4} 43.6" stroke="${s2}" stroke-width=".5" fill="none" opacity=".7"/>
+    <path d="M${x - 3} 46.6 C${x - 1} 47.6 ${x + 1.4} 47.6 ${x + 3} 46.7" stroke="${s2}" stroke-width=".5" fill="none" opacity="${p.age > 50 ? .9 : .55}"/>`;
+  const brow = (x, m) => `<path d="M${x - 4.2 * m} ${41.4} C${x - 2 * m} 39.6 ${x + 1.5 * m} 39.5 ${x + 4.4 * m} 40.6" stroke="${p.hair[1]}" stroke-width="${p.heavy ? 1.9 : 1.5}" fill="none" stroke-linecap="round" opacity=".9"/>`;
+  return `<svg class="portrait" viewBox="13 12 74 76" width="${size}" height="${size}" role="img" aria-label="Portrait of a fictional person (illustration)">
+  <defs>
+    <radialGradient id="${u}bg" cx="50%" cy="35%" r="75%"><stop offset="0" stop-color="${p.bg[0]}"/><stop offset="1" stop-color="${p.bg[1]}"/></radialGradient>
+    <radialGradient id="${u}sk" cx="44%" cy="40%" r="62%"><stop offset="0" stop-color="${s0}"/><stop offset=".62" stop-color="${s1}"/><stop offset="1" stop-color="${s2}"/></radialGradient>
+    <linearGradient id="${u}nk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${s2}"/><stop offset=".5" stop-color="${s1}"/></linearGradient>
+    <linearGradient id="${u}hr" x1="0" y1="0" x2=".3" y2="1"><stop offset="0" stop-color="${p.hair[0]}"/><stop offset="1" stop-color="${p.hair[1]}"/></linearGradient>
+    <linearGradient id="${u}su" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${p.suit[0]}"/><stop offset="1" stop-color="${p.suit[1]}"/></linearGradient>
+    <filter id="${u}soft" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation=".35"/></filter>
+    <filter id="${u}blur"><feGaussianBlur stdDeviation="1.6"/></filter>
+    <filter id="${u}grain"><feTurbulence type="fractalNoise" baseFrequency="1.4" numOctaves="2" seed="${aid === "A-022" ? 7 : 3}"/><feColorMatrix values="0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 .55 0"/></filter>
+    <filter id="${u}stub"><feTurbulence type="fractalNoise" baseFrequency="2.6" numOctaves="1" seed="4"/><feColorMatrix values="0 0 0 0 .25  0 0 0 0 .22  0 0 0 0 .2  0 0 0 -1.4 1.05"/><feComposite in2="SourceGraphic" operator="in"/></filter>
+    <clipPath id="${u}fc"><path d="${face}"/></clipPath><clipPath id="${u}hc"><path d="${p.hair_d}"/></clipPath>
+  </defs>
+  <rect x="0" y="0" width="100" height="100" fill="url(#${u}bg)"/><ellipse cx="${p.light ? 30 : 30}" cy="30" rx="34" ry="30" fill="#fff" opacity=".18" filter="url(#${u}blur)"/>
+  <ellipse cx="50" cy="96" rx="48" ry="16" fill="#000" opacity=".18" filter="url(#${u}blur)"/>
+  <g filter="url(#${u}soft)" style="filter:url(#${u}soft) saturate(.82) contrast(1.04)">
+    <path d="M42 62 L42 74 C45 77 55 77 58 74 L58 62 Z" fill="url(#${u}nk)"/>
+    <path d="M10 100 C12 88 20 81 34 77.4 C39 76 41.6 74.2 42.6 71.6 L50 86 L57.4 71.6 C58.4 74.2 61 76 66 77.4 C80 81 88 88 90 100 Z" fill="url(#${u}su)"/>
+    <path d="M42 70.4 C44.6 73.2 55.4 73.2 58 70.4 L57.4 71.8 L50 90 L42.6 71.8 Z" fill="${p.shirt}"/>
+    ${p.tie ? `<path d="M47.6 73.4 L52.4 73.4 L51.6 77.6 L48.4 77.6 Z" fill="${p.tie[0]}"/><path d="M48.4 77.4 L51.6 77.4 L53.4 93 L50 96.6 L46.6 93 Z" fill="url(#${u}su)" opacity="0"/><path d="M48.4 77.4 L51.6 77.4 L53.4 93 L50 96.6 L46.6 93 Z" fill="${p.tie[1]}"/>` : `<path d="M45.6 73 L50 78 L54.4 73" stroke="#b7bcc1" stroke-width=".6" fill="none"/>`}
+    <path d="M42.6 71.6 L47.4 89 L39.4 100 M57.4 71.6 L52.6 89 L60.6 100" stroke="#11151a" stroke-width=".8" fill="none" opacity=".55"/>
+    <path d="M42.6 71.6 L36 78 L44.6 83 L39 100 M57.4 71.6 L64 78 L55.4 83 L61 100" stroke="#fff" stroke-width=".35" fill="none" opacity=".12"/>
+    <ellipse cx="${50 - 17.4 * w}" cy="47" rx="2.8" ry="5.6" fill="${s1}"/><ellipse cx="${50 + 17.4 * w}" cy="47" rx="2.8" ry="5.6" fill="${s1}"/>
+    <path d="M${50 - 17.6 * w} 44.5 C${50 - 18.6 * w} 46 ${50 - 18.4 * w} 49 ${50 - 17 * w} 50" stroke="${s2}" stroke-width=".6" fill="none"/><path d="M${50 + 17.6 * w} 44.5 C${50 + 18.6 * w} 46 ${50 + 18.4 * w} 49 ${50 + 17 * w} 50" stroke="${s2}" stroke-width=".6" fill="none"/>
+    <path d="${face}" fill="url(#${u}sk)"/>
+    <g clip-path="url(#${u}fc)">
+      <ellipse cx="${50 + 15 * w}" cy="50" rx="7" ry="16" fill="${s2}" opacity=".35" filter="url(#${u}blur)"/>
+      <ellipse cx="50" cy="73" rx="12" ry="4" fill="${s2}" opacity=".5" filter="url(#${u}blur)"/>
+      <ellipse cx="41" cy="53" rx="4.5" ry="3" fill="#d98a7a" opacity=".16" filter="url(#${u}blur)"/><ellipse cx="59" cy="53" rx="4.5" ry="3" fill="#d98a7a" opacity=".12" filter="url(#${u}blur)"/>
+      <ellipse cx="47" cy="34" rx="7" ry="4" fill="#fff" opacity=".14" filter="url(#${u}blur)"/>
+      ${p.stubble ? `<path d="M30 54 C34 62 40 70 50 71 C60 70 66 62 70 54 L70 76 L30 76 Z M44 60 C47 58.6 53 58.6 56 60 L56 58 C53 57 47 57 44 58 Z" fill="#2a2420" opacity=".55" filter="url(#${u}stub)"/>` : ""}
+      ${p.age > 50 ? `<path d="M41 37.4 C46 36.4 54 36.4 59 37.4 M42.6 35.2 C47 34.4 53 34.4 57.4 35.2" stroke="${s2}" stroke-width=".45" fill="none" opacity=".7"/>` : `<path d="M43 37 C47 36.4 53 36.4 57 37" stroke="${s2}" stroke-width=".35" fill="none" opacity=".45"/>`}
+    </g>
+    ${brow(43, 1)}${brow(57, -1)}
+    ${eye(43, .2)}${eye(57, -.2)}
+    <path d="M49.4 46 C49 50.4 47.6 53.2 46.6 55" stroke="${s2}" stroke-width=".7" fill="none" opacity=".7" stroke-linecap="round"/>
+    <path d="M46.2 55 C47.4 57 52.6 57 53.8 55 C53 56.2 51.6 56.4 50 56.2 C48.4 56.4 47 56.2 46.2 55 Z" fill="${s2}" opacity=".65"/>
+    <ellipse cx="48" cy="55.7" rx=".9" ry=".5" fill="#3a2520" opacity=".6"/><ellipse cx="52" cy="55.7" rx=".9" ry=".5" fill="#3a2520" opacity=".6"/>
+    <path d="M51 47 C51.6 50 52.2 52 52.6 53.4" stroke="#fff" stroke-width=".6" opacity=".22" fill="none"/>
+    <path d="M${p.age > 50 ? 44.6 : 45.4} 57.6 C${p.age > 50 ? 43.4 : 44.4} 59 ${p.age > 50 ? 43.4 : 44.2} 60.6 ${p.age > 50 ? 44 : 44.8} 61.6" stroke="${s2}" stroke-width=".5" fill="none" opacity=".55"/>
+    <path d="M${p.age > 50 ? 55.4 : 54.6} 57.6 C${p.age > 50 ? 56.6 : 55.6} 59 ${p.age > 50 ? 56.6 : 55.8} 60.6 ${p.age > 50 ? 56 : 55.2} 61.6" stroke="${s2}" stroke-width=".5" fill="none" opacity=".55"/>
+    <path d="M45.4 60.6 C47.4 59.6 49 59.9 50 60.3 C51 59.9 52.6 59.6 54.6 60.6 C52.6 61.3 47.4 61.3 45.4 60.6 Z" fill="${p.lip}"/>
+    <path d="M45.6 60.8 C47.6 63.2 52.4 63.2 54.4 60.8 C52.4 61.6 47.6 61.6 45.6 60.8 Z" fill="${p.lip}" opacity=".75"/>
+    <path d="M45.4 60.7 C48 61.2 52 61.2 54.6 60.7" stroke="#5a3530" stroke-width=".45" fill="none"/>
+    <path d="M47.5 64.6 C49 65.2 51 65.2 52.5 64.6" stroke="${s2}" stroke-width=".4" fill="none" opacity=".6"/>
+    <path d="${p.hair_d}" fill="url(#${u}hr)"/>
+    ${p.part ? `<path d="${p.part}" stroke="${p.hair[1]}" stroke-width=".5" fill="none" opacity=".8"/>` : ""}
+    <path d="${p.hair_d}" fill="none" stroke="${p.hair[1]}" stroke-width="1.2" opacity=".35" filter="url(#${u}blur)"/>
+    <g clip-path="url(#${u}hc)" stroke="${p.hair[0]}" stroke-width=".3" fill="none" opacity=".5">${Array.from({ length: 14 }, (_, i) => `<path d="M${32 + i * 2.6} ${40 - Math.abs(7 - i) * 1.2} C${34 + i * 2.6} 30 ${42 + i * 1.4} 23 ${50 + i * .6} 21"/>`).join("")}</g>
+    ${p.glasses ? `<g fill="none" stroke="#2a2a2a" stroke-width=".9"><rect x="37.4" y="41.6" width="11" height="8" rx="2.6"/><rect x="51.6" y="41.6" width="11" height="8" rx="2.6"/><path d="M48.4 44.6 C49.4 43.6 50.6 43.6 51.6 44.6 M37.4 44 L33.2 43.2 M62.6 44 L66.8 43.2"/></g>
+      <g fill="#fff" opacity=".12"><rect x="38" y="42.2" width="4" height="7" rx="2"/><rect x="52.2" y="42.2" width="4" height="7" rx="2"/></g>` : ""}
+  </g>
+  <rect width="100" height="100" filter="url(#${u}grain)" opacity=".16" style="mix-blend-mode:multiply"/>
+  <rect width="100" height="100" fill="none" stroke="#000" stroke-opacity=".08"/>
+</svg>`;
 }
+
 function assetStatus(aid) {
   const pk = (S.packages || []).filter((p) => p.asset_id === aid), open = pk.reduce((a, p) => a + (p.latest?.open_flags || 0), 0);
   const seesFlags = can("view_packet") || S.session.user.role === "chief_of_station";
   return { open, hold: seesFlags && (open > 0 || pk.some((p) => p.route && !p.route.validated)), seesFlags };
 }
+const canWatch = () => ["validation_officer", "chief_of_station"].includes(S.session?.user?.role);
+const MV_KIND = { phone: ["Phone", "#38bdf8", "Personal phone"], work: ["Work phone", "#94a3b8", "Embassy-issued phone"], transit: ["Transit card", "#f59e0b", "Transit card tap"], ci: ["Countersurveillance", "#f87171", "Station countersurveillance"] };
+const hm = (ts) => String(ts).slice(11, 16);
+// The asset's movements are fetched once per sign-in (each fetch is a logged collection act), then shared by the banner and Live watch.
+async function loadMoves(aid) {
+  if (!canWatch()) return null;
+  (S.moves ||= {});
+  if (!(aid in S.moves)) { S.moves[aid] = null; try { S.moves[aid] = await api(`/api/assets/${aid}/movements`); } catch (_) { S.moves[aid] = { events: [], days: [] }; } }
+  return S.moves[aid];
+}
+// What has happened to this asset lately, newest first. Location items appear only for the validation officer and Chief.
+function assetUpdates(aid) {
+  const out = [], B = BRIEF_ASSETS[aid] || {}, dd = (d) => fmtDate(d);
+  for (const p of (S.packages || []).filter((x) => x.asset_id === aid)) {
+    const r = p.route || {}, at = p.uploaded_at || p.meeting_date;
+    out.push({ at, k: "file", t: `Case officer filed the ${dd(p.meeting_date)} meeting: ops cable and FIR` });
+    if (r.read) out.push({ at, k: "aavs", t: `AAVS checked the ${dd(p.meeting_date)} meeting against the Station's records` });
+    if (r.validated && (can("view_packet") || S.session.user.role === "chief_of_station")) out.push({ at, k: "ok", t: `Validation finished for the ${dd(p.meeting_date)} meeting` });
+    if (r.meeting) out.push({ at: r.meeting.at, k: "cos", t: `Chief of Station: ${r.meeting.label || r.meeting.decision} for the next meeting` });
+    if (r.report) out.push({ at: r.report.at, k: "cmo", t: `CMO: ${r.report.label || r.report.decision} (${dd(p.meeting_date)} report)` });
+  }
+  const mv = S.moves?.[aid];
+  if (mv?.events?.length) {
+    const lastDay = mv.days[mv.days.length - 1];
+    mv.events.filter((e) => e.ts.startsWith(lastDay)).forEach((e) => out.push({ at: e.ts, k: e.kind, loc: true,
+      t: e.kind === "ci" ? `Countersurveillance at ${e.near}: ${wholeSentences(e.detail).split(". ")[0]}.` : e.kind === "transit" ? `Transit card tapped at ${e.near} (${e.detail.split("· ")[1] || "transit"})` : `${MV_KIND[e.kind][2]} at ${e.near || "an unnamed spot"}` }));
+  }
+  out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  if (B.nextShort) out.splice(0, 0, { at: B.at, k: "next", t: `Next meeting ${B.next}`, next: true });
+  return out.slice(0, 8);
+}
+const UP_IC = { file: "upload", aavs: "scan", ok: "check", cos: "shield", cmo: "send", phone: "pin", work: "pin", transit: "pin", ci: "alert", next: "clock" };
+function upTicker(aid) {
+  const items = assetUpdates(aid); if (!items.length) return "";
+  return `<div class="up-tk" data-aid="${h(aid)}" data-i="0"><span class="up-live"><i></i>Latest</span>
+    <div class="up-list">${items.map((u, i) => `<span class="up-i k-${u.k} ${i ? "" : "on"}">${ic(UP_IC[u.k] || "info")}<span class="up-when">${u.next ? "Upcoming" : `${h(fmtDate(u.at))}${String(u.at).length > 10 ? " " + h(hm(u.at)) : ""}`}</span><span class="up-t">${h(u.t)}</span>${u.loc ? `<em>location</em>` : ""}</span>`).join("")}</div>
+    <span class="up-n">${items.length > 1 ? `<button class="linkbtn" data-act="upstep" data-d="-1" aria-label="Previous update">‹</button><b>1</b>/${items.length}<button class="linkbtn" data-act="upstep" data-d="1" aria-label="Next update">›</button>` : ""}</span></div>`;
+}
+function upStep(tk, d) {
+  const its = tk.querySelectorAll(".up-i"); if (its.length < 2) return;
+  const i = ((+tk.dataset.i || 0) + d + its.length) % its.length; tk.dataset.i = i;
+  its.forEach((e, j) => e.classList.toggle("on", j === i)); const b = tk.querySelector(".up-n b"); if (b) b.textContent = i + 1;
+}
+setInterval(() => document.querySelectorAll(".up-tk").forEach((tk) => { if (!tk.matches(":hover")) upStep(tk, 1); }), 4500);
+function assetFacts(aid) {
+  const r = (S.myAssets || []).find((x) => x.asset_id === aid) || {}, f = r.file || {};
+  const first = (s) => s ? String(s).split(/[.;:]|, (?=[a-z])/)[0] : "";
+  const lives = /Lives at ([^.,]+(?:, [A-Z][a-z]+)?)/.exec(f.routine || "")?.[1];
+  return [["Born", f.born], ["Lives", lives ? lives.replace("Na Hutich", "Na Hutích") : (aid === "A-022" ? "Žižkov, Prague" : "")], ["Family", first(f.family)],
+    ["Motivation", first(f.motivation)], ["Paid", f.compensation ? first(f.compensation) : ""], ["Meetings", first(f.meetings)]].filter(([, v]) => v);
+}
 function assetStrip() {
   const mine = myComps(); if (!mine.length) return "";
+  if (canWatch() && mine.some((a) => !(a in (S.moves || {})))) Promise.all(mine.map(loadMoves)).then(() => { if (S.view === "home") renderMain(); });
   return `<div class="as-strip">${mine.map((a) => {
-    const B = BRIEF_ASSETS[a] || {}, r = (S.myAssets || []).find((x) => x.asset_id === a) || {}, st = assetStatus(a);
-    return `<button class="card as-card" data-act="profile" data-aid="${h(a)}" style="--ac:${(ASSET_STYLE[a] || {}).color || "var(--accent)"}">
-      <span class="as-pic">${portrait(a, 64)}<em>Illustration</em></span>
-      <span class="as-t"><span class="as-k">Your ${mine.length > 1 ? "source" : "asset"}</span><b>${h(B.name || r.cryptonym || a)} <span class="mono faint">${h(a)}</span></b>
+    const B = BRIEF_ASSETS[a] || {}, r = (S.myAssets || []).find((x) => x.asset_id === a) || {}, st = assetStatus(a), f = r.file || {};
+    return `<div class="card as-card" style="--ac:${(ASSET_STYLE[a] || {}).color || "var(--accent)"}">
+      <div class="as-top"><button class="as-pic" data-act="profile" data-aid="${h(a)}" title="Open full profile">${portrait(a, 92)}<em>Illustration · fictional</em></button>
+      <div class="as-t"><span class="as-k">Your ${mine.length > 1 ? "source" : "asset"}</span><b>${h(B.name || r.cryptonym || a)} <span class="mono faint">${h(a)}</span></b>
         <span class="as-job">${h(B.job || r.cover_position || "")}</span>
         <span class="as-chips"><span class="chip ok">Active source</span>${B.recruited ? `<span class="chip">since ${h(B.recruited)}</span>` : ""}
-          ${B.nextShort ? `<span class="chip ${st.hold ? "hold" : ""}">Next meeting ${h(B.nextShort)}${st.hold ? " · HOLD" : ""}</span>` : ""}${st.seesFlags && st.open ? `<span class="chip disc">${plural(st.open, "flag")} open</span>` : ""}</span></span>
-      <span class="as-go">Full profile ${ic("right")}</span></button>`; }).join("")}</div>`;
+          ${B.nextShort ? `<span class="chip ${st.hold ? "hold" : ""}">Next meeting ${h(B.nextShort)}${st.hold ? " · HOLD" : ""}</span>` : ""}${st.seesFlags && st.open ? `<span class="chip disc">${plural(st.open, "flag")} open</span>` : ""}</span></div></div>
+      ${f.summary ? `<p class="as-sum">${h(f.summary)}</p>` : ""}
+      <dl class="as-facts">${assetFacts(a).map(([k, v]) => `<div><dt>${h(k)}</dt><dd>${h(v)}</dd></div>`).join("")}</dl>
+      ${upTicker(a)}
+      <div class="as-acts"><button class="btn sm" data-act="profile" data-aid="${h(a)}">${ic("user")} Full profile</button>
+        ${canWatch() ? `<button class="btn sm" data-act="watch" data-aid="${h(a)}">${ic("pin")} Live watch</button>` : `<span class="as-lock">${ic("lock")} Location records stay with validation</span>`}</div></div>`; }).join("")}</div>`;
 }
+Object.assign(ICON, {
+  pin: '<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0113 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
+  send: '<path d="M4 12l16-8-6 16-2.5-6.5L4 12z"/>',
+  scan: '<path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><path d="M7 12h10"/>',
+});
+
+// ------------------------------------------------------------------ Live watch: where the Station's records place the asset, played back as a live feed
+// Validation officer and Chief only (Guardrail 5). Records are synthetic and real; the "live" ticks after the last record are SIMULATED in the
+// browser, labelled as such, and never stored or used by AAVS.
+const W = { aid: null, day: null, t: 0, timer: null, map: null, layer: null, me: null, sim: [], speed: 1, playing: false };
+const tsMin = (ts) => { const d = new Date(ts.replace(" ", "T") + "Z"); return d.getTime() / 60000; };
+const minTs = (m) => new Date(m * 60000).toISOString().slice(0, 16).replace("T", " ");
+function watchEvents() { const mv = S.moves?.[W.aid]; return (mv?.events || []).filter((e) => e.ts.startsWith(W.day)); }
+function watchBounds() { const ev = watchEvents(); if (!ev.length) return [0, 0]; return [tsMin(ev[0].ts) - 20, tsMin(ev[ev.length - 1].ts) + 5]; }
+const watchIsTonight = () => { const mv = S.moves?.[W.aid]; return mv && W.day === mv.days[mv.days.length - 1]; };
+async function openWatch(aid) {
+  const mine = myComps().filter(() => canWatch()); if (!mine.length) return go("home");
+  W.aid = aid && mine.includes(aid) ? aid : W.aid && mine.includes(W.aid) ? W.aid : mine[0];
+  await loadMoves(W.aid);
+  const mv = S.moves[W.aid]; W.day = mv.days[mv.days.length - 1] || null; W.sim = [];
+  S.view = "watch"; render(); watchPlay(true);
+}
+function watchPage() {
+  if (!canWatch()) return `<div class="page narrow"><div class="card emptycard"><span class="glyph">${ic("lock")}</span><h3>Location records are not shown to this role</h3></div></div>`;
+  const mv = S.moves?.[W.aid], B = BRIEF_ASSETS[W.aid] || {}, mine = myComps();
+  if (!mv) return loading;
+  const days = [...mv.days].reverse();
+  return `<div class="page watch">
+    <div class="page-head"><div><h1>${ic("pin")} Live watch <span class="sim-badge"><i></i>SIMULATED · synthetic records</span></h1>
+      <p>Where the Station's records place <b>${h(B.name || W.aid)}</b> during an evening: their own phones, transit card and the countersurveillance team. Played back as a live feed. Only the validation officer and the Chief see this, and each view is logged.</p></div>
+      ${mine.length > 1 ? `<div class="wt-assets">${mine.map((a) => `<button class="seg ${a === W.aid ? "on" : ""}" data-act="watch" data-aid="${h(a)}">${portrait(a, 28)}${h((BRIEF_ASSETS[a] || {}).name || a)}</button>`).join("")}</div>` : ""}</div>
+    <div class="wt-days"><span>Evening</span>${days.map((d, i) => `<button class="seg ${d === W.day ? "on" : ""}" data-act="wtday" data-d="${d}">${i === 0 ? "Latest · " : ""}${h(fmtDate(d))}</button>`).join("")}</div>
+    <div class="wt-grid">
+      <div class="card wt-mapc"><div id="wt-map"></div>
+        <div class="wt-legend">${Object.entries(MV_KIND).map(([k, [t, c]]) => `<span><i style="background:${c}"></i>${t}</span>`).join("")}<span><i class="sim"></i>Simulated tick</span></div></div>
+      <div class="wt-side">
+        <div class="card wt-clock"><div class="wt-now"><span class="wt-state" id="wt-state"></span><b id="wt-time">--:--</b><span id="wt-date">${h(fmtDate(W.day || ""))}</span></div>
+          <div class="wt-where" id="wt-where"></div>
+          <div class="wt-bar"><i id="wt-prog"></i></div>
+          <div class="wt-ctl"><button class="btn sm" data-act="wtplay" id="wt-pp">${ic("pause")} Pause</button><button class="btn sm ghost" data-act="wtrestart">${ic("refresh")} Replay evening</button>
+            <button class="btn sm ghost" data-act="wtspeed" id="wt-sp">Speed 1×</button></div></div>
+        <div class="card wt-feedc"><div class="panel-h"><b>Feed</b><span class="faint">newest first · click to find on the map</span></div><ol class="wt-feed" id="wt-feed"></ol></div>
+      </div></div>
+    <p class="hint wt-note">${ic("info")} A phone record shows where the <b>phone</b> was, not who carried it. ${W.aid === "A-017" ? "AMBERLINE says they leave their phone at home before meetings, so a phone at home while their transit card is used across town is what their account predicts." : "TINDERBOX says they leave their phone in the parked mission vehicle before meetings."} Ticks marked <b>simulated</b> are generated in your browser for the demo and are not Station records.</p>
+  </div>`;
+}
+function initWatch() {
+  if (W.map) { try { W.map.remove(); } catch (_) {} W.map = null; }
+  const el = $("#wt-map"); if (!el || typeof L === "undefined") return;
+  const esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+  W.map = L.map(el, { scrollWheelZoom: false, keyboard: false });
+  L.tileLayer(esri + "Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", { attribution: "Tiles &copy; Esri", maxZoom: 18, maxNativeZoom: 16 }).addTo(W.map);
+  L.tileLayer(esri + "Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxZoom: 18, maxNativeZoom: 16 }).addTo(W.map);
+  el.classList.add("map-dark");
+  const pts = watchEvents().filter((e) => e.lat).map((e) => [e.lat, e.lon]);
+  if (pts.length) W.map.fitBounds(pts, { padding: [50, 50], maxZoom: 15 }); else W.map.setView([50.085, 14.42], 13);
+  W.layer = L.layerGroup().addTo(W.map); W.me = null;
+  watchDraw();
+}
+function watchDraw() {
+  const ev = watchEvents(), seen = ev.filter((e) => tsMin(e.ts) <= W.t), [a, b] = watchBounds();
+  const timeEl = $("#wt-time"); if (!timeEl) return watchStop();
+  timeEl.textContent = minTs(W.t).slice(11);
+  const live = W.t >= b && watchIsTonight();
+  $("#wt-state").innerHTML = live ? `<i class="live"></i>LIVE · simulated` : W.t >= b ? "End of records" : W.playing ? `<i class="rp"></i>Replaying` : "Paused";
+  $("#wt-prog").style.width = `${Math.min(100, ((W.t - a) / Math.max(1, b - a)) * 100)}%`;
+  const ph = [...seen].reverse().find((e) => e.kind === "phone"), lastAny = seen[seen.length - 1];
+  $("#wt-where").innerHTML = ph ? `<span class="wt-k" style="--c:${MV_KIND.phone[1]}">Phone</span> ${h(ph.near || "unnamed spot")} <span class="faint">since ${h(hm(ph.ts))}</span>`
+    + (lastAny && lastAny !== ph ? `<br><span class="wt-k" style="--c:${MV_KIND[lastAny.kind][1]}">${h(MV_KIND[lastAny.kind][0])}</span> ${h(lastAny.near || "")} <span class="faint">at ${h(hm(lastAny.ts))}</span>` : "") : `<span class="faint">No record yet this evening</span>`;
+  const sims = W.sim.filter((s) => s.m <= W.t);
+  const feed = [...seen.map((e) => ({ ...e, m: tsMin(e.ts) })), ...sims].sort((x, y) => y.m - x.m);
+  $("#wt-feed").innerHTML = feed.map((e, i) => e.sim
+    ? `<li class="wf sim ${i ? "" : "new"}"><span class="wf-t">${h(minTs(e.m).slice(11))}</span><span class="wf-k" style="--c:#64748b">Simulated</span><span class="wf-x">Phone still at ${h(e.near || "the same spot")}. <em>Generated for the demo, not a Station record.</em></span></li>`
+    : `<li class="wf k-${e.kind} ${i ? "" : "new"}" data-act="wtfly" data-lat="${e.lat || ""}" data-lon="${e.lon || ""}"><span class="wf-t">${h(hm(e.ts))}</span><span class="wf-k" style="--c:${MV_KIND[e.kind][1]}">${h(MV_KIND[e.kind][0])}</span>
+      <span class="wf-x"><b>${h(e.near || "Unnamed spot")}</b>${e.kind === "ci" ? `<span>${h(e.detail)}</span>` : e.kind === "transit" ? `<span>${h(e.detail)}</span>` : ""}<code>${h(e.ref)}</code></span></li>`).join("") || `<li class="wf empty">Waiting for the first record…</li>`;
+  if (!W.map) return;
+  W.layer.clearLayers();
+  const trail = seen.filter((e) => e.kind === "phone").map((e) => [e.lat, e.lon]);
+  if (trail.length > 1) L.polyline(trail, { color: MV_KIND.phone[1], weight: 3, opacity: .55, dashArray: "6 6" }).addTo(W.layer);
+  seen.filter((e) => e.lat).forEach((e) => {
+    const [t, c] = MV_KIND[e.kind];
+    const mk = e.kind === "ci" ? L.circle([e.lat, e.lon], { radius: 160, color: c, weight: 2, fillOpacity: .12 }) : L.circleMarker([e.lat, e.lon], { radius: e.kind === "phone" ? 6 : 7, color: "#0b1220", weight: 2, fillColor: c, fillOpacity: 1 });
+    mk.bindTooltip(`${hm(e.ts)} · ${t} · ${e.near || ""}`).addTo(W.layer);
+  });
+  if (ph) {
+    const sim = sims[sims.length - 1], pos = sim ? [sim.lat, sim.lon] : [ph.lat, ph.lon];
+    L.marker(pos, { keyboard: false, icon: L.divIcon({ className: "", iconSize: [26, 26], iconAnchor: [13, 13], html: `<div class="wt-me ${live ? "live" : ""}"></div>` }) })
+      .bindTooltip(`Phone · ${ph.near || ""}`, { direction: "top" }).addTo(W.layer);
+  }
+}
+function watchTick() {
+  const [, b] = watchBounds();
+  if (W.t < b) { W.t = Math.min(b, W.t + 1); watchDraw(); if (W.t >= b && watchIsTonight()) watchPlay(false); return; }
+  if (!watchIsTonight()) { W.playing = false; watchStop(); return watchDraw(); }
+  // After the last real record: a simulated "live" tick every few minutes, jittered around the last phone position.
+  W.t += 1;
+  const ph = [...watchEvents()].reverse().find((e) => e.kind === "phone");
+  if (ph && (W.t - b) % 6 === 0) W.sim.push({ sim: true, m: W.t, lat: ph.lat + (Math.random() - .5) * 0.0003, lon: ph.lon + (Math.random() - .5) * 0.0004, near: ph.near });
+  watchDraw();
+}
+function watchStop() { clearInterval(W.timer); W.timer = null; }
+function watchPlay(fromStart) {
+  watchStop();
+  if (fromStart) { W.t = watchBounds()[0]; W.sim = []; }
+  W.playing = true;
+  const [, b] = watchBounds();
+  W.timer = setInterval(() => { if (S.view !== "watch" || !$("#wt-time")) return watchStop(); watchTick(); }, W.t >= b ? 1000 : 110 / W.speed);
+  const pp = $("#wt-pp"); if (pp) pp.innerHTML = `${ic("pause")} Pause`;
+}
+function watchAct(act, t) {
+  if (act === "watch") { closeOverlays(); return openWatch(t.dataset.aid); }
+  if (act === "wtday") { W.day = t.dataset.d; W.sim = []; render(); return watchPlay(true); }
+  if (act === "wtrestart") { return watchPlay(true); }
+  if (act === "wtplay") { if (W.timer) { watchStop(); W.playing = false; t.innerHTML = `${ic("play")} Play`; watchDraw(); } else watchPlay(false); return; }
+  if (act === "wtspeed") { W.speed = W.speed === 1 ? 3 : W.speed === 3 ? 0.5 : 1; t.textContent = `Speed ${W.speed}×`; if (W.timer) watchPlay(false); return; }
+  if (act === "wtfly" && t.dataset.lat && W.map) W.map.flyTo([+t.dataset.lat, +t.dataset.lon], 16, { duration: .6 });
+  if (act === "upstep") upStep(t.closest(".up-tk"), +t.dataset.d);
+}
+
 async function profileModal(aid) {
   if (!S.myAssets) await loadMyAssets();
   const B = BRIEF_ASSETS[aid] || {}, r = (S.myAssets || []).find((x) => x.asset_id === aid) || {}, f = r.file || {}, st = assetStatus(aid);
@@ -4200,7 +4446,7 @@ async function profileModal(aid) {
         ${sec("Routine and tradecraft", kv([["Routine", f.routine], ["Devices", f.devices], ["Tradecraft", f.tradecraft || B.tradecraft], ["How you meet", B.meets], ["Meetings", f.meetings]]))}
       </div><div>
         ${canLoc ? sec("Last known location", seen ? `<div id="prof-loc" data-lat="${seen.lat}" data-lon="${seen.lon}" data-label="${h(seen.near || "")}"></div>
-            <p class="pf-loc"><b>${h(seen.near || `${(+seen.lat).toFixed(4)}, ${(+seen.lon).toFixed(4)}`)}</b> · ${h(fmtDate(seen.ts))} ${h(String(seen.ts).slice(11, 16))}<br><span>From phone record <code>${h(seen.ping_id)}</code> (${h(seen.description)}). It shows where the phone was, not who carried it. This view was logged as a collection act.</span></p>` : `<p class="hint">No location record held.</p>`)
+            <p class="pf-loc"><b>${h(seen.near || `${(+seen.lat).toFixed(4)}, ${(+seen.lon).toFixed(4)}`)}</b> · ${h(fmtDate(seen.ts))} ${h(String(seen.ts).slice(11, 16))}<br><span>From phone record <code>${h(seen.ping_id)}</code> (${h(seen.description)}). It shows where the phone was, not who carried it. This view was logged as a collection act.</span></p><button class="btn sm" data-act="watch" data-aid="${h(aid)}">${ic("pin")} Open Live watch</button>` : `<p class="hint">No location record held.</p>`)
           : `<section class="pf-s"><h4>Location</h4><p class="hint">${ic("lock")} Location records are not shown to ${isField() ? "case officers: validation stays independent of the officer who runs the asset" : "this role"}.</p></section>`}
         ${sec("Career", tl(f.career))}
         ${sec("Known contacts", f.contacts?.length ? `<ul class="af-ul">${f.contacts.map((x) => `<li>${h(x)}</li>`).join("")}</ul>` : "")}
