@@ -1481,7 +1481,7 @@ const lastSeen = () => { try { return localStorage.getItem(seenKey()) || weekAgo
 function notifications() {
   const me = meId(), out = [];
   if (!can("view_packet")) (S.released || []).forEach((r) => out.push({ at: r.decided_at, icon: "file", tone: r.status === "DISCREPANCY" ? "disc" : "",
-    title: `New ruling: ${DECISION_SHORT[r.decision]}`, text: r.claim_text, go: isField() ? `data-act="jump" data-to="feedback"` : `data-view="released"` }));
+    title: `New ruling: ${DECISION_SHORT[r.decision]}`, text: r.claim_text, go: isField() ? `data-act="jump" data-to="fb-need"` : `data-view="released"` }));
   (S.threads || []).forEach((t) => t.messages.forEach((m) => {
     if (m.author === me) return;
     const who = persona(userById(m.author)).title;
@@ -1522,14 +1522,14 @@ function coReportingPanel() {
   const tile = (n, t, tone, act) => `<button class="co-tile ${tone}" ${act}><b>${n}</b><span>${t}</span></button>`;
   const steps = ms.map((m) => { const pend = pending(m), got = m.released_total;
     const st = !got ? ["wait", "With the station"] : pend ? ["act", `${plural(got, "ruling")} · ${pend} to answer`] : ["done", `${plural(got, "ruling")} · up to date`];
-    return `<li class="co-step ${st[0]}" ${got ? `data-act="jump" data-to="feedback"` : ""}><span class="co-node">${st[0] === "done" ? ic("check") : st[0] === "act" ? ic("alert") : ic("minus")}</span>
+    return `<li class="co-step ${st[0]}" ${got ? `data-act="jump" data-to="fb-need"` : ""}><span class="co-node">${st[0] === "done" ? ic("check") : st[0] === "act" ? ic("alert") : ic("minus")}</span>
       <b>${h(fmtDate(m.meeting_date).replace(/ \d{4}$/, ""))}</b><span class="co-chip">${h(st[1])}</span></li>`; }).join("");
   const nextStep = nx ? `<li class="co-step next"><span class="co-node">${ic("play")}</span><b>${h(fmtDate(nx.date).replace(/ \d{4}$/, ""))}</b>
       <span class="co-chip">Next meeting · in ${days} day${days === 1 ? "" : "s"}</span></li>` : "";
   const tot = {}; ms.forEach((m) => Object.entries(m.released).forEach(([k, v]) => (tot[k] = (tot[k] || 0) + v)));
   const all = Object.values(tot).reduce((a, b) => a + b, 0), DCOL = { confirmed: "#e5484d", dismissed: "#2fb37a", further_validation: "#e6a23c" };
   return `<div class="card panel co-rep"><div class="panel-h"><b>${ic("checklist")} My reporting</b><span class="hint">From your own cables and the rulings released to you</span></div>
-    <div class="co-tiles">${tile(waitingYou, "waiting on you", waitingYou ? "hot" : "", `data-view="followups"`)}${tile(released, "rulings released to you", "", `data-act="jump" data-to="feedback"`)}
+    <div class="co-tiles">${tile(waitingYou, "waiting on you", waitingYou ? "hot" : "", `data-view="followups"`)}${tile(released, "rulings released to you", "", `data-act="jump" data-to="fb-need"`)}
       ${tile(withStation, `meeting${withStation === 1 ? "" : "s"} with the station`, "", "")}${tile(nx ? fmtDate(nx.date).replace(/ \d{4}$/, "") : "—", nx ? `next meeting · in ${days} day${days === 1 ? "" : "s"}${nx.site ? " · " + h(nx.site) : ""}` : "no next meeting set", nx && days <= 3 ? "soon" : "", "")}</div>
     <ol class="co-steps">${steps}${nextStep}</ol>
     ${all ? `<div class="co-fb"><span class="eyebrow">Station feedback so far</span><div class="co-bar">${Object.entries(tot).map(([k, v]) => `<i style="width:${(v / all) * 100}%;background:${DCOL[k] || "#999"}"></i>`).join("")}</div>
@@ -1549,7 +1549,7 @@ function fieldHome() {
   const steps = stepStrip([
     { t: "Submit reporting", sub: "Upload the meeting package", act: `data-act="upload"` },
     { t: "Station validates", sub: `${plural(pk.length, "meeting")} submitted · you're notified of rulings`, state: "info" },
-    { t: "Read the feedback", sub: "Rulings released to you", count: rel.length, act: `data-act="jump" data-to="feedback"` },
+    { t: "Read the feedback", sub: "Rulings released to you", count: rel.length, act: `data-act="jump" data-to="fb-need"` },
     { t: "Respond", sub: "Answer questions, send updates", count: waitingMe + unanswered, act: `data-view="followups"` },
   ]);
   const cards = assets.map((a) => {
@@ -1567,8 +1567,13 @@ function fieldHome() {
   const fb = rel.slice().sort((a, b) => String(b.decided_at).localeCompare(String(a.decided_at))).map((r) => `<details class="card fb fb-line"><summary><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="fb-claim">${h(r.claim_text)}</span><span class="faint small">${h(fmtDate(r.decided_at))}</span>${threadFor("finding", r.finding_id) ? `<span class="fb-t">${ic("chat")}</span>` : ""}${ic("down")}</summary>
       <div class="fb-b"><p class="fb-why">${PM}<b>Station's reasoning:</b> “${h(r.rationale)}”</p>
       ${threadPreview("finding", r.finding_id, { title: "Your response", label: r.claim_text, asset: r.asset_id, empty: "Add context, confirm you will re-debrief, or ask the station a question." })}</div></details>`).join("");
-  return `<div class="page">${hello()}
-    ${coFeedback()}
+  const pend = pendingFiling().length, fbk = coFeedbackParts();
+  return `<div class="page co-home">${whoBar()}
+    ${coOverview()}
+    ${pend ? nextStep() : ""}
+    <div class="co-grid"><div class="co-main">${fbk.need}</div><aside class="co-side" id="as-co">${assetStrip()}</aside></div>
+    ${homeRoutes()}
+    ${fbk.done}
     <details class="more-fold home-more"><summary>${ic("down")} More: your reporting record and the asset file</summary>
     ${coReportingPanel()}
     ${(S.myAssets || []).filter((a) => a.file).map((a) => assetFileCard({ file: { ...a.file, watch_points: null, testing: null } }).replace('<details class="card afile" open>', `<details class="card afile"><!-- ${h(a.asset_id)} -->`).replace("Asset file</b>", `Asset file · ${h(a.cryptonym || a.asset_id)}</b>`)).join("")}</details>
@@ -2849,7 +2854,7 @@ function opsCounters() {
     c.push(["Replies waiting", th.filter((t) => t.status === "open" && t.waiting_on === "station").length, `data-view="followups"`]);
   } else if (isField()) {
     c.push(["Waiting on you", th.filter((t) => t.status === "open" && t.waiting_on === "field").length, `data-view="followups"`]);
-    c.push(["Rulings released", (S.released || []).length, `data-act="jump" data-to="feedback"`]);
+    c.push(["Rulings released", (S.released || []).length, `data-act="jump" data-to="fb-need"`]);
   } else if (role === "chief_of_station") {
     c.push(["Dismissals to review", (S.csQueue || []).length, `data-view="home"`]);
     c.push(["Refused requests", (S.audit || []).filter((r) => r.action.startsWith("denied")).length, `data-view="audit"`]);
@@ -4006,7 +4011,9 @@ function nextStep() {
   if (role === "case_officer") {
     if (pend.length) return card(`File your ${h(fmtDate(pend[0].meeting_date))} meeting`, "Upload the ops cable and the FIR you wrote after the meeting. AAVS and the station's validation officer check it next.", `<button class="btn primary lg" data-act="upload">${ic("upload")} Upload meeting package</button>`, "go");
     const fresh = (S.released || []).filter((r) => isNewRuling(r.finding_id) && !threadFor("finding", r.finding_id)).length;
-    if (fresh) return card(`Read ${plural(fresh, "new ruling")} on your reporting`, "The station has ruled on claims from your meetings. Read each ruling and its reason, and reply if you have context.", `<button class="btn primary lg" data-act="jump" data-to="feedback">Read the rulings ${ic("right")}</button>`, "go");
+    if (fresh) return card(`Read ${plural(fresh, "new ruling")} on your reporting`, "The station has ruled on claims from your meetings. Read each ruling and its reason, and reply if you have context.", `<button class="btn primary lg" data-act="jump" data-to="fb-need">Read the rulings ${ic("right")}</button>`, "go");
+    const need = (S.released || []).filter((r) => coReplyState(r)[0] === "you").length;
+    if (need) return card(`Reply to the station on ${plural(need, "ruling")}`, "The station ruled that these claims don't hold up. Re-debrief the asset, or reply with context the station may not have.", `<button class="btn primary lg" data-act="jump" data-to="fb-need">Go to replies ${ic("down")}</button>`, "go");
     return card("Nothing to do right now", "Your latest report is with the station. When the validation officer releases rulings to you, they appear below.");
   }
   if (role === "validation_officer") {
@@ -4047,6 +4054,44 @@ function coReplyState(r) {
   if (!t) return r.decision === "dismissed" ? ["none", "No reply needed"] : ["you", "Not answered yet"];
   if (t.status !== "open") return ["done", "Resolved"];
   return t.waiting_on === "field" ? ["you", "The station is waiting for your reply"] : ["sent", "You replied · waiting for the station"];
+}
+function coOverview() {
+  const rel = S.released || [], st = rel.map((r) => coReplyState(r)[0]);
+  const need = st.filter((x) => x === "you").length, sent = st.filter((x) => x === "sent").length, done = rel.length - need - sent, B = BRIEF_ASSETS[myComps()[0]] || {};
+  const tile = (n, t, sub, cls, to) => `<button class="co-ov ${cls}" data-act="jump" data-to="${to}"><b>${n}</b><span>${t}</span><em>${sub}</em></button>`;
+  return `<div class="co-ov-row">${tile(need, "Need your reply", need ? "the station is waiting on you" : "nothing waiting on you", need ? "hot" : "", "fb-need")}
+    ${tile(sent, "With the station", "you replied: awaiting their answer", "", "fb-need")}
+    ${tile(done, "Resolved", "settled, or no action needed", "ok", "fb-done")}
+    ${B.nextShort ? tile(h(B.nextShort), "Next meeting", h(B.next.split(" · ").slice(1).join(" · ")), "", "as-co") : ""}</div>`;
+}
+// v11: the rulings that need the case officer (full cards) sit apart from the settled ones (one line each, open for detail).
+function coFeedbackParts() {
+  const rel = S.released || [], pk = S.packages || [];
+  const meet = (r) => pk.find((p) => p.package_id === r.package_id)?.meeting_date || "";
+  const MEAN = { confirmed: { DISCREPANCY: "The station's records contradict this.", SIGNIFICANT_MATCH: "The station's concern stands." }, dismissed: "Checked: it holds up.", further_validation: "Still being checked." };
+  const mean = (r) => typeof MEAN[r.decision] === "string" ? MEAN[r.decision] : (MEAN[r.decision] || {})[r.status] || MEAN.confirmed.DISCREPANCY;
+  const src = (r) => /fir/i.test(r.filename || r.doc_ref || "") ? "FIR" : "Ops cable";
+  const btn = (r, st) => st === "none" ? "" : `<button class="btn sm ${st === "you" ? "primary" : ""}" data-act="fuopen" data-st="finding" data-sid="${h(r.finding_id)}" data-label="${h(r.claim_text)}" data-asset="${h(r.asset_id)}">${ic("chat")} ${st === "you" ? "Reply to the station" : "Open the conversation"}</button>`;
+  const full = (r) => { const [st, stt] = coReplyState(r);
+    return `<div class="cfb-r d-${r.decision}">
+      <div class="cfb-said"><span class="cfb-k">Meeting ${h(fmtDate(meet(r)))} · your asset said · ${h(src(r))} ${h(r.doc_ref || "")}${r.line_no ? `, line ${r.line_no}` : ""}</span><p class="cfb-q">“${h(r.claim_text)}”</p></div>
+      <div class="cfb-stat"><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="cfb-mean">${h(mean(r))}</span><span class="cfb-st s-${st}">${h(stt)}</span></div>
+      <div class="cfb-why"><span>Station's reason</span><p>${h(r.rationale)}</p></div>
+      <div class="cfb-do"><span>What to do</span><p>${h(coDo(r))}</p></div>
+      <div class="cfb-reply">${btn(r, st)}</div></div>`; };
+  const line = (r) => { const [st, stt] = coReplyState(r);
+    return `<details class="cfd-r d-${r.decision}"><summary><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="cfd-q">“${h(r.claim_text)}”</span><span class="cfd-m">${h(fmtDate(meet(r)))}</span><span class="cfb-st s-${st}">${h(stt)}</span>${ic("down")}</summary>
+      <div class="cfd-b"><div class="cfb-why"><span>Station's reason</span><p>${h(r.rationale)}</p></div><div class="cfb-do"><span>What to do</span><p>${h(coDo(r))}</p></div><div class="cfb-reply">${btn(r, st)}</div></div></details>`; };
+  const byDate = (a, b) => String(meet(b)).localeCompare(String(meet(a))) || String(b.decided_at).localeCompare(String(a.decided_at));
+  const open = rel.filter((r) => ["you", "sent"].includes(coReplyState(r)[0])).sort((a, b) => (coReplyState(a)[0] === "you" ? 0 : 1) - (coReplyState(b)[0] === "you" ? 0 : 1) || byDate(a, b));
+  const settled = rel.filter((r) => !open.includes(r)).sort(byDate);
+  const nYou = open.filter((r) => coReplyState(r)[0] === "you").length;
+  const need = `<section class="co-sec need" id="fb-need"><div class="co-sec-h"><span class="co-sec-ic">${ic("chat")}</span><div><b>Needs your reply${open.length ? ` · ${open.length}` : ""}</b>
+      <span>${rel.length ? "Station rulings on your asset's claims that are still open. You see the ruling and its reason, never the station's records." : "When the validation officer rules on a claim from your cables, it appears here."}</span></div>${nYou ? `<span class="co-badge">${nYou} waiting on you</span>` : ""}</div>
+    ${open.length ? `<div class="cfb-list">${open.map(full).join("")}</div>` : `<p class="co-empty">${ic("check")} Nothing waiting on you.${settled.length ? " Settled rulings are listed further down." : ""}</p>`}</section>`;
+  const done = settled.length ? `<section class="co-sec done" id="fb-done"><div class="co-sec-h"><span class="co-sec-ic ok">${ic("check")}</span><div><b>Resolved · ${settled.length}</b><span>Settled rulings, and claims that held up. Click one to see the station's reason and the conversation.</span></div></div>
+    <div class="cfd-list">${settled.map(line).join("")}</div></section>` : "";
+  return { need, done };
 }
 function coFeedback() {
   const rel = S.released || [], pk = S.packages || [];
@@ -4154,7 +4199,9 @@ function pkBrief(flags, ok, un) {
 }
 
 // ------------------------------------------------------------------ v9: the asset at a glance on every home, and the full profile one click away
-// The portrait is a drawn illustration of a fictional person: the scenario is synthetic and no real person is depicted.
+// Portraits are AI-generated faces of people who do not exist (StyleGAN, thispersondoesnotexist.com), labelled as such wherever they appear.
+// The drawn SVG below is the fallback for any asset without one.
+const PHOTO = { "A-017": "/static/img/portraits/A-017.jpg", "A-022": "/static/img/portraits/A-022.jpg" };
 const PORTRAIT = {
   "A-017": { bg: ["#c9cfd6", "#8e98a3"], skin: ["#f0c9a8", "#d9a27c", "#b97f5c"], lip: "#b9756a", hair: ["#4b3424", "#2c1d13"], iris: "#5b6b4a",
     suit: ["#3b4552", "#1f262f"], shirt: "#eef1f4", tie: ["#7b2f35", "#5a2027"], age: 42,
@@ -4166,6 +4213,7 @@ const PORTRAIT = {
 };
 let _pn = 0;
 function portrait(aid, size = 64) {
+  if (PHOTO[aid]) return `<img class="portrait photo" src="${PHOTO[aid]}" width="${size}" height="${size}" alt="AI-generated face of a fictional person (this person does not exist)" loading="lazy">`;
   const p = PORTRAIT[aid] || PORTRAIT["A-017"], u = `p${++_pn}`, [s0, s1, s2] = p.skin, w = p.heavy ? 1.06 : 1;
   const face = `M${50 - 17 * w} 44 C${50 - 17 * w} 28 41 20.5 50 20.5 C59 20.5 ${50 + 17 * w} 28 ${50 + 17 * w} 44 C${50 + 17.2 * w} 52 ${50 + 15.6 * w} 60 ${50 + 10.6 * w} 65.4 C${50 + 7 * w} 68.8 54 69.6 50 69.6 C46 69.6 ${50 - 7 * w} 68.8 ${50 - 10.6 * w} 65.4 C${50 - 15.6 * w} 60 ${50 - 17.2 * w} 52 ${50 - 17 * w} 44 Z`;
   const eye = (x, d) => `<path d="M${x - 3.6} 45.3 C${x - 2} 43.5 ${x + 2} 43.5 ${x + 3.6} 45.3 C${x + 2} 46.6 ${x - 2} 46.6 ${x - 3.6} 45.3 Z" fill="#f3ede6"/>
@@ -4293,7 +4341,7 @@ function assetStrip() {
   return `<div class="as-strip">${mine.map((a) => {
     const B = BRIEF_ASSETS[a] || {}, r = (S.myAssets || []).find((x) => x.asset_id === a) || {}, st = assetStatus(a), f = r.file || {};
     return `<div class="card as-card" style="--ac:${(ASSET_STYLE[a] || {}).color || "var(--accent)"}">
-      <div class="as-top"><button class="as-pic" data-act="profile" data-aid="${h(a)}" title="Open full profile">${portrait(a, 92)}<em>Illustration · fictional</em></button>
+      <div class="as-top"><button class="as-pic" data-act="profile" data-aid="${h(a)}" title="Open full profile">${portrait(a, 104)}<em>AI-generated · not a real person</em></button>
       <div class="as-t"><span class="as-k">Your ${mine.length > 1 ? "source" : "asset"}</span><b>${h(B.name || r.cryptonym || a)} <span class="mono faint">${h(a)}</span></b>
         <span class="as-job">${h(B.job || r.cover_position || "")}</span>
         <span class="as-chips"><span class="chip ok">Active source</span>${B.recruited ? `<span class="chip">since ${h(B.recruited)}</span>` : ""}
@@ -4454,13 +4502,17 @@ async function profileModal(aid) {
         ${f.watch_points ? sec(`${ic("alert")} Station watch points`, `<ul class="af-ul af-w">${f.watch_points.map((x) => `<li>${h(x)}</li>`).join("")}</ul>`) : ""}
       </div></div>
       ${isField() ? `<section class="pf-s"><h4>Your recent meetings</h4>${coIntro().replace(/<div class="card co-intro">/g, '<div class="co-intro">')}</section>` : ""}
-      <p class="hint pf-note">${ic("info")} Fictional training scenario: every person, record and report is invented. The portrait is an illustration.</p></div></div>`);
-  setTimeout(() => { const el = $("#prof-loc"); if (!el || typeof L === "undefined") return;
+      <p class="hint pf-note">${ic("info")} Fictional training scenario: every person, record and report is invented. The photo is an AI-generated face: this person does not exist.</p></div></div>`);
+  let tries = 0;
+  const initLoc = () => { const el = $("#prof-loc"); if (!el || typeof L === "undefined") return;
+    if (el._leaflet_id) return;
+    if (!el.offsetWidth || !el.offsetHeight) { if (++tries < 40) setTimeout(initLoc, 100); return; }     // wait until the pop-up has its size
     const m = L.map(el, { scrollWheelZoom: false, keyboard: false, zoomControl: true }), esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
     L.tileLayer(esri + "Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", { attribution: "Tiles &copy; Esri", maxZoom: 18, maxNativeZoom: 16 }).addTo(m);
     L.tileLayer(esri + "Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxZoom: 18, maxNativeZoom: 16 }).addTo(m);
     L.circleMarker([+el.dataset.lat, +el.dataset.lon], { radius: 9, color: "#fff", weight: 2, fillColor: "#38bdf8", fillOpacity: 1 }).addTo(m).bindTooltip(el.dataset.label || "Last phone record");
-    m.setView([+el.dataset.lat, +el.dataset.lon], 15); el.classList.add("map-dark"); }, 60);
+    m.setView([+el.dataset.lat, +el.dataset.lon], 15); el.classList.add("map-dark"); [250, 700, 1500].forEach((t) => setTimeout(() => m.invalidateSize(), t)); };
+  setTimeout(initLoc, 80);
 }
 
 // ------------------------------------------------------------------ v2: briefing view (one answer, one visual, details folded)
