@@ -2198,7 +2198,7 @@ function uploadDrawer() {
         <button type="button" class="linkbtn" data-act="pastetoggle" data-target="fir_text">Paste an FIR instead</button>
         <textarea name="fir_text" id="fir_text" hidden placeholder="REPORT: …"></textarea></div>
       <div class="callout">${ic("shield")}<span>Originals become read-only once ingested. Every line is numbered so any later flag traces to the exact sentence.</span></div></div>
-    <footer><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit">${ic("upload")} Ingest package</button></footer></form>`);
+    <footer><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit">${ic("upload")} Submit package</button></footer></form>`);
   document.querySelectorAll(".drop").forEach((zone) => {
     const input = zone.querySelector("input");
     const show = () => ($(`#${input.name}_names`).textContent = [...input.files].map((f) => f.name).join(" · "));
@@ -2327,6 +2327,8 @@ document.addEventListener("click", async (e) => {
     case "trdetail": S.triage = false; S.fullView = false; S.claimId = t.dataset.cid; return setStep(3);      // the claim's own page lives on step 3
     case "tropen": S.trOpen = S.trOpen?.cid === t.dataset.cid && S.trOpen?.dec === t.dataset.tdec ? null : { cid: t.dataset.cid, dec: t.dataset.tdec }; S._keepScroll = true; renderMain(); return setTimeout(() => $(`#trr-${t.dataset.cid}`)?.focus(), 30);
     case "trrecord": return triageRecord(t.dataset.cid);
+    case "upconfback": t.closest("form")?.querySelector(".up-confirm")?.remove(); return;
+    case "upconfirm": { const f = t.closest("form"); if (!f) return; f.dataset.confirmed = "1"; return f.requestSubmit(); }
     case "scrollto": { const el = document.querySelector(t.dataset.sel); if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600); } return; }
     case "dwopen": { S.dw = t.dataset.cid; S.trOpen = null; S.chg = null; S._keepScroll = true;
       const bn = document.querySelector(".banner"); if (bn) document.documentElement.style.setProperty("--dw-top", `${Math.round(bn.getBoundingClientRect().bottom)}px`);
@@ -2407,14 +2409,56 @@ document.addEventListener("submit", async (e) => {
   if (e.target.id === "passForm") { e.preventDefault(); return authenticate().catch((err) => { document.body.classList.add("pre"); toast(err.message, true); }); }
   if (e.target.id !== "uploadForm") return;
   e.preventDefault();
-  const btn = e.target.querySelector('[type="submit"]'); btn.disabled = true;
+  const form = e.target;
+  if (!form.dataset.confirmed) return uploadConfirm(form);           // safeguard: confirm before anything is sent
+  delete form.dataset.confirmed;
+  const docs = uploadSummary(form);
+  form.querySelector(".up-confirm")?.remove();
+  form.insertAdjacentHTML("beforeend", ingestAnim(docs));
+  const steps = [...form.querySelectorAll(".ing-steps li")], tick = (i) => steps[i]?.classList.add("on");
+  const timers = steps.map((_, i) => setTimeout(() => tick(i), 450 + i * 650));
+  const minTime = new Promise((res) => setTimeout(res, 450 + steps.length * 650 + 200));
   try {
-    const r = await api("/api/packages", { method: "POST", body: new FormData(e.target) });
-    closeOverlays(); toast(`Package ${r.package_id} ingested.`);
+    const [r] = await Promise.all([api("/api/packages", { method: "POST", body: new FormData(form) }), minTime]);
+    steps.forEach((_, i) => tick(i));
+    const ing = form.querySelector(".ing"); ing.classList.add("done");
+    ing.querySelector(".ing-done").innerHTML = `${ic("check")} <span><b>Filed with the station</b> ${h(r.package_id)} · ${plural(r.documents?.length || docs.files.length, "document")}, every line numbered and locked</span>`;
+    await new Promise((res) => setTimeout(res, 1500));
+    closeOverlays(); toast(`Package ${r.package_id} filed.`);
     await loadPackages();
     if (can("view_packet")) openPackage(r.package_id, 1); else go("home");
-  } catch (err) { toast(err.message, true); btn.disabled = false; }
+  } catch (err) {
+    timers.forEach(clearTimeout); form.querySelector(".ing")?.remove(); toast(err.message, true);
+  }
 });
+// What is about to be sent, read back from the form.
+function uploadSummary(form) {
+  const fd = new FormData(form), files = [];
+  const ops = form.querySelector('[name="ops_file"]').files, firs = form.querySelector('[name="fir_files"]').files;
+  if (ops.length) files.push({ kind: "Ops cable", name: ops[0].name }); else if ((fd.get("ops_text") || "").trim()) files.push({ kind: "Ops cable", name: "pasted text" });
+  [...firs].forEach((f) => files.push({ kind: "FIR", name: f.name })); if (!firs.length && (fd.get("fir_text") || "").trim()) files.push({ kind: "FIR", name: "pasted text" });
+  return { asset: fd.get("asset_id"), date: fd.get("meeting_date"), files };
+}
+function uploadConfirm(form) {
+  const d = uploadSummary(form), missing = [!d.date && "the meeting date", !d.files.some((f) => f.kind === "Ops cable") && "the ops cable", !d.files.some((f) => f.kind === "FIR") && "at least one FIR"].filter(Boolean);
+  if (missing.length) return toast(`Add ${missing.join(", ")} before submitting.`, true);
+  form.querySelector(".up-confirm")?.remove();
+  form.insertAdjacentHTML("beforeend", `<div class="up-confirm" role="alertdialog" aria-labelledby="upc-t"><div class="upc-box">
+      <span class="upc-ic">${ic("shield")}</span><h3 id="upc-t">Submit this meeting package?</h3>
+      <dl class="upc-dl"><dt>Asset</dt><dd>${h(BRIEF_ASSETS[d.asset]?.name || d.asset)} <span class="faint">${h(d.asset)}</span></dd><dt>Meeting</dt><dd>${h(fmtDate(d.date))}</dd>
+        ${d.files.map((f) => `<dt>${h(f.kind)}</dt><dd>${ic("file")} ${h(f.name)}</dd>`).join("")}</dl>
+      <p class="upc-warn">${ic("lock")} <span>Once submitted, the originals are <b>locked read-only</b>: they cannot be edited or withdrawn, and every line is numbered so any flag traces back to the exact sentence. The station's validation officer is notified.</span></p>
+      <div class="upc-act"><button type="button" class="btn" data-act="upconfback">${ic("back")} Go back and check</button><button type="button" class="btn primary lg" data-act="upconfirm">${ic("check")} Yes, submit</button></div></div></div>`);
+  setTimeout(() => form.querySelector('[data-act="upconfirm"]')?.focus(), 30);
+}
+function ingestAnim(d) {
+  const docs = d.files.slice(0, 3);
+  return `<div class="ing" role="status" aria-live="polite"><div class="ing-stage">
+      ${docs.map((f, i) => `<div class="ing-doc" style="--i:${i}">${ic("file")}<b>${h(f.kind)}</b><span>${h(f.name)}</span></div>`).join("")}
+      <div class="ing-vault">${ic("lock")}<span>Station records</span></div></div>
+    <ol class="ing-steps"><li>${ic("check")} Received by the station</li><li>${ic("check")} Every line numbered</li><li>${ic("check")} Originals locked read-only</li><li>${ic("check")} Sent to the validation officer</li></ol>
+    <div class="ing-done"><span class="spin"></span> Filing…</div></div>`;
+}
 $("#scrim").addEventListener("click", closeOverlays);
 document.addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);

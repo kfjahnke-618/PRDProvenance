@@ -2352,3 +2352,30 @@ body.cmd .eyebrow { letter-spacing: .12em; }
 body:has(.drawer) .guide-fab, body:has(.modal) .guide-fab, body:has(.dw) .guide-fab { display: none; }
 .drawer { top: calc(var(--dw-top, 22px) + env(safe-area-inset-top, 0px)); }
 .ns-run { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+/* ---------------------------------------------------------------- upload: confirm, then the ingest animation */
+.drawer { position: fixed; } #uploadForm { overflow: hidden; }
+.up-confirm, .ing { position: absolute; inset: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(4px); display: grid; place-items: center; padding: 24px; animation: fade .18s; }
+.upc-box { width: 100%; max-width: 440px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 22px; display: grid; gap: 14px; box-shadow: var(--shadow-lg); }
+.upc-ic { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); } .upc-ic svg { width: 22px; height: 22px; }
+.upc-box h3 { margin: 0; font-size: 20px; }
+.upc-dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 14px; } .upc-dl dt { color: var(--muted); } .upc-dl dd { margin: 0; display: flex; gap: 6px; align-items: center; } .upc-dl svg { width: 14px; height: 14px; color: var(--accent); }
+.upc-warn { margin: 0; display: flex; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--match-soft); border: 1px solid var(--match-line); font-size: 13.5px; line-height: 1.5; } .upc-warn svg { width: 16px; height: 16px; flex: none; margin-top: 2px; color: var(--match); }
+.upc-act { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.ing { align-content: center; gap: 22px; }
+.ing-stage { position: relative; width: min(420px, 100%); height: 150px; }
+.ing-doc { position: absolute; left: 0; top: calc(14px + var(--i) * 40px); width: 170px; display: grid; grid-template-columns: 18px 1fr; gap: 0 8px; align-items: center; padding: 8px 10px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--line-2); font-size: 12px;
+  animation: ingdoc 1.5s cubic-bezier(.5, 0, .3, 1) calc(.35s + var(--i) * .35s) forwards; }
+.ing-doc svg { width: 16px; height: 16px; color: var(--accent); grid-row: span 2; } .ing-doc b { font-size: 12.5px; } .ing-doc span { color: var(--muted); font-family: var(--mono); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ing-vault { position: absolute; right: 0; top: 25px; width: 120px; height: 100px; border-radius: 14px; border: 2px solid var(--accent); background: var(--accent-soft); display: grid; place-items: center; align-content: center; gap: 6px; color: var(--accent); font-size: 12px; font-weight: 600; animation: ingvault 1.2s ease-in-out .9s 2; }
+.ing-vault svg { width: 30px; height: 30px; }
+@keyframes ingdoc { 0% { transform: translateX(0) scale(1); opacity: 1; } 70% { transform: translateX(calc(min(420px, 100%) - 230px)) scale(.7); opacity: 1; } 100% { transform: translateX(calc(min(420px, 100%) - 200px)) scale(.4); opacity: 0; } }
+@keyframes ingvault { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 20%, transparent); } }
+.ing-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; width: min(420px, 100%); }
+.ing-steps li { display: flex; gap: 10px; align-items: center; font-size: 14.5px; color: var(--muted); transition: color .3s; }
+.ing-steps li svg { width: 18px; height: 18px; padding: 3px; border-radius: 50%; border: 2px solid var(--line-2); color: transparent; transition: all .3s; box-sizing: content-box; }
+.ing-steps li.on { color: var(--ink); } .ing-steps li.on svg { background: var(--ok); border-color: var(--ok); color: #04130c; }
+.ing-done { width: min(420px, 100%); display: flex; gap: 10px; align-items: center; color: var(--ink-2); font-size: 14px; }
+.ing.done .ing-done { color: var(--ok); } .ing.done .ing-done svg { width: 22px; height: 22px; flex: none; } .ing.done .ing-done span { color: var(--ink); line-height: 1.45; }
+.ing.done .ing-vault { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+@media (prefers-reduced-motion: reduce) { .ing-doc { animation: none; opacity: .3; } .ing-vault { animation: none; } }
