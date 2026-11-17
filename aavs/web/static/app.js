@@ -1530,15 +1530,12 @@ function fieldHome() {
       <div class="fb-b"><p class="fb-why">${PM}<b>Station's reasoning:</b> “${h(r.rationale)}”</p>
       ${threadPreview("finding", r.finding_id, { title: "Your response", label: r.claim_text, asset: r.asset_id, empty: "Add context, confirm you will re-debrief, or ask the station a question." })}</div></details>`).join("");
   return `<div class="page">${hello()}
+    ${coFeedback()}
     <details class="card co-fold"><summary><b>Your asset: background and recent meetings</b><span>How you meet, their tradecraft and access, and what your cables recorded</span>${ic("down")}</summary>${coIntro()}</details>
     <details class="more-fold home-more"><summary>${ic("down")} More: your reporting record and the asset file</summary>
     ${coReportingPanel()}
     ${(S.myAssets || []).filter((a) => a.file).map((a) => assetFileCard({ file: { ...a.file, watch_points: null, testing: null } }).replace('<details class="card afile" open>', `<details class="card afile"><!-- ${h(a.asset_id)} -->`).replace("Asset file</b>", `Asset file · ${h(a.cryptonym || a.asset_id)}</b>`)).join("")}</details>
-    <div class="dash-cols"><div class="dash-main">
-        <div id="feedback"><div class="eyebrow sec">Station feedback</div>
-          ${fb || `<div class="card empty">${ic("inbox")}<b>No rulings released to you yet.</b><span>When the station rules on your reporting and releases it to you, it appears here with space to respond. You never see the raw location or CI records.</span></div>`}</div></div>
-      <div class="dash-side"><div class="card panel board"><div class="panel-h"><b>${ic("bell")} Notifications ${unread ? `<span class="bdot inline">${unread} new</span>` : ""}</b>${unread ? `<button class="linkbtn" data-act="markread">Mark all read</button>` : ""}</div>
-          ${notes.slice(0, 8).map(notifRow).join("") || `<p class="hint">Nothing yet. You'll see new rulings and station messages here.</p>`}</div></div></div></div>`;
+  </div>`;
 }
 
 // ---- what each claim was checked against
@@ -3980,6 +3977,42 @@ function nextStep() {
 function whoBar(extra = "") {
   const u = S.session.user, p = persona(u);
   return `<div class="who-bar">${avatarFor(u)}<div><b>${h(p.title)}</b><span>${h(p.job)}</span></div>${extra}</div>`;
+}
+
+// ------------------------------------------------------------------ v6: the case officer's feedback, grouped by meeting, with what each ruling means for them
+const CO_DO = {
+  confirmed: { DISCREPANCY: "Re-debrief the asset on this at your next meeting, or reply with context the station may not have.", SIGNIFICANT_MATCH: "The concern stands. Raise it carefully at the next meeting and reply with anything you know." },
+  dismissed: "No action needed: the station checked it and it holds up.",
+  further_validation: "The station is still checking. You will hear when it is settled.",
+};
+const coDo = (r) => typeof CO_DO[r.decision] === "string" ? CO_DO[r.decision] : (CO_DO[r.decision] || {})[r.status] || CO_DO.confirmed.DISCREPANCY;
+function coReplyState(r) {
+  const t = threadFor("finding", r.finding_id);
+  if (!t) return r.decision === "dismissed" ? ["none", "No reply needed"] : ["you", "Not answered yet"];
+  if (t.status !== "open") return ["done", "Resolved"];
+  return t.waiting_on === "field" ? ["you", "The station is waiting for your reply"] : ["sent", "You replied · waiting for the station"];
+}
+function coFeedback() {
+  const rel = S.released || [], pk = S.packages || [];
+  if (!rel.length) return `<div class="card cfb" id="feedback"><div class="cfb-h"><div><b>What the station said about your reporting</b><span>When the validation officer rules on a claim from your cables, the ruling and their reason appear here. Nothing has been released to you yet.</span></div></div></div>`;
+  const groups = {};
+  rel.forEach((r) => (groups[r.package_id] ||= []).push(r));
+  const meet = (pid) => pk.find((p) => p.package_id === pid)?.meeting_date || "";
+  const order = Object.keys(groups).sort((a, b) => String(meet(b)).localeCompare(String(meet(a))));
+  const need = rel.filter((r) => coReplyState(r)[0] === "you").length;
+  const row = (r) => { const [st, stt] = coReplyState(r);
+    return `<div class="cfb-r d-${r.decision}">
+      <div class="cfb-top"><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><b>${h(r.claim_text)}</b></div>
+      <div class="cfb-why"><span>Station's reason</span><p>${h(r.rationale)}</p></div>
+      <div class="cfb-do"><span>What to do</span><p>${h(coDo(r))}</p></div>
+      <div class="cfb-reply"><span class="cfb-st s-${st}">${h(stt)}</span>${st === "none" ? "" : `<button class="btn sm ${st === "you" ? "primary" : ""}" data-act="fuopen" data-st="finding" data-sid="${h(r.finding_id)}" data-label="${h(r.claim_text)}" data-asset="${h(r.asset_id)}">${ic("chat")} ${st === "you" ? "Reply to the station" : "Open the conversation"}</button>`}</div></div>`; };
+  return `<div class="card cfb" id="feedback">
+    <div class="cfb-h"><div><b>What the station said about your reporting</b><span>When the validation officer rules on a claim from your cables, the ruling and their reason come here. You see the ruling, never the station's records.</span></div>
+      ${need ? `<div class="cfb-n"><b>${need}</b><span>need${need === 1 ? "s" : ""} your reply</span></div>` : ""}</div>
+    <div class="cfb-key"><span><i class="pill confirmed">Claim doesn't hold up</i> the records contradict what the asset told you: re-debrief them</span><span><i class="pill dismissed">Claim holds up</i> checked and fine: no action</span></div>
+    ${order.map((pid, i) => { const g = groups[pid], n = g.filter((r) => coReplyState(r)[0] === "you").length, d = meet(pid);
+      return `<details class="cfb-g" ${i === 0 ? "open" : ""}><summary><b>Meeting ${h(d ? fmtDate(d) : pid)}</b><span>${plural(g.length, "ruling")}${n ? ` · <em>${n} need${n === 1 ? "s" : ""} your reply</em>` : ""}</span><span class="cfb-ref">${h(g[0].doc_ref || "")}</span>${ic("down")}</summary>
+        <div class="cfb-list">${g.map(row).join("")}</div></details>`; }).join("")}</div>`;
 }
 
 // ------------------------------------------------------------------ v2: briefing view (one answer, one visual, details folded)

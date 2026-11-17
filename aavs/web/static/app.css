@@ -2379,3 +2379,23 @@ body:has(.drawer) .guide-fab, body:has(.modal) .guide-fab, body:has(.dw) .guide-
 .ing.done .ing-done { color: var(--ok); } .ing.done .ing-done svg { width: 22px; height: 22px; flex: none; } .ing.done .ing-done span { color: var(--ink); line-height: 1.45; }
 .ing.done .ing-vault { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
 @media (prefers-reduced-motion: reduce) { .ing-doc { animation: none; opacity: .3; } .ing-vault { animation: none; } }
+
+/* ---------------------------------------------------------------- v6: case officer feedback */
+.cfb { padding: 16px 18px; margin: 14px 0; display: grid; gap: 12px; }
+.cfb-h { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; } .cfb-h > div:first-child { display: grid; gap: 3px; flex: 1 1 480px; }
+.cfb-h b { font-size: 18px; } .cfb-h > div:first-child > span { color: var(--ink-2); font-size: 14px; line-height: 1.5; }
+.cfb-n { text-align: center; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent-soft); display: grid; } .cfb-n b { font-size: 24px; line-height: 1; color: var(--accent); } .cfb-n span { font-size: 12px; color: var(--ink-2); }
+.cfb-key { display: flex; gap: 8px 20px; flex-wrap: wrap; font-size: 13px; color: var(--muted); } .cfb-key span { display: inline-flex; gap: 8px; align-items: center; } .cfb-key i { font-style: normal; }
+.cfb-g { border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.cfb-g > summary { list-style: none; cursor: pointer; display: flex; gap: 12px; align-items: baseline; padding: 12px 14px; flex-wrap: wrap; } .cfb-g > summary::-webkit-details-marker { display: none; }
+.cfb-g > summary b { font-size: 15.5px; } .cfb-g > summary span { color: var(--muted); font-size: 13px; } .cfb-g > summary em { font-style: normal; color: var(--accent); font-weight: 600; }
+.cfb-ref { font-family: var(--mono); font-size: 11.5px !important; } .cfb-g > summary svg { width: 16px; height: 16px; margin-left: auto; color: var(--muted); align-self: center; transition: transform .2s; } .cfb-g[open] > summary svg { transform: rotate(180deg); }
+.cfb-list { display: grid; gap: 8px; padding: 0 10px 10px; }
+.cfb-r { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--line-2); border-radius: 10px; padding: 12px 14px; display: grid; gap: 8px; }
+.cfb-r.d-confirmed { border-left-color: var(--disc); } .cfb-r.d-dismissed { border-left-color: var(--ok); } .cfb-r.d-further_validation { border-left-color: var(--match); }
+.cfb-top { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; } .cfb-top .pill { flex: none; } .cfb-top b { font-size: 15px; line-height: 1.45; flex: 1 1 300px; }
+.cfb-why, .cfb-do { display: grid; grid-template-columns: 120px 1fr; gap: 10px; font-size: 13.5px; line-height: 1.5; }
+.cfb-why > span, .cfb-do > span { color: var(--muted); font-weight: 600; } .cfb-why p, .cfb-do p { margin: 0; } .cfb-why p { color: var(--ink-2); } .cfb-do p { color: var(--ink); font-weight: 500; }
+.cfb-reply { display: flex; gap: 10px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.cfb-st { font-size: 12.5px; color: var(--muted); } .cfb-st.s-you { color: var(--accent); font-weight: 600; } .cfb-st.s-done { color: var(--ok); }
+@media (max-width: 700px) { .cfb-why, .cfb-do { grid-template-columns: 1fr; gap: 2px; } }
