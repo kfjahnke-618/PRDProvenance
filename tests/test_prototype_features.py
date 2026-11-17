@@ -327,3 +327,27 @@ def test_audit_log_keeps_collection_acts_however_many_views_follow(client):
         audit.log("u.cos", "view_released", {}, asset_id="A-017")
     after = sum(1 for r in client.get("/api/audit").get_json() if r["action"].startswith("collection:"))
     assert after == before
+
+
+def test_class_demo_recorded_read_attaches_only_to_the_identical_sample_packet(client):
+    import io
+    as_user(client, "u.co")
+    up = lambda ops, fir: client.post("/api/packages", data={"asset_id": "A-017", "meeting_date": "2026-11-17",
+        "ops_file": (io.BytesIO(ops), "ops_cable_17nov.txt"), "fir_files": (io.BytesIO(fir), "fir_0463_17nov.txt")}, content_type="multipart/form-data")
+    d = config.ROOT / "data" / "demo" / "sample_upload"
+    ops, fir = (d / "ops_cable_17nov.txt").read_bytes(), (d / "fir_0463_17nov.txt").read_bytes()
+    same = up(ops, fir).get_json()["package_id"]
+    other = up(ops.replace(b"Dejvice", b"Holesovice", 1), fir).get_json()["package_id"]
+    assert client.post(f"/api/packages/{same}/recorded-read").status_code == 403          # only a validation officer runs reads
+    as_user(client, "u.vo")
+    r = client.post(f"/api/packages/{other}/recorded-read")
+    assert r.status_code == 409 and "different" in r.get_json()["error"]                 # a changed packet must be read live
+    run = client.post(f"/api/packages/{same}/recorded-read").get_json()["run_id"]
+    body = client.get(f"/api/runs/{run}").get_json()
+    assert body["run"]["status"] == "complete" and body["run"]["mode"] in ("claude", "claude_code") and len(body["items"]) >= 5
+    assert all(i["claim"]["package_id"] == same for i in body["items"])
+    assert client.get(f"/api/runs/{run}/trace").status_code == 200                         # the scan can be replayed
+    assert client.post(f"/api/packages/{same}/recorded-read").status_code == 409          # never attached twice
+    assert any(a["action"] == "demo_recorded_read_attached" and a["target"] == same for a in client.get("/api/audit").get_json())
+    st = client.get("/api/session").get_json()["demo_state"]
+    assert st and st["package_id"] == same and not st.get("live")                        # every screen says RECORDED

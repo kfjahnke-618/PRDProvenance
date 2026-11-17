@@ -263,6 +263,19 @@ def api_upload(user):
     return jsonify(package_id=package_id), 201
 
 
+@app.post("/api/packages/<package_id>/recorded-read")
+@api
+def api_recorded_read(user, package_id):
+    """PROTOTYPE (class demo): attach the recorded read of the identical 17 Nov sample packet instead of a live read."""
+    from ..recorded import NotEligible, attach
+    p = _package(package_id)
+    access.require(user, "run_validation", p["asset_id"])
+    try:
+        return jsonify(attach(user, package_id))
+    except NotEligible as e:
+        return jsonify({"error": str(e)}), 409
+
+
 @app.post("/api/packages/<package_id>/runs")
 @api
 def api_start_run(user, package_id):

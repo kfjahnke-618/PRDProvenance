@@ -411,7 +411,7 @@ async function go(view) {
 async function openPackage(id, step) {
   if (!can("view_packet")) { S.relPkg = id; return go("released"); }
   clearInterval(S.poll);
-  Object.assign(S, { view: "pkg", pkgId: id, run: null, runId: null, docs: null, docTab: 0, claimId: null, relDraft: {}, progress: null, triage: undefined, fOpen: null, fFilter: "all", mcSel: null, trOpen: null, ckTab: null, ckSel: null, rpSel: null, rpOrder: null, dw: null, chg: null, pkSub: null });      // a package always opens on its findings list
+  Object.assign(S, { view: "pkg", pkgId: id, run: null, runId: null, docs: null, docTab: 0, claimId: null, relDraft: {}, progress: null, triage: undefined, fOpen: null, fFilter: "all", mcSel: null, trOpen: null, ckTab: null, ckSel: null, rpSel: null, rpOrder: null, dw: null, chg: null, pkSub: null, catF: null });      // a package always opens on its findings list
   const p = pkg();
   S.step = step || stageOf(p).step;
   $("#stage").innerHTML = loading; renderTop();
@@ -440,6 +440,28 @@ async function openRun(runId) {
 }
 
 // ------------------------------------------------------------------ runs
+// Class demo: before the first read of a packet, choose a live read or the recorded read of the identical sample packet.
+function runChoice() {
+  const m = $("#modeSel")?.value, live = !m || isAI(m);
+  overlay(`<div class="modal run-choice" role="dialog" aria-labelledby="rc-t"><header><h3 id="rc-t">How should AAVS read this packet?</h3><button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
+    <div class="body"><div class="rc-grid">
+      <button class="rc-card live" data-act="runlive"><span class="rc-ic">${ic("bolt")}</span><b>${live ? "Run it live with Claude" : "Run it now (rules only)"}</b>
+        <span>${live ? "A real read, right now. Claude pulls out every claim, chooses which Station records can test each one, and runs the checks while you watch." : "The fast rules-only engine, no AI. Useful for testing."}</span>
+        <em>${live ? "About 3–4 minutes · every query logged" : "A few seconds"}</em></button>
+      <button class="rc-card rec" data-act="runrec"><span class="rc-ic">${ic("play")}</span><b>Use the recorded read</b>
+        <span>The same 17 Nov packet, read by AAVS with Claude on Mon 16 Nov. Opens instantly, and you can replay the scan to show how it worked.</span>
+        <em>Instant · marked RECORDED on every screen</em></button></div>
+      <p class="hint rc-note">${ic("info")} The recorded read only attaches if these files are word-for-word the 17 Nov sample packet; attaching it is written to the audit log. You can still run a live read afterwards.</p></div></div>`);
+}
+async function attachRecorded(btn) {
+  btn.disabled = true; btn.querySelector("em").textContent = "Attaching…";
+  try {
+    await api(`/api/packages/${S.pkgId}/recorded-read`, { method: "POST" });
+    try { const ss = await api("/api/session"); S.session.demo_state = ss.demo_state; } catch (_) {}
+    closeOverlays(); await loadPackages(); await openPackage(S.pkgId, 2);
+    toast("Recorded read attached. Press Replay the scan to show how AAVS worked.");
+  } catch (e) { btn.disabled = false; btn.querySelector("em").textContent = "Instant · marked RECORDED on every screen"; toast(e.message, true); }
+}
 async function startRun(forced) {
   const mode = forced || $("#modeSel")?.value || null;
   try {
@@ -2276,7 +2298,9 @@ document.addEventListener("click", async (e) => {
     return renderMain();
   }
   switch (t.dataset.act) {
-    case "run": return startRun();
+    case "run": return S.run ? startRun() : runChoice();
+    case "runlive": { const m = $("#modeSel")?.value || null; closeOverlays(); return startRun(m); }
+    case "runrec": return attachRecorded(t);
     case "source": return openSource(t.dataset.src);
     case "fuchip": { const box = $(`#fu_${t.dataset.key}`); if (!box) return; box.value = t.dataset.q; box.focus(); box.setSelectionRange(box.value.length, box.value.length); return; }
     case "fusend": { const box = $(`#fu_${t.dataset.key}`), body = box?.value.trim(); if (!body) return toast("Write a message first.", true);
@@ -2340,6 +2364,7 @@ document.addEventListener("click", async (e) => {
     case "upconfback": t.closest("form")?.querySelector(".up-confirm")?.remove(); return;
     case "upconfirm": { const f = t.closest("form"); if (!f) return; f.dataset.confirmed = "1"; return f.requestSubmit(); }
     case "scrollto": { const el = document.querySelector(t.dataset.sel); if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600); } return; }
+    case "catf": S.catF = t.dataset.k || null; S._keepScroll = true; return renderMain();
     case "dwopen": { S.dw = t.dataset.cid; S.trOpen = null; S.chg = null; S._keepScroll = true;
       const bn = document.querySelector(".banner"); if (bn) document.documentElement.style.setProperty("--dw-top", `${Math.round(bn.getBoundingClientRect().bottom)}px`);
       renderMain(); return setTimeout(() => $(".dw-b")?.scrollTo(0, 0), 0); }
@@ -3685,7 +3710,7 @@ function checkLines(f) {
     const win = pr.start && pr.end ? `${fmtTime(pr.start)}–${fmtTime(pr.end)}` : "";
     const found = sig.length ? sig.map((x) => `${h(x.text)}${(x.record_ids || []).length ? ` <span class="fact-ids">${x.record_ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}`).join("<br>")
       : ck.status !== "ok" ? "The check was refused or failed; nothing was used." : ck.records_returned ? `${plural(ck.records_returned, "record")} returned; none bears on the claim.` : "Nothing found.";
-    return `<li class="ck t-${tone}"><span class="ck-s">${ic(ck.check)}<b>${h(SRC_NAME[ck.check] || ck.check)}</b>${win ? `<span class="ck-w">${win}</span>` : ""}</span><span class="ck-r">${found}</span></li>`;
+    return `<li class="ck t-${tone}"><span class="ck-s">${catTag(ck.check)}${win ? `<span class="ck-w">${win}</span>` : ""}</span><span class="ck-r">${found}</span></li>`;
   }).join("");
 }
 const RESULT_LINE = { DISCREPANCY: "The records contradict this claim", SIGNIFICANT_MATCH: "The records match, but the match is a concern", CORROBORATED: "Supported by the records", UNCHECKED: "No Station record can settle this", NEEDS_CLARIFICATION: "Too ambiguous to check as written" };
@@ -3849,14 +3874,15 @@ function pkRow(it, n) {
   return `<tr class="pk-row s-${f.status} ${flag && !d ? "todo" : ""} ${S.dw === it.claim.claim_id ? "on" : ""}" data-act="dwopen" data-cid="${cid}">
     <td class="pk-n">${n}</td>
     <td class="pk-f"><span class="badge s-${f.status}">${h(resultShort(it))}</span><b>${h(it.claim.text)}</b><span class="pk-found">${h(keyFinding(it))}</span></td>
-    <td class="pk-s">${srcList(it)}</td>
+    <td class="pk-s">${checkedTags(it)}</td>
     <td class="pk-t">${trustCell(it)}</td>
     ${flag ? `<td class="pk-r">${rule}<button class="btn sm ${d ? "ghost" : "primary"}" data-act="dwopen" data-cid="${cid}">${d ? "View" : "Review"}</button></td>` : `<td class="pk-r"><button class="btn sm ghost" data-act="dwopen" data-cid="${cid}">View</button></td>`}</tr>`;
 }
 function pkTable(title, sub, list, cls, start) {
+  list = list.filter(catMatch);
   if (!list.length) return "";
   return `<section class="pk-sec ${cls}"><div class="pk-sh"><b>${title}</b><span>${sub}</span></div>
-    <div class="tblwrap"><table class="pk-t"><thead><tr><th></th><th>Finding</th><th>Where it came from</th><th>Trust</th><th>${cls === "flags" ? "Your ruling" : ""}</th></tr></thead>
+    <div class="tblwrap"><table class="pk-t"><thead><tr><th></th><th>Finding</th><th>What AAVS checked <span class="th-h">solid = records that count</span></th><th>Trust</th><th>${cls === "flags" ? "Your ruling" : ""}</th></tr></thead>
     <tbody>${list.map((it, i) => pkRow(it, start + i + 1)).join("")}</tbody></table></div></section>`;
 }
 // The meeting on a map: every timed record with a place, numbered in time order, coloured by what it says about the asset's account.
@@ -3897,7 +3923,11 @@ function packetPage(p, r) {
         <div class="pk-acts">${S.trace && isAI(r.mode) && !S.replay ? `<button class="btn" data-act="scan-replay">${ic("play")} Replay the scan</button>` : ""}
           ${cable.map((d) => `<button class="btn ghost" data-act="doc" data-doc="${h(d.doc_id)}" data-line="1">${ic("file")} ${d.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR"}</button>`).join("")}</div></div>
       <div class="pk-stats"><div class="pk-st s-flag"><b>${flags.length}</b><span>flagged</span></div><div class="pk-st s-ok"><b>${ok.length}</b><span>supported</span></div><div class="pk-st s-un"><b>${un.length}</b><span>can't verify</span></div></div></div>
+    ${pkBrief(flags, ok, un)}
     ${pkMap()}
+    <div class="pk-bd"><div class="pk-bdh"><b>The breakdown</b><span>Every finding: what AAVS found, which types of records it checked, and how far to trust it.</span></div>
+      ${trustScale()}${catFilter(its)}
+      ${S.catF && !its.some(catMatch) ? "" : S.catF ? `<p class="pk-shown">Showing ${its.filter(catMatch).length} of ${its.length} findings checked against <b>${h(CAT[S.catF][0])}</b>. <button class="linkbtn" data-act="catf" data-k="">Show all</button></p>` : ""}</div>
     ${pkTable(`<span class="pk-rn">1</span> Flagged: rule on each`, "The records contradict these claims or raise a concern. Click one to see the evidence and rule.", flags, "flags", 0)}
     ${pkTable(`<span class="pk-rn">2</span> Supported by the records`, "No ruling needed. Trust shows how much independent evidence backs each one.", ok, "ok", flags.length)}
     ${pkTable(`<span class="pk-rn">·</span> Couldn't be verified`, "No Station record covers these. They stay open questions, never treated as true.", un, "un", flags.length + ok.length)}
@@ -3929,7 +3959,7 @@ function dwPanel(it) {
       <div><span class="ckc-k">The asset said <button class="linkbtn ckd-src" data-act="doc" data-doc="${h(it.claim.doc_id)}" data-line="${it.claim.line_no}">${doc?.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR"} line ${it.claim.line_no} ${ic("right")}</button></span><p class="ckd-claim">${h(it.claim.text)}</p></div>
       <div class="dw-found t-${f.status}"><span class="ckc-k">What AAVS found</span><p>${h(kind0(it))}</p></div>
       ${isFlag(it) ? decideBox(it) : ""}
-      <section class="dw-s"><h4>Where it came from</h4><ul class="cks">${checkLines(f)}</ul></section>
+      <section class="dw-s"><h4>What AAVS checked, and what each record showed</h4><ul class="cks">${checkLines(f)}</ul></section>
       ${vis ? `<section class="dw-s">${vis}</section>` : ""}
       ${unc ? "" : `<section class="dw-s"><h4>How far to trust it</h4><div class="fl-score">${scoreLine(it)}</div>
         <ul class="dw-rely">${used.map((k) => `<li>${ic(k)}<b>${h(SRC_NAME[k] || k)}</b> <em>${h((SOURCE_RELY[k] || ["", ""])[0])}</em><span>${h((SOURCE_RELY[k] || ["", ""])[1])}</span></li>`).join("")}</ul></section>`}
@@ -4026,6 +4056,44 @@ function coFeedback() {
     ${order.map((pid, i) => { const g = groups[pid], n = g.filter((r) => coReplyState(r)[0] === "you").length, d = meet(pid);
       return `<details class="cfb-g" ${i === 0 ? "open" : ""}><summary><b>Meeting ${h(d ? fmtDate(d) : pid)}</b><span>${plural(g.length, "ruling")}${n ? ` · <em>${n} need${n === 1 ? "s" : ""} your reply</em>` : ""}</span><span class="cfb-ref">${h(g[0].doc_ref || "")}</span>${ic("down")}</summary>
         <div class="cfb-list">${g.map(row).join("")}</div></details>`; }).join("")}</div>`;
+}
+
+// ------------------------------------------------------------------ v7: record types with one name, colour and icon; a trust scale; "In brief"
+const CAT = { location_records: ["Phone location", "#38bdf8", "Where the asset's phone was"], transit_records: ["Transit card", "#2dd4bf", "Where the asset's transit card was tapped"],
+  ci_surveillance: ["Countersurveillance", "#f472b6", "What the Station's own team saw"], imagery: ["Station imagery", "#facc15", "Photos of named sites"],
+  open_source: ["Press", "#4ade80", "What was public, and when"], cross_source: ["Other sources", "#fb923c", "What the Station's other sources reported"],
+  prior_reporting: ["Asset's earlier reports", "#a78bfa", "What the asset said before (not independent)"] };
+const CAT_ORDER = Object.keys(CAT);
+function catTag(k, o = {}) {
+  const c = CAT[k] || [SRC_NAME[k] || k, "#94a3b8", ""];
+  return `<span class="cat ${o.off ? "off" : ""}" style="--c:${c[1]}" title="${h(c[2])}${o.off ? " · checked, nothing that bears on the claim" : ""}">${ic(k)}<b>${h(c[0])}</b>${o.ids?.length ? `<code>${o.ids.map(h).join(", ")}</code>` : ""}</span>`;
+}
+const checkedTypes = (it) => [...new Set((it.finding?.checks_selected?.checks || []).map((c) => c.check))];
+function checkedTags(it) {
+  const by = {}; backing(it).forEach((e) => (by[e.check] ||= []).push(e.record_id));
+  const types = [...new Set([...Object.keys(by), ...checkedTypes(it)])];
+  if (!types.length) return `<span class="pk-none">No Station source can test this</span>`;
+  return types.sort((a, b) => !!by[b] - !!by[a]).map((k) => catTag(k, { ids: by[k], off: !by[k] })).join("");
+}
+function trustScale() {
+  const m = (l, t) => meter({ lvl: l, t, why: "" }, false);
+  return `<div class="pk-scale"><b>Trust scale</b><span>${m(3, "Strong")}<em>two or more independent sources agree</em></span><span>${m(2, "Moderate")}<em>one direct source, repeated records, or the asset's own earlier words</em></span><span>${m(1, "Weak")}<em>a single outside record</em></span></div>`;
+}
+function catFilter(its) {
+  const k = S.catF || "", n = (c) => its.filter((i) => checkedTypes(i).includes(c)).length;
+  return `<div class="pk-cats"><b>Record types</b><button class="cat-f ${!k ? "on" : ""}" data-act="catf" data-k="">All <i>${its.length}</i></button>
+    ${CAT_ORDER.filter((c) => n(c)).map((c) => `<button class="cat-f ${k === c ? "on" : ""}" style="--c:${CAT[c][1]}" data-act="catf" data-k="${c}" title="${h(CAT[c][2])}">${ic(c)} ${h(CAT[c][0])} <i>${n(c)}</i></button>`).join("")}</div>`;
+}
+const catMatch = (it) => !S.catF || checkedTypes(it).includes(S.catF);
+function pkBrief(flags, ok, un) {
+  const P = S.picture, lead = P?.headline ? wholeSentences(P.headline) : "";
+  const types = (list) => [...new Set(list.flatMap((i) => backing(i).map((e) => e.check)))];
+  const li = (it) => `<li class="t-${it.finding.status}"><b>${h(resultShort(it))}:</b> ${h(it.claim.text)} <span class="pkb-src">${types([it]).map((k) => catTag(k)).join("")}</span></li>`;
+  return `<div class="card pk-brief"><div class="pkb-h"><b>In brief</b><span>AAVS's findings in a few lines. The breakdown follows; click any finding for everything behind it.</span></div>
+    ${lead ? `<p class="pkb-lead">${pv("aavs")} ${h(lead)}</p>` : ""}
+    <ul class="pkb-l">${flags.map(li).join("")}
+      ${ok.length ? `<li class="t-CORROBORATED"><b>Supported:</b> ${plural(ok.length, "claim")} backed by the records <span class="pkb-src">${types(ok).map((k) => catTag(k)).join("")}</span></li>` : ""}
+      ${un.length ? `<li class="t-UNCHECKED"><b>Can't verify:</b> ${plural(un.length, "claim")} no Station record covers. They stay open questions.</li>` : ""}</ul></div>`;
 }
 
 // ------------------------------------------------------------------ v2: briefing view (one answer, one visual, details folded)
@@ -4354,8 +4422,10 @@ const GUIDE_V2 = [
     say: "This is the AI at work. Claude pulls out every claim, decides which of seven read-only sources can test each one, writes its reason, and runs the queries. Every query is logged, and code checks every record it cites." },
   { who: "u.vo", go: "pkg-latest:2", title: "What AAVS found", steps: [
       [".pkgview .route", "The packet's pathway: the case officer filed it, AAVS checked it, now the validation officer rules; then the Chief and the CMO decide."],
+      [".pk-brief", "In brief: AAVS's findings in a few lines, each with the types of records behind it."],
       [".pk-map", "The meeting on the map: every timed record, numbered in order. Red conflicts with the asset's account, green supports it. Click a pin."],
-      [".pk-sec.flags", "One list of findings: what AAVS found, where it came from (the source and record IDs) and how far to trust it."]],
+      [".pk-bd", "The breakdown: the trust scale, and record types you can filter by. Try Countersurveillance, then All."],
+      [".pk-sec.flags", "Each finding: what AAVS found, which record types it checked (solid ones count, with record IDs) and how far to trust it."]],
     say: "AAVS pulled every claim out of the cable and the intelligence report and checked each one against the Station's records. Each row says what it found, which source it came from, and how far to trust it. AAVS suggests a ruling; it never makes one." },
   { who: "u.vo", go: "pkg-latest:2", title: "The validation officer rules", steps: [
       [".dw .rc-r, .pk-row.todo", "Click a flag. The panel shows AAVS's suggestion, why, and what accepting it means; then where it came from, the evidence, AAVS's reasoning and Ask AAVS."],
@@ -4382,7 +4452,7 @@ const GUIDE_V2 = [
 const GUIDE_LIVE = {
   "The case officer files the meeting": { steps: [[".next-step", "Every person's home starts with their next step. The case officer has to file the 17 Nov meeting; the pathway below shows it not filed yet."],
     ['[data-act="upload"]', "Upload the 17 Nov package: both files from Desktop › AAVS-sample-packet, then submit."]] },
-  "AAVS reads it": { go: "pkg-latest:1", steps: [['[data-act="run"], .scan', "Run AAVS live with Claude. It takes about 3 minutes; talk over the scan as the sources light up."]] },
+  "AAVS reads it": { go: "pkg-latest:1", steps: [['.run-choice, [data-act="run"], .scan', "Press Run AAVS, then choose: live with Claude (about 3–4 minutes; talk over the scan) or the recorded read (instant; then press Replay the scan)."]] },
 };
 const guideScenes = () => GUIDE_V2.map((sc) => (!S.session?.demo_state && GUIDE_LIVE[sc.title] ? { ...sc, ...GUIDE_LIVE[sc.title] } : sc));
 const gSteps = () => guideScenes().flatMap((sc, si) => sc.steps.map(([sel, text], k) => ({ si, k, n: sc.steps.length, sel, text })));

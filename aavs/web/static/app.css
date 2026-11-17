@@ -2401,3 +2401,42 @@ body:has(.drawer) .guide-fab, body:has(.modal) .guide-fab, body:has(.dw) .guide-
 @media (max-width: 700px) { .cfb-why, .cfb-do { grid-template-columns: 1fr; gap: 2px; } }
 .fu-quick { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; } .fu-quick > span { font-size: 12px; color: var(--muted); margin-right: 2px; }
 .fu-quick .nf-chip { font-size: 12.5px; text-align: left; white-space: normal; }
+/* run choice */
+.modal.run-choice { width: min(760px, 94vw); }
+.rc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.rc-card { all: unset; box-sizing: border-box; cursor: pointer; display: grid; gap: 8px; align-content: start; padding: 18px; border-radius: 14px; border: 2px solid var(--line-2); background: var(--panel-2); }
+.rc-card:hover, .rc-card:focus-visible { border-color: var(--accent); background: var(--accent-soft); } .rc-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rc-card[disabled] { opacity: .6; cursor: progress; }
+.rc-ic { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); } .rc-ic svg { width: 20px; height: 20px; }
+.rc-card.rec .rc-ic { background: var(--match-soft); color: var(--match); }
+.rc-card b { font-size: 17px; } .rc-card span { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); } .rc-card em { font-style: normal; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.rc-note { display: flex; gap: 6px; align-items: flex-start; margin: 12px 0 0; font-size: 12.5px; } .rc-note svg { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+@media (max-width: 640px) { .rc-grid { grid-template-columns: 1fr; } }
+
+/* ---------------------------------------------------------------- v7: record-type tags, trust scale, in brief */
+.cat { --c: #94a3b8; display: inline-flex; gap: 5px; align-items: center; padding: 3px 8px 3px 6px; border-radius: 7px; font-size: 12.5px; line-height: 1.3; margin: 0 4px 4px 0;
+  background: color-mix(in srgb, var(--c) 16%, transparent); border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); color: var(--ink); }
+.cat svg { width: 13px; height: 13px; color: var(--c); flex: none; } .cat b { font-weight: 600; } .cat code { font-size: 10.5px; color: var(--ink-2); margin-left: 2px; }
+.cat.off { background: transparent; border-style: dashed; color: var(--muted); } .cat.off b { font-weight: 500; }
+.th-h { font: 500 10px/1 var(--sans); letter-spacing: 0; text-transform: none; color: var(--faint, var(--muted)); margin-left: 6px; }
+.pk-brief { padding: 16px 18px; display: grid; gap: 10px; }
+.pkb-h { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; } .pkb-h b { font-size: 18px; } .pkb-h span { color: var(--muted); font-size: 13px; }
+.pkb-lead { margin: 0; font-size: 15px; line-height: 1.55; color: var(--ink); display: flex; gap: 8px; align-items: baseline; }
+.pkb-l { margin: 0; padding-left: 20px; display: grid; gap: 7px; font-size: 14.5px; line-height: 1.5; }
+.pkb-l li::marker { color: var(--muted); } .pkb-l li.t-DISCREPANCY::marker, .pkb-l li.t-DISCREPANCY > b { color: var(--disc); } .pkb-l li.t-SIGNIFICANT_MATCH > b { color: var(--match); } .pkb-l li.t-CORROBORATED > b { color: var(--ok); } .pkb-l li.t-UNCHECKED > b { color: var(--muted); }
+.pkb-src { display: inline; margin-left: 4px; } .pkb-src .cat { margin: 0 3px 0 0; vertical-align: 1px; }
+.pk-bd { display: grid; gap: 10px; padding-top: 6px; }
+.pk-bdh { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; } .pk-bdh b { font-size: 20px; } .pk-bdh span { color: var(--muted); font-size: 13.5px; }
+.pk-scale { display: flex; gap: 8px 18px; flex-wrap: wrap; align-items: center; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); font-size: 13px; }
+.pk-scale > b { font-size: 13px; color: var(--ink-2); } .pk-scale > span { display: inline-flex; gap: 8px; align-items: center; } .pk-scale em { font-style: normal; color: var(--muted); }
+.pk-cats { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; } .pk-cats > b { font-size: 13px; color: var(--ink-2); margin-right: 4px; }
+.cat-f { --c: var(--accent); all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--line-2); font-size: 13px; color: var(--ink-2); }
+.cat-f svg { width: 14px; height: 14px; color: var(--c); } .cat-f i { font-style: normal; font: 700 11px/1 var(--mono); color: var(--muted); }
+.cat-f:hover { border-color: var(--c); color: var(--ink); } .cat-f:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cat-f.on { background: color-mix(in srgb, var(--c) 18%, transparent); border-color: var(--c); color: var(--ink); font-weight: 600; }
+.pk-shown { margin: 0; font-size: 13px; color: var(--ink-2); }
+.dw .ck-s .cat { margin: 0; }
+.modal.run-choice .body { padding: 18px 20px 20px; }
+.pkb-l li { color: var(--ink); }
+/* keep each map's internal layers inside its own box, under panels and pop-ups */
+#meet-map, #ping-map, .pk-map, .map { position: relative; z-index: 0; isolation: isolate; }
