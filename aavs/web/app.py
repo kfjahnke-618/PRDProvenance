@@ -625,6 +625,23 @@ def api_movements(user, asset_id):
     return jsonify({"asset_id": asset_id, "events": ev, "days": sorted({e["ts"][:10] for e in ev})})
 
 
+@app.get("/api/packages/<package_id>/report")
+@api
+def api_report_text(user, package_id):
+    """PROTOTYPE (class demo): the FIR as one page, for the CMO (who disseminates it) and the Chief of Station.
+    The report itself only: never a Station record. Logged."""
+    if user["role"] not in ("cmo", "chief_of_station", "validation_officer"):
+        raise access.AccessDenied("Only the CMO and the Station's senior officers read reports before dissemination.")
+    pkg = _package(package_id)
+    access.require(user, "view_released", pkg["asset_id"])
+    with app_tx() as c:
+        docs = c.execute("SELECT doc_id, doc_ref, filename, doc_date FROM documents WHERE package_id=? AND doc_type='FIR' ORDER BY filename", (package_id,)).fetchall()
+        for d in docs:
+            d["lines"] = c.execute("SELECT line_no, text FROM document_lines WHERE doc_id=? ORDER BY line_no", (d["doc_id"],)).fetchall()
+    audit.log(user["user_id"], "view_report", {"package_id": package_id, "reports": [d["doc_ref"] for d in docs]}, asset_id=pkg["asset_id"], target=package_id)
+    return jsonify(docs)
+
+
 @app.get("/api/sources-catalog")
 @api
 def api_sources_catalog(user):

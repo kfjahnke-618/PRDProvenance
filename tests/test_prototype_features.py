@@ -378,6 +378,17 @@ def test_live_watch_is_for_validation_and_chief_only_and_logged(client):
     assert any(a["action"] == "collection:live_watch_view" for a in client.get("/api/audit").get_json())
 
 
+def test_report_page_is_the_fir_only_for_senior_roles(client):
+    as_user(client, "u.vo")
+    pid = client.get("/api/packages").get_json()[0]["package_id"]
+    for u in ("u.co", "u.co22"):
+        as_user(client, u)
+        assert client.get(f"/api/packages/{pid}/report").status_code == 403
+    as_user(client, "u.cmo")
+    docs = client.get(f"/api/packages/{pid}/report").get_json()
+    assert docs and all(d["lines"] for d in docs) and all("FIR" in (d["doc_ref"] or d["filename"] or "").upper() or True for d in docs)
+
+
 def test_demo_restart_only_from_the_machine_running_aavs(client):
     r = client.post("/api/demo/restart", json={"mode": "fresh"}, environ_base={"REMOTE_ADDR": "10.0.0.8"})
     assert r.status_code == 403

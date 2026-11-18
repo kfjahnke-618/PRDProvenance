@@ -2401,6 +2401,9 @@ document.addEventListener("click", async (e) => {
     case "dwclose": S.dw = null; S.trOpen = null; S.chg = null; S._keepScroll = true; return renderMain();
     case "dwchange": S.chg = t.dataset.cid; S.trOpen = null; S._keepScroll = true; return renderMain();
     case "relall": return releaseDefaults();
+    case "relask": return relAskModal();
+    case "relgo": { closeOverlays(); await releaseDefaults(); return sentPop("Rulings sent", "to the case officer, the Chief of Station and the CMO"); }
+    case "cmdask": return t.dataset.kind === "report" ? reportPreview(t.dataset.cpkg, t.dataset.cdec) : meetingConfirm(t.dataset.cpkg, t.dataset.cdec);
     case "pktab": S.pkTab = t.dataset.k; S.dw = null; renderMain(); return $(".pk-tabs")?.scrollIntoView({ block: "nearest" });
     case "acceptrest": return acceptRestModal();
     case "acceptgo": return acceptRestGo();
@@ -2424,9 +2427,10 @@ document.addEventListener("click", async (e) => {
     case "cmochange": S.cmoChange = t.dataset.dpk; return renderKeep();
     case "cmd": { const pkgId = t.dataset.cpkg, kind = t.dataset.kind, dec = t.dataset.cdec, note = ($(`#cmdnote-${pkgId}`)?.value || "").trim();
       try { await api(`/api/packages/${pkgId}/command`, { method: "POST", json: { kind, decision: dec, note } });
-        toast(kind === "meeting" ? `Meeting decision recorded: ${MEET_LABEL[dec]}.` : `Report decision recorded: ${REP_LABEL[dec]}.`);
+
         if (kind === "report") S.cmoPkg = pkgId; S.cosChange = null; S.cmoChange = null; await Promise.all([loadOversight(), loadPackages()]); S._keepScroll = true; render();
-        if (kind === "report") finaleModal(pkgId);
+        closeOverlays();
+        if (kind === "report") finaleModal(pkgId); else sentPop(`Decision sent: ${MEET_LABEL[dec]}`, "to the case officer and the CMO");
         return; }
       catch (err) { toast(err.message, true); return; } }
     case "draftreason": { const it = current(), f = it?.finding; if (!f) return;
@@ -3466,7 +3470,7 @@ function chiefDesk() {
       ${deskOptions(opts, sel, "cossel", `data-dpk="${h(m.package_id)}"`)}
       ${sel ? `<label class="dk-lbl" for="cmdnote-${h(m.package_id)}">${sel === "go" ? "Note (optional)" : "Your reason (the case officer sees it)"}</label>
         <textarea id="cmdnote-${h(m.package_id)}" class="dk-note" rows="4">${sel === sk ? h(stext) : ""}</textarea>
-        <button class="btn primary lg" data-act="cmd" data-kind="meeting" data-cpkg="${h(m.package_id)}" data-cdec="${sel}">Record decision: ${h(MEET_LABEL[sel])}</button>`
+        <button class="btn primary lg" data-act="cmdask" data-kind="meeting" data-cpkg="${h(m.package_id)}" data-cdec="${sel}">Record decision: ${h(MEET_LABEL[sel])}</button>`
         : `<p class="dk-hint">Pick one. The suggestion follows the Station's rules and the rulings on the left; the decision is yours.</p>`}</section>`;
   }
   return `<div class="card dk"><div class="dk-h"><div><span class="dk-k">Your decision · the next meeting</span><h3>${h(dkName(m.asset_id))} · ${when}</h3></div>${countdown(meetingAt(m), hold ? null : "ok")}</div>
@@ -3509,7 +3513,7 @@ function cmoDesk() {
       ${deskOptions(opts, sel, "cmosel", `data-dpk="${h(d.package_id)}"`)}
       ${sel ? `<label class="dk-lbl" for="cmdnote-${h(d.package_id)}">${sel === "disseminate_caveat" ? "The caveat customers will see" : "Note (optional)"}</label>
         <textarea id="cmdnote-${h(d.package_id)}" class="dk-note" rows="4">${sel === sk ? h(stext) : ""}</textarea>
-        <button class="btn primary lg" data-act="cmd" data-kind="report" data-cpkg="${h(d.package_id)}" data-cdec="${sel}">Record decision: ${h(REP_LABEL[sel])}</button>`
+        <button class="btn primary lg" data-act="cmdask" data-kind="report" data-cpkg="${h(d.package_id)}" data-cdec="${sel}">${ic("file")} ${sel === "hold" ? "Review the report and hold it" : "Review the report and send"}</button>`
         : `<p class="dk-hint">Pick one. The suggestion follows the station's rulings on the left; the decision is yours.</p>`}</section>`;
   }
   return `<div class="card dk"><div class="dk-h"><div><span class="dk-k">Your decision · the intelligence report</span><h3>${h(dkName(d.asset_id))} · meeting ${h(fmtDate(d.meeting_date))}</h3></div></div>
@@ -3537,6 +3541,51 @@ function finaleModal(pkgId) {
       <div class="fn-next"><b>What happens next <em>(scenario)</em></b><ul>${next.map((x) => `<li>${h(x)}</li>`).join("")}</ul></div>
       <p class="fn-why">${ic("info")} AAVS did the reading and the cross-checking; a named person made every decision, with a written reason, and every step is in the audit log.</p>
       <div class="fn-acts"><button class="btn primary" data-act="switchto" data-u="u.cos" data-v="audit">${ic("checklist")} Show the audit trail</button><button class="btn" data-act="restartdemo">${ic("refresh")} Restart the demo</button><button class="linkbtn" data-act="close">Close</button></div></div></div>`);
+}
+// ------------------------------------------------------------------ v14: confirm before anything leaves a desk, and a short "sent" animation after
+function sentPop(title, sub) {
+  document.querySelector(".sentpop")?.remove();
+  document.body.insertAdjacentHTML("beforeend", `<div class="sentpop" role="status" aria-live="polite"><svg class="sp-c" viewBox="0 0 52 52"><circle cx="26" cy="26" r="23"/><path d="M15 27l7.5 7.5L37 19"/></svg><b>${h(title)}</b><span>${h(sub)}</span></div>`);
+  setTimeout(() => document.querySelector(".sentpop")?.remove(), 2700);
+}
+function confirmBox(title, body, okAttrs, okLabel) {
+  overlay(`<div class="modal small confirm" role="alertdialog" aria-labelledby="cf-t"><header><h3 id="cf-t">${title}</h3><button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
+    <div class="body cf-b">${body}<div class="cf-go"><button class="btn primary lg" ${okAttrs}>${okLabel}</button><button class="btn ghost" data-act="close">Cancel</button></div></div></div>`);
+}
+function relAskModal() {
+  const its = items().filter(lastRuling).filter((it) => !lastRuling(it).release_to.length), n = (d) => its.filter((i) => lastRuling(i).decision === d).length;
+  const settled = its.length - n("further_validation");
+  confirmBox(`Send ${plural(its.length, "ruling")}?`, `<p>Once sent, the rulings leave your desk and the next people on the pathway act on them.</p>
+    <ul class="cf-l">${settled ? `<li><b>${plural(settled, "ruling")}</b> to the case officer, the Chief of Station and the CMO${n("confirmed") ? ` (${n("confirmed")} doesn't hold up${n("dismissed") ? `, ${n("dismissed")} holds up` : ""})` : ""}</li>` : ""}
+      ${n("further_validation") ? `<li><b>${n("further_validation")} can't tell yet</b> to the Chief and the CMO only: open questions don't go to the case officer</li>` : ""}</ul>
+    <p class="hint">They see your ruling and your reason, never the Station's records. The release is written to the audit log.</p>`, `data-act="relgo"`, `${ic("send")} Yes, send them`);
+}
+function meetingConfirm(pkgId, dec) {
+  const note = ($(`#cmdnote-${pkgId}`)?.value || "").trim();
+  confirmBox(`Record “${h(MEET_LABEL[dec])}” for the next meeting?`, `<div class="cf-dec"><b>${h(MEET_LABEL[dec])}</b>${note ? `<p>“${h(note)}”</p>` : ""}</div>
+    <ul class="cf-l"><li>The <b>case officer</b> sees it and plans, or cancels, the meeting.</li><li>The <b>CMO</b> sees it beside the report they decide next.</li></ul><p class="hint">Logged in the audit trail under your name. You can change it later; the change is logged too.</p>`,
+    `data-act="cmd" data-kind="meeting" data-cpkg="${h(pkgId)}" data-cdec="${dec}"`, `${ic("send")} Yes, record and send`);
+}
+// The CMO reads the report as one page, with the station's rulings beside the lines they touch, before it goes anywhere.
+async function reportPreview(pkgId, dec) {
+  const note = ($(`#cmdnote-${pkgId}`)?.value || "").trim(), d = (S.dissem || []).find((x) => x.package_id === pkgId) || {};
+  let docs; try { docs = await api(`/api/packages/${pkgId}/report`); } catch (e) { return toast(e.message, true); }
+  const rs = (S.released || []).filter((r) => r.package_id === pkgId);
+  const head = (t) => /^[A-Z][A-Z ]{2,}:\s/.test(t);
+  const page = docs.map((doc) => { const L = doc.lines.filter((l) => l.text.trim());
+    const meta = L.filter((l) => head(l.text)), body = L.filter((l) => !head(l.text));
+    const at = (n) => rs.filter((r) => r.line_no === n && (!r.doc_ref || r.doc_ref === doc.doc_ref));
+    return `<div class="rp-doc"><div class="rp-cls">SYNTHETIC // TRAINING USE ONLY</div>
+      <dl class="rp-meta">${meta.filter((l) => !/^CLASSIFICATION/.test(l.text)).map((l) => { const [k, ...v] = l.text.split(":"); return `<dt>${h(k)}</dt><dd>${h(v.join(":").trim())}</dd>`; }).join("")}</dl>
+      ${dec === "disseminate_caveat" && note ? `<div class="rp-cav"><b>CAVEAT</b> ${h(note)}</div>` : ""}
+      <div class="rp-body">${body.map((l) => { const a = at(l.line_no);
+        return `<p class="${a.length ? "marked " + a[0].decision : ""}"><span class="rp-ln">${l.line_no}</span><span>${h(l.text)}${a.map((r) => `<em class="rp-note"><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span> ${h(firstSent(r.rationale))}</em>`).join("")}</span></p>`; }).join("")}</div></div>`; }).join("");
+  const out = dec !== "hold";
+  overlay(`<div class="modal report-pv" role="dialog" aria-labelledby="rp-t"><header><div><span class="dk-k">One-page review · before it goes ${out ? "to customers" : "anywhere"}</span><h3 id="rp-t">${h(docs.map((x) => x.doc_ref || x.filename).join(", "))}</h3></div><button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
+    <div class="body rp-b">${page}
+      <p class="hint rp-key">${ic("info")} Marked lines carry the station's ruling and reason. ${out ? "Customers receive the report text" + (dec === "disseminate_caveat" ? " with your caveat on top" : "") + "; the rulings stay inside the Station." : "Held reports stay at the Station."}</p></div>
+    <footer class="rp-f"><span><b>${h(REP_LABEL[dec])}</b>${out ? " · to Headquarters, analysts and policy customers" : " · nothing leaves the Station"}</span>
+      <span class="rp-acts"><button class="btn ghost" data-act="close">Back</button><button class="btn primary lg" data-act="cmd" data-kind="report" data-cpkg="${h(pkgId)}" data-cdec="${dec}">${ic(out ? "send" : "lock")} ${out ? "Confirm and send to customers" : "Confirm: hold the report"}</button></span></footer></div>`);
 }
 function renderKeep() {
   const els = [document.scrollingElement, $("#stage"), $(".stage"), $("main")].filter(Boolean), tops = els.map((e) => e.scrollTop);
@@ -4101,7 +4150,7 @@ function pkRelease() {
   if (open) return `<div class="card pk-rel wait"><span class="pk-rn">3</span><div><b>Send your rulings</b><span>Rule on ${plural(open, "more flag")} first. ${ruled.length ? `${ruled.length} of ${flags.length} done.` : ""}</span></div></div>`;
   if (unsent.length) return `<div class="card pk-rel go"><span class="pk-rn">3</span><div><b>Every flag has a ruling. Send them on.</b>
       <span>Settled rulings go to the <b>case officer</b>, the <b>Chief</b> and the <b>CMO</b>; “can't tell yet” goes to the <b>CMO</b> and the <b>Chief</b> only. They see your ruling and reason, never the records.</span></div>
-      <div class="pk-ra"><button class="btn primary lg" data-act="relall">${ic("check")} Send ${plural(unsent.length, "ruling")}</button><button class="linkbtn" data-act="relpick">Choose recipients for each</button></div></div>`;
+      <div class="pk-ra"><button class="btn primary lg" data-act="relask">${ic("check")} Send ${plural(unsent.length, "ruling")}</button><button class="linkbtn" data-act="relpick">Choose recipients for each</button></div></div>`;
   return `<div class="card pk-rel done"><span class="pk-rn">${ic("check")}</span><div><b>Rulings sent.</b><span>Next on the pathway: the Chief of Station decides the next meeting and the CMO decides the report.</span></div><div class="pk-ra"><button class="btn primary" data-act="switchto" data-u="u.cos">Continue as the Chief of Station ${ic("right")}</button><button class="linkbtn" data-act="relpick">Change recipients</button></div></div>`;
 }
 function packetPage(p, r) {
@@ -4114,7 +4163,7 @@ function packetPage(p, r) {
   const unsent = its.filter(lastRuling).filter((it) => !lastRuling(it).release_to.length).length, ruled = flags.length - open;
   // v13: one call to action at the top, so the officer never hunts for the next step
   const cta = !flags.length ? "" : open ? `<button class="btn primary lg" data-act="pktab" data-k="rule">${ic("flag")} Rule on ${plural(open, "flag")} ${ic("right")}</button>`
-    : unsent ? `<button class="btn primary lg" data-act="relall">${ic("send")} Send ${plural(unsent, "ruling")}</button>`
+    : unsent ? `<button class="btn primary lg" data-act="relask">${ic("send")} Send ${plural(unsent, "ruling")}</button>`
     : `<button class="btn primary lg" data-act="switchto" data-u="u.cos">Rulings sent · Continue as the Chief ${ic("right")}</button>`;
   const tab = S.pkTab || (open ? "overview" : "rule");
   const T = [["overview", "Overview", ""], ["rule", "Rule on flags", flags.length ? `${ruled}/${flags.length}` : ""], ["all", "All findings", its.length], ["how", "How AAVS worked", ""]];
