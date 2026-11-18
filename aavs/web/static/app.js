@@ -1485,7 +1485,7 @@ const CHECK_ORDER = ["location_records", "transit_records", "ci_surveillance", "
 // ---- notifications: rulings released to you, messages from the other side, threads closed
 const seenKey = () => `aavs.seen.${meId()}`;
 // Before someone first opens the bell, anything older than a week counts as already read.
-const weekAgo = () => new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 19).replace("T", " ");
+const weekAgo = () => new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 19).replace("T", " ");
 const lastSeen = () => { try { return localStorage.getItem(seenKey()) || weekAgo(); } catch (_) { return weekAgo(); } };
 function notifications() {
   const me = meId(), out = [];
