@@ -13,7 +13,7 @@ from functools import wraps
 
 from flask import Flask, jsonify, render_template, request, session
 
-from .. import access, audit, config
+from .. import access, audit, command, config
 from ..db import app_tx
 from ..ingest import ingest_package, package_documents
 from ..packet import load_packet
@@ -226,6 +226,14 @@ def api_packages(user):
             p["synopsis"] = syn["text"].split("SUMMARY:", 1)[1].strip() if syn else None   # PROTOTYPE
             p["documents"] = c.execute("SELECT doc_id, doc_type, filename, doc_ref FROM documents WHERE package_id=? "
                                        "ORDER BY doc_type DESC, filename", (p["package_id"],)).fetchall()
+            # PROTOTYPE (v2): where the report is on its route, for the process tracker (Chief and CMO decisions).
+            p["route"] = {k: (lambda r: r and {"decision": r["decision"], "label": r["label"], "at": r["decided_at"]})(command.latest(c, k, p["package_id"]))
+                          for k in ("meeting", "report")}
+            # Every role learns only whether AAVS has read it and whether validation is finished (as the
+            # station-flow view already shows), never how many flags there are.
+            summ = _run_summary(c, done) if done else None
+            p["route"]["read"] = bool(done)
+            p["route"]["validated"] = bool(summ and not summ["open_flags"] and (summ["released"] or not summ["flags"]))
     return jsonify(pkgs)
 
 
@@ -253,6 +261,48 @@ def api_upload(user):
         docs.append(("fir.txt", "FIR", f["fir_text"].strip()))
     ingest_package(user, package_id, asset_id, f.get("meeting_date") or None, docs)
     return jsonify(package_id=package_id), 201
+
+
+@app.post("/api/demo/restart")
+def api_demo_restart():
+    """PROTOTYPE (class demo): restart the demo from a saved state, from the sign-in screen.
+    Only on the machine running the app (localhost), and only when the saved demo states exist. Mirrors
+    scripts/reset_demo.sh: "fresh" = the 7 saved packages, the 17 Nov meeting not yet filed;
+    "sample" = BACKUP state with the 17 Nov packet already filed and read (marked as recorded on every screen)."""
+    import sqlite3
+    if request.remote_addr not in ("127.0.0.1", "::1"):
+        return jsonify({"error": "Restarting the demo is only allowed on the machine running AAVS."}), 403
+    mode = (request.get_json(silent=True) or {}).get("mode", "fresh")
+    demo = config.ROOT / "data" / "demo"
+    src = demo / ("demo_snapshot_with_sample.db" if mode == "sample" else "demo_snapshot.db")
+    if not src.exists():
+        return jsonify({"error": "No saved demo state on this copy. Use scripts/reset_demo.sh."}), 409
+    a, b = sqlite3.connect(f"file:{src}?mode=ro", uri=True), sqlite3.connect(config.INSTANCE_DIR / "aavs.db")
+    try:
+        a.backup(b)
+    finally:
+        a.close(); b.close()
+    st = config.INSTANCE_DIR / "demo_state.json"
+    if mode == "sample":
+        st.write_text((demo / "demo_snapshot_with_sample.json").read_text())
+    elif st.exists():
+        st.unlink()
+    session.clear()
+    audit.log("system", "demo_restarted", {"mode": mode})
+    return jsonify(ok=True, mode=mode)
+
+
+@app.post("/api/packages/<package_id>/recorded-read")
+@api
+def api_recorded_read(user, package_id):
+    """PROTOTYPE (class demo): attach the recorded read of the identical 17 Nov sample packet instead of a live read."""
+    from ..recorded import NotEligible, attach
+    p = _package(package_id)
+    access.require(user, "run_validation", p["asset_id"])
+    try:
+        return jsonify(attach(user, package_id))
+    except NotEligible as e:
+        return jsonify({"error": str(e)}), 409
 
 
 @app.post("/api/packages/<package_id>/runs")
@@ -409,7 +459,7 @@ def api_run(user, run_id):
 @api
 def api_dispose(user, finding_id):
     b = request.get_json(silent=True) or {}
-    dispose(user, finding_id, b.get("decision", ""), b.get("rationale", ""), b.get("release_to") or [])
+    dispose(user, finding_id, b.get("decision", ""), b.get("rationale", ""), b.get("release_to") or [], batch=bool(b.get("batch")))
     with app_tx() as c:
         rows = c.execute("SELECT * FROM dispositions WHERE finding_id=? ORDER BY disposition_id", (finding_id,)).fetchall()
     for r in rows:
@@ -501,6 +551,105 @@ def api_my_assets(user):
                 f.pop("testing", None)
             r["file"] = f
     return jsonify(rows)
+
+
+@app.get("/api/assets/<asset_id>/last-seen")
+@api
+def api_last_seen(user, asset_id):
+    """PROTOTYPE: the last place the Station's records put the asset's own phone, for the profile view.
+    Validation officer and Chief of Station only, inside their compartments; never the case officer (Guardrail 5).
+    Every view is logged as a collection act, like any location pull."""
+    import math
+    if user["role"] not in ("validation_officer", "chief_of_station"):
+        raise access.AccessDenied("Location records are not shown to this role.")
+    access.require(user, "view_released", asset_id)
+    from ..db import holdings_conn_readonly
+    with holdings_conn_readonly() as h:
+        r = h.execute("SELECT p.ping_id, p.device_id, p.ts, p.lat, p.lon, d.description FROM location_pings p JOIN devices d ON d.device_id=p.device_id "
+                      "WHERE d.asset_id=? AND d.owner_type='asset' ORDER BY p.ts DESC LIMIT 1", (asset_id,)).fetchone()
+        places = h.execute("SELECT name, lat, lon FROM places").fetchall()
+    if not r:
+        return jsonify(None)
+    near = min(places, key=lambda q: math.hypot(q["lat"] - r["lat"], (q["lon"] - r["lon"]) * 0.64), default=None)
+    dist = near and math.hypot(near["lat"] - r["lat"], (near["lon"] - r["lon"]) * 0.64) * 111000
+    audit.log(user["user_id"], "collection:last_seen_view", {"asset_id": asset_id, "record": r["ping_id"]}, asset_id=asset_id, target=r["ping_id"])
+    return jsonify({**r, "near": near["name"] if near and dist < 500 else None})
+
+
+@app.get("/api/assets/<asset_id>/movements")
+@api
+def api_movements(user, asset_id):
+    """PROTOTYPE (class demo): the Live watch page. Every Station record that places the asset, by evening:
+    the asset's own phones, transit card taps and countersurveillance sightings. Synthetic records only.
+    Validation officer and Chief of Station only, inside their compartments; never the case officer (Guardrail 5).
+    Read-only, and logged as one collection act per view. The page's "live" ticks after the last record are
+    simulated in the browser and never stored."""
+    import math
+    if user["role"] not in ("validation_officer", "chief_of_station"):
+        raise access.AccessDenied("Location records are not shown to this role.")
+    access.require(user, "view_released", asset_id)
+    from ..db import holdings_conn_readonly
+    with holdings_conn_readonly() as h:
+        places = h.execute("SELECT name, aliases, lat, lon FROM places").fetchall()
+        pings = h.execute("SELECT p.ping_id AS ref, p.ts, p.lat, p.lon, d.device_id, d.description FROM location_pings p "
+                          "JOIN devices d ON d.device_id=p.device_id WHERE d.asset_id=? AND d.owner_type='asset'", (asset_id,)).fetchall()
+        taps = h.execute("SELECT record_id AS ref, ts, stop, line, lat, lon FROM transit_taps WHERE asset_id=?", (asset_id,)).fetchall()
+        cis = h.execute("SELECT record_id AS ref, start AS ts, end, location, observation FROM ci_surveillance WHERE asset_id=?", (asset_id,)).fetchall()
+
+    def near(lat, lon):
+        q = min(places, key=lambda q: math.hypot(q["lat"] - lat, (q["lon"] - lon) * 0.64), default=None)
+        return q["name"] if q and math.hypot(q["lat"] - lat, (q["lon"] - lon) * 0.64) * 111000 < 500 else None
+
+    def place_for(text):
+        t = (text or "").lower()
+        for q in places:
+            names = [q["name"].lower()] + [a.lower() for a in json.loads(q["aliases"] or "[]")]
+            if any(n and n in t for n in names):
+                return q
+        return None
+
+    ev = []
+    for r in pings:
+        work = r["device_id"].endswith("-W1")
+        ev.append({"ts": r["ts"], "kind": "work" if work else "phone", "ref": r["ref"], "lat": r["lat"], "lon": r["lon"],
+                   "near": near(r["lat"], r["lon"]), "detail": r["description"]})
+    for r in taps:
+        ev.append({"ts": r["ts"], "kind": "transit", "ref": r["ref"], "lat": r["lat"], "lon": r["lon"],
+                   "near": r["stop"], "detail": f"Transit card tap · {r['line']}"})
+    for r in cis:
+        q = place_for(r["location"])
+        ev.append({"ts": r["ts"], "kind": "ci", "ref": r["ref"], "lat": q and q["lat"], "lon": q and q["lon"],
+                   "near": r["location"], "detail": r["observation"], "end": r["end"]})
+    ev.sort(key=lambda e: e["ts"])
+    # Opening Live watch is a collection act, logged every time. The home page's "Latest" banner shows the newest
+    # location records too; it is logged under its own name, once per officer, asset and day, so it never inflates
+    # the count of deliberate location pulls.
+    if request.args.get("purpose") == "banner":
+        with app_tx() as c:
+            seen = c.execute("SELECT 1 FROM audit_log WHERE actor=? AND action='location_banner_view' AND asset_id=? AND date(ts)=date('now')",
+                             (user["user_id"], asset_id)).fetchone()
+        if not seen:
+            audit.log(user["user_id"], "location_banner_view", {"asset_id": asset_id, "records": len(ev)}, asset_id=asset_id, target=asset_id)
+    else:
+        audit.log(user["user_id"], "collection:live_watch_view", {"asset_id": asset_id, "records": len(ev)}, asset_id=asset_id, target=asset_id)
+    return jsonify({"asset_id": asset_id, "events": ev, "days": sorted({e["ts"][:10] for e in ev})})
+
+
+@app.get("/api/packages/<package_id>/report")
+@api
+def api_report_text(user, package_id):
+    """PROTOTYPE (class demo): the FIR as one page, for the CMO (who disseminates it) and the Chief of Station.
+    The report itself only: never a Station record. Logged."""
+    if user["role"] not in ("cmo", "chief_of_station", "validation_officer"):
+        raise access.AccessDenied("Only the CMO and the Station's senior officers read reports before dissemination.")
+    pkg = _package(package_id)
+    access.require(user, "view_released", pkg["asset_id"])
+    with app_tx() as c:
+        docs = c.execute("SELECT doc_id, doc_ref, filename, doc_date FROM documents WHERE package_id=? AND doc_type='FIR' ORDER BY filename", (package_id,)).fetchall()
+        for d in docs:
+            d["lines"] = c.execute("SELECT line_no, text FROM document_lines WHERE doc_id=? ORDER BY line_no", (d["doc_id"],)).fetchall()
+    audit.log(user["user_id"], "view_report", {"package_id": package_id, "reports": [d["doc_ref"] for d in docs]}, asset_id=pkg["asset_id"], target=package_id)
+    return jsonify(docs)
 
 
 @app.get("/api/sources-catalog")

@@ -13,7 +13,7 @@ const S = {
 };
 const ORDER = ["DISCREPANCY", "SIGNIFICANT_MATCH", "NEEDS_CLARIFICATION", "UNCHECKED", "CORROBORATED"];
 const FLAGS = new Set(["DISCREPANCY", "SIGNIFICANT_MATCH"]);
-const STEPS = ["Intake", "AAVS findings", "Review", "Release"];
+const STEPS = ["Filed by the case officer", "AAVS checks", "Your rulings", "Release"];
 const DECISION_SHORT = { confirmed: "Doesn't hold up", dismissed: "Holds up", further_validation: "Can't tell yet" };
 // The ruling answers one question about the CLAIM (never "is the asset lying"). For a match that is itself a worry, the question is whether it is a real concern.
 const rulingLabel = (dec, status, kind) => kind === "public" ? ({ confirmed: "Not unique reporting", dismissed: "Unique after all", further_validation: "Can't tell yet" })[dec] || dec
@@ -51,6 +51,7 @@ const roleColor = (role) => ({ validation_officer: "#2f54eb", case_officer: "#0e
 
 const ICON = {
   upload: '<path d="M12 16V4m0 0l-4 4m4-4l4 4"/><path d="M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/>',
+  refresh: '<path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/>',
   play: '<path d="M7 5l12 7-12 7V5z"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   right: '<path d="M9 6l6 6-6 6"/>', back: '<path d="M15 6l-6 6 6 6"/>',
   up: '<path d="M6 15l6-6 6 6"/>', down: '<path d="M6 9l6 6 6-6"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -327,7 +328,7 @@ function renderPicker() {
       <p class="term-p">Listed in demo order. <b>Why two case officers and two validation officers?</b> Each officer is cleared only for certain assets (compartments, need-to-know). Steps 5 and 6 sign in as officers with narrower clearance to show what they cannot see.</p>
       <button class="t-story" data-act="prestory">${ic("book")}<span><b>Start here: the story</b><span>Two sources, what changed this autumn, and the question the Station faces</span></span><i aria-hidden="true">›</i></button>
       <div class="t-list">${opts}</div>
-      ${done.length ? `<button class="linkbtn t-reset" data-act="demoreset">Start the demo order over</button>` : ""}
+      <button class="t-restart" data-act="restartdemo">${ic("refresh")} Restart demo <span>clear everything done in this demo and start again</span></button>
       <button class="linkbtn t-back" data-act="tolanding">‹ Back</button></div>`, "auth");
   setTimeout(() => guideRender(), 50);
 }
@@ -370,7 +371,7 @@ async function authenticate() {
 }
 async function signIn(userId, sess) {
   closeOverlays(); clearInterval(S.poll);
-  S.session = sess || await api("/api/session");
+  S.session = sess || await api("/api/session"); S.moves = {}; if (typeof watchStop === "function") watchStop();
   if (!S.session?.user) return renderPicker();
   // Leave the sign-in screen on every path in (the demo tips' "Go" signs in without the passphrase form).
   document.body.classList.remove("pre"); cancelAnimationFrame(globeRAF); clearInterval(clockTimer);
@@ -386,6 +387,7 @@ async function signIn(userId, sess) {
 
 // ------------------------------------------------------------------ navigation
 async function go(view) {
+  if (view === "watch") return openWatch();
   S.view = view;
   if (view === "network" && !S._keepNetFilter) S.netFilter = null;
   if (view === "audit") S.auditF = { cat: S.session.user.role === "chief_of_station" ? "sensitive" : "all", who: "", asset: "", period: "all", hideRoutine: true };
@@ -411,7 +413,7 @@ async function go(view) {
 async function openPackage(id, step) {
   if (!can("view_packet")) { S.relPkg = id; return go("released"); }
   clearInterval(S.poll);
-  Object.assign(S, { view: "pkg", pkgId: id, run: null, runId: null, docs: null, docTab: 0, claimId: null, relDraft: {}, progress: null, triage: undefined, fOpen: null, fFilter: "all", mcSel: null, trOpen: null });      // a package always opens on its findings list
+  Object.assign(S, { view: "pkg", pkgId: id, run: null, runId: null, docs: null, docTab: 0, claimId: null, relDraft: {}, progress: null, triage: undefined, fOpen: null, fFilter: "all", mcSel: null, trOpen: null, ckTab: null, ckSel: null, rpSel: null, rpOrder: null, dw: null, chg: null, pkSub: null, catF: null, pkTab: null });      // a package always opens on its findings list
   const p = pkg();
   S.step = step || stageOf(p).step;
   $("#stage").innerHTML = loading; renderTop();
@@ -440,6 +442,29 @@ async function openRun(runId) {
 }
 
 // ------------------------------------------------------------------ runs
+// Class demo: before the first read of a packet, choose a live read or the recorded read of the identical sample packet.
+function runChoice() {
+  const m = $("#modeSel")?.value, live = !m || isAI(m);
+  overlay(`<div class="modal run-choice" role="dialog" aria-labelledby="rc-t"><header><h3 id="rc-t">How should AAVS read this packet?</h3><button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
+    <div class="body"><div class="rc-grid">
+      <button class="rc-card live" data-act="runlive"><span class="rc-ic">${ic("bolt")}</span><b>${live ? "Run it live with Claude" : "Run it now (rules only)"}</b>
+        <span>${live ? "A real read, right now. Claude pulls out every claim, chooses which Station records can test each one, and runs the checks while you watch." : "The fast rules-only engine, no AI. Useful for testing."}</span>
+        <em>${live ? "About 3–4 minutes · every query logged" : "A few seconds"}</em></button>
+      <button class="rc-card rec" data-act="runrec"><span class="rc-ic">${ic("play")}</span><b>Use the recorded read</b>
+        <span>The same 17 Nov packet, read by AAVS with Claude on Mon 16 Nov. Opens instantly, and you can replay the scan to show how it worked.</span>
+        <em>Instant · marked RECORDED on every screen</em></button></div>
+      <p class="hint rc-note">${ic("info")} The recorded read only attaches if these files are word-for-word the 17 Nov sample packet; attaching it is written to the audit log. You can still run a live read afterwards.</p></div></div>`);
+}
+async function attachRecorded(btn) {
+  btn.disabled = true; btn.querySelector("em").textContent = "Attaching…";
+  try {
+    await api(`/api/packages/${S.pkgId}/recorded-read`, { method: "POST" });
+    try { const ss = await api("/api/session"); S.session.demo_state = ss.demo_state; } catch (_) {}
+    closeOverlays(); await loadPackages(); await openPackage(S.pkgId, 2);
+    if (!S.trace && S.run) await loadTrace(S.run.run.run_id);
+    scanReplayStart();
+  } catch (e) { btn.disabled = false; btn.querySelector("em").textContent = "Instant · marked RECORDED on every screen"; toast(e.message, true); }
+}
 async function startRun(forced) {
   const mode = forced || $("#modeSel")?.value || null;
   try {
@@ -492,31 +517,41 @@ function restoreFromHash() {
   const [, view, id, step] = location.hash.split("/");
   if (view === "pkg" && can("view_packet") && S.packages.some((p) => p.package_id === id)) return openPackage(id, +step || undefined);
   if (["released", "network", "audit"].includes(view) && can(`view_${view}`)) return go(view);
-  if (["packages", "followups", "standards", "sources", "brief", "flow", "story", "agent"].includes(view)) return go(view);
+  if (view === "sources" && !(can("view_packet") || can("view_network"))) return go("home");
+  if (view === "packages" && !can("view_packet")) return go("home");
+  if (["packages", "followups", "standards", "sources", "brief", "flow", "story", "agent", "watch"].includes(view)) return go(view);
   if (view === "source" && id && can("view_network")) return openSource(decodeURIComponent(id));
   render();
 }
 
+// What each page under "More" is for, and whether the class demo uses it.
+const MORE_INFO = {
+  audit: ["demo", "Every action and who took it: the closing proof"], network: ["demo", "Two sources telling the same stories"], followups: ["demo", "Messages between the station and the case officer"],
+  standards: ["demo", "How AAVS meets the PRD guardrails"], watch: ["demo", "Where the records place the asset, played back"], released: ["demo", "Rulings the validation officer sent you"],
+  brief: ["ref", "The situation briefing"], flow: ["ref", "The whole Station workflow, with live counts"], sources: ["ref", "What each Station record source holds"],
+  packages: ["ref", "Every meeting packet"], agent: ["ref", "What the AI agent may and may not do"],
+};
 function renderTop() {
   const field = isField(), waiting = (S.threads || []).filter((t) => t.status === "open" && t.waiting_on === (field ? "field" : "station")).length;
   const tabs = [
-    ["home", "Home"], ["brief", "Briefing"], ["flow", "Operations"], can("view_packet") && ["packages", "Packages"],
+    ["home", "Home"], ["brief", "Briefing"], ["flow", "Operations"], can("view_packet") && ["packages", "Packets"],
     !can("view_packet") && !field && can("view_released") && ["released", "Released to you"],
     ["followups", `Follow-ups${waiting ? `<span class="tcount">${waiting}</span>` : ""}`],
-    can("view_network") && ["network", "Network view"], (can("view_packet") || can("view_network")) && ["sources", "Sources"], can("view_audit") && ["audit", "Audit log"], ["agent", "Agent controls"], ["standards", "Guardrails and standards"],
+    can("view_network") && ["network", "Network view"], (can("view_packet") || can("view_network")) && ["sources", "Sources"], can("view_audit") && ["audit", "Audit log"], (S.session.user.role === "validation_officer" || S.session.user.role === "chief_of_station") && ["watch", "Live watch"], ["agent", "Agent controls"], ["standards", "Guardrails and standards"],
   ].filter(Boolean);
   const active = S.view === "pkg" ? "packages" : S.view === "source" ? "network" : S.view;
   // v2: each role keeps its two or three working tabs; everything else sits under "More".
   const role = S.session.user.role;
-  const main = { validation_officer: ["home", "packages", "network", "agent"], case_officer: ["home", "followups", "agent"], chief_of_station: ["home", "network", "audit", "agent"], cmo: ["home", "released", "agent"] }[role] || ["home"];
+  const main = { validation_officer: ["home", "packages", "watch", "agent"], case_officer: ["home", "followups", "agent"], chief_of_station: ["home", "network", "watch", "audit", "agent"], cmo: ["home", "released", "agent"] }[role] || ["home"];
   const prim = tabs.filter(([v]) => main.includes(v)), more = tabs.filter(([v]) => !main.includes(v));
   const moreOn = more.some(([v]) => v === active);
   $("#nav").innerHTML = prim.map(([v, t]) => `<button class="tab ${active === v ? "on" : ""}" data-view="${v}">${t}</button>`).join("")
     + (more.length ? `<div class="tab-more"><button class="tab ${moreOn ? "on" : ""}" data-act="moremenu" aria-haspopup="true">${moreOn ? h(more.find(([v]) => v === active)[1].replace(/<[^>]+>/g, "")) : "More"} ${ic("down")}</button>
-      <div class="more-menu" hidden>${more.map(([v, t]) => `<button class="mm-i ${active === v ? "on" : ""}" data-view="${v}">${t}</button>`).join("")}</div></div>` : "");
+      <div class="more-menu" hidden>${[["demo", "Used in the demo"], ["ref", "Reference"]].map(([g, gt]) => { const list = more.filter(([v]) => (MORE_INFO[v] || ["ref"])[0] === g);
+        return list.length ? `<div class="mm-g">${gt}</div>${list.map(([v, t]) => `<button class="mm-i ${active === v ? "on" : ""}" data-view="${v}"><span>${t}</span>${MORE_INFO[v] ? `<em>${h(MORE_INFO[v][1])}</em>` : ""}</button>`).join("")}` : ""; }).join("")}</div></div>` : "");
   const u = S.session.user;
   $("#topActions").innerHTML = `
-    ${can("upload") ? `<button class="btn" data-act="upload">${ic("upload")}<span class="hide-sm">Upload package</span></button>` : ""}
+    ${can("upload") && S.session.user.role !== "cmo" ? `<button class="btn" data-act="upload">${ic("upload")}<span class="hide-sm">Upload package</span></button>` : ""}
     ${bellButton()}
     <button class="who" data-act="who">${avatarFor(u)}
       <span class="meta"><b>${h(persona(u).title)}</b><span>${h(persona(u).abbr)} · ${h(u.compartments.join(", "))}</span></span></button>`;
@@ -535,11 +570,12 @@ function renderMain() {
     if ($(".navlist")) $(".navlist").scrollTop = keepNav;
     S._keepScroll = false;
     $(".nrow.on")?.scrollIntoView({ block: "nearest" });
-  } else st.innerHTML = { released: releasedPage, network: networkPage, audit: auditPage, source: sourcePage, packages: packagesPage, followups: followupsPage, brief: briefPage, story: storyPage, flow: flowPage, standards: standardsPage, sources: sourcesPage, agent: agentPage }[S.view]();
+  } else st.innerHTML = { released: releasedPage, network: networkPage, audit: auditPage, source: sourcePage, packages: packagesPage, followups: followupsPage, brief: briefPage, story: storyPage, flow: flowPage, standards: standardsPage, sources: sourcesPage, agent: agentPage, watch: watchPage }[S.view]();
   initLeafletMap();
   initProfileMap();
   initCoMap();
   initMeetMap();
+  if (S.view === "watch") { initWatch(); } else if (W.timer) watchStop();
 }
 
 // ------------------------------------------------------------------ home
@@ -601,16 +637,23 @@ function packageView() {
   const avail = [true, !!run || !!p.running, !!run, !!run];
   subs[1] = p.running ? "Reading…" : !run ? "Not started" : flags.length ? `${plural(its.length, "claim")} · ${flags.length - open.length} of ${flags.length} flags ruled` : `${plural(its.length, "claim")} · no flags`;
   done[1] = !!run && !p.running && !open.length;
-  const onFind = S.step === 2 || (S.step === 3 && S.triage !== false);
-  const stepper = STEPS.map((t, i) => i === 2 ? null : `
-    <button class="step ${(i === 1 ? S.step === 2 || S.step === 3 : S.step === i + 1) ? "on" : ""} ${done[i] ? "done" : ""}" data-step="${i + 1}" ${avail[i] ? "" : "disabled"}>
-      <span class="num">${done[i] ? ic("check") : i === 3 ? 3 : i + 1}</span><span class="st-t"><b>${t}</b><span>${h(subs[i])}</span></span></button>`).filter(Boolean).join('<span class="conn"></span>');
-  const body = S.step === 1 ? stepIntake(p) : S.step === 2 || (S.step === 3 && S.triage !== false) ? stepRead(p) : S.step === 3 ? stepReview() : stepRelease();
+  // v3 (simpler): four plain steps. 1 what was filed, 2 what AAVS checked, 3 your rulings, 4 release.
+  subs[1] = p.running ? "Reading…" : !run ? "Not started" : `${plural(its.length, "claim")} checked · ${plural(flags.length, "flag")}`;
+  done[1] = !!run && !p.running;
+  subs[2] = !run ? "" : flags.length ? `${flags.length - open.length} of ${flags.length} flags ruled` : "No flags";
+  done[2] = !!run && !open.length;
+  const stepper = STEPS.map((t, i) => `
+    <button class="step ${S.step === i + 1 ? "on" : ""} ${done[i] ? "done" : ""}" data-step="${i + 1}" ${avail[i] ? "" : "disabled"} ${i === 2 ? 'data-act="totriage"' : ""}>
+      <span class="num">${done[i] ? ic("check") : i + 1}</span><span class="st-t"><b>${t}</b><span>${h(subs[i])}</span></span></button>`).join('<span class="conn"></span>');
+  // v4: one packet page. Before a read: what was filed (and start the read). During: the live scan. After: the packet page.
+  const body = !run && !p.running ? stepIntake(p) : p.running && (!S.run || S.runId === p.running.run_id) ? stepRead(p)
+    : S.pkSub === "release" ? `<div class="col-wrap pk-back"><button class="btn ghost" data-act="pkback">${ic("back")} Back to the packet</button></div>${stepRelease()}`
+    : S.step === 3 && S.triage === false ? stepReview() : packetPage(p, run.run);
   return `<div class="pkgview">
     <div class="pkg-head"><div class="ph-row"><button class="crumb" data-view="packages">${ic("back")} Packages</button>
         <h1>${h(p.cryptonym || p.asset_id)} · ${h(fmtDate(p.meeting_date))}</h1><span class="mono ph-id hide-sm">${h(p.package_id)}</span>
-        ${can("run_validation") && !p.running && S.session.ai_reads !== false ? `<button class="btn live-btn" data-act="liveread" title="Start a new read with Claude and watch AAVS work live (about 3 minutes)"><i class="rec"></i>Live read with Claude</button>` : ""}</div>
-      <div class="stepper">${stepper}</div></div>
+</div>
+      ${routeTracker(p)}</div>
     ${suspiciousBanner()}
     <div class="pkg-body ${S.step === 3 && run && S.triage === false ? "review" : ""}">${body}</div></div>`;
 }
@@ -628,12 +671,16 @@ function stepIntake(p) {
   const next = S.run || p.running
     ? `<button class="btn primary" data-step="2">${p.running ? "View progress" : "See the AAVS read"} ${ic("right")}</button>`
     : "";
+  const canRun = !S.run && !p.running && can("run_validation");
   return `<div class="col-wrap">
+    ${canRun ? `<div class="card next-step go"><div class="ns-t"><span class="ns-k">Your next step</span><b>Run AAVS on this packet</b>
+        <span>AAVS reads the cable and FIR below, picks which of the Station's seven record sources can test each claim, and checks them. About 3 minutes with Claude; every query is logged.</span></div>
+        <div class="ns-run"><label class="hint" for="modeSel">Engine</label>${modeSelect()}<button class="btn primary lg" data-act="run">${ic("play")} Run AAVS</button></div></div>` : ""}
     <div class="lead"><h2>What was filed</h2><p>These are the original records for this meeting. They are read-only from the moment they are ingested, and every line is numbered so any later flag traces to the exact sentence.</p></div>
     <div class="doctabs">${tabs}</div>
     <div class="card">${d ? `${DOC_KEY}${S.run ? `<p class="hint doc-claims-hint">${pv("aavs")} Tags under a line show what AAVS made of it. Click one to open that claim.</p>` : ""}<div class="source full">${d.lines.map((l) => docLine(l, false) + lineClaims(d, l.line_no)).join("")}</div>
       <div class="source-foot"><span>${pv("filed")} ${ic("lock")} Original record · read-only</span><span>${d.lines.length} lines</span></div>` : ""}</div>
-    ${!S.run && !p.running && can("run_validation") ? runPanel() : `<div class="actions"><span class="hint"></span>${next}</div>`}
+    ${canRun ? "" : `<div class="actions"><span class="hint"></span>${next}</div>`}
   </div>`;
 }
 
@@ -655,7 +702,7 @@ function stepRead(p) {
   }
   if (!S.run) return `<div class="col-wrap slim"><div class="card emptycard"><h3>No validation read yet</h3><p>Start one from Intake.</p><button class="btn" data-step="1">Go to Intake</button></div></div>`;
   const r = S.run.run, its = items();
-  if (!S.replay || true) return findingsPage(p, r);
+  if (!S.replay || true) return checksPage(p, r);
   const counts = {}; its.forEach((i) => (counts[i.finding?.status] = (counts[i.finding?.status] || 0) + 1));
   const checks = its.reduce((a, i) => a + (i.finding?.checks_selected?.checks?.length || 0), 0);
   const flags = its.filter(isFlag).length, open = openFlags().length;
@@ -698,7 +745,7 @@ function stepReview() {
   const chip = (k, t, n) => `<button class="nf-chip ${F === k ? "on" : ""}" data-act="navfilter" data-k="${k}">${t} <span>${n}</span></button>`;
   const nUnc = its.filter((i) => ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(i.finding?.status)).length, nOk = its.filter((i) => i.finding?.status === "CORROBORATED").length;
   const nav = `<aside class="navlist">
-    <button class="btn sm back-assess" data-step="2">${ic("back")} All findings</button>
+    <button class="btn sm back-assess" data-act="totriage">${ic("back")} Back to your rulings</button>
     <div class="nf-chips">${chip("all", "All", its.length)}${chip("flags", "Flags", flags.length)}${chip("unc", "Unchecked", nUnc)}${chip("ok", "Supported", nOk)}</div>
     <div class="ng">Flags <span>${flags.length - openFlags().length}/${flags.length} ruled</span></div>${flags.filter(show).map(row).join("") || '<div class="nnone">None</div>'}
     <div class="ng">For awareness · no ruling needed <span>${rest.filter(show).length}</span></div>${rest.filter(show).map(row).join("")}</aside>`;
@@ -1105,15 +1152,19 @@ function stepRelease() {
   return `<div class="col-wrap">
     <div class="lead"><h2>Decide who sees your rulings</h2><p>Nothing leaves this screen until you release it. Recipients see the claim, your ruling and your reasoning. They never see location or CI records.</p></div>
     <div class="rel-one">${ic("info")} Recipients are pre-ticked: settled rulings go to the case officer and Collection Management; “can't tell yet” goes to Collection Management and the Chief, never to the case officer until it is settled. <details class="rel-more"><summary>Who gets what, and why</summary><div class="rg-grid">${["case_officer", "cmo", "chief_of_station"].map((r) => `<div><b>${h(ROLE_LABEL[r])}</b><span>${h(REL_WHY[r])}</span></div>`).join("")}</div></details></div>
-    ${open.length ? `<div class="callout warn">${ic("alert")}<span>${plural(open.length, "flag")} still ${open.length === 1 ? "has" : "have"} no ruling.</span><button class="btn sm" data-step="2">Back to the findings</button></div>` : ""}
+    ${open.length ? `<div class="callout warn">${ic("alert")}<span>${plural(open.length, "flag")} still ${open.length === 1 ? "has" : "have"} no ruling.</span><button class="btn sm" data-act="totriage" data-step="3">Back to your rulings</button></div>` : ""}
     ${ruled.length ? `<div class="card"><div class="rhead"><span>${plural(ruled.length, "ruling")}</span>
         <span class="r-all"><span class="hint">Shortcut · release every ruling to:</span>${roles.map((r) => `<button class="toggle" data-relall="${r}">${h(ROLE_LABEL[r])}</button>`).join("")}</span></div>${rows}</div>
       <div class="rel-bar"><span>${dirty.length ? `<b>${plural(dirty.length, "ruling")} ready to release.</b> Recommended recipients are ticked; change any before you send.` : `${ic("check")} Every ruling's release is saved.`}</span>
         <button class="btn primary lg" data-act="saverelease" ${dirty.length ? "" : "disabled"}>${ic("check")} ${dirty.length ? `Release ${plural(dirty.length, "ruling")}` : "Released"}</button></div>`
-      : `<div class="card emptycard"><h3>No rulings yet</h3><p>Rule on the flags on the AAVS findings page, then come back to release them.</p><button class="btn primary" data-step="2">Go to the findings</button></div>`}
+      : `<div class="card emptycard"><h3>No rulings yet</h3><p>Rule on the flags first, then come back to release them.</p><button class="btn primary" data-act="totriage" data-step="3">Go to your rulings</button></div>`}
     ${unchecked.length ? `<details class="more"><summary>${plural(unchecked.length, "claim")} could not be verified</summary><div class="more-b col">
         <span class="hint">These stay marked unchecked in the record. They are never presented as clean.</span>
         <ul class="qs">${unchecked.map((i) => `<li>${h(i.claim.text)} <button class="linkbtn" data-claim="${h(i.claim.claim_id)}" data-goto="3">open</button></li>`).join("")}</ul></div></details>` : ""}
+    <div class="card next-up"><b>${ic("right")} What happens after you release</b>
+      <ol><li><b>Case officer</b> reads your rulings (never the records) and answers any questions.</li>
+        <li><b>Chief of Station</b> decides the asset's next meeting. <em>Go</em> stays locked while any flag is unruled or a dismissal awaits second review.</li>
+        <li><b>CMO</b> decides whether the intelligence report is disseminated, with a caveat, or held.</li></ol></div>
     <div class="foot-note"><a href="/run/${h(S.run.run.run_id)}.json" target="_blank" rel="noopener">Export the full evidence packet (JSON)</a></div>
   </div>`;
 }
@@ -1167,6 +1218,7 @@ async function loadHomeData() {
   if (can("view_released")) jobs.push(api("/api/released").then((r) => (S.released = r)).catch(() => (S.released = [])));
   if (can("view_network") && !S.network?.clusters?.length) jobs.push(api("/api/network").then((r) => (S.network = r)).catch(() => {}));
   if (can("view_audit")) jobs.push(api("/api/audit").then((r) => (S.audit = r)).catch(() => {}));
+  if (!isField()) jobs.push(loadMyAssets());
   if (isField()) jobs.push(loadMyAssets(), api("/api/my-reporting").then((r) => (S.myReporting = r)).catch(() => (S.myReporting = [])));
   if (can("view_network")) jobs.push(loadAssetProfiles());
   jobs.push(loadOversight());
@@ -1197,11 +1249,21 @@ function threadBox(type, id, opts = {}) {
   return `<div class="fu ${opts.compact ? "compact" : ""}">
     ${opts.title === false ? "" : `<div class="fu-h"><b>${opts.title || "Follow-up"}</b>${status}${ctrl}</div>`}
     ${log ? `<div class="fu-log">${log}</div>` : `<p class="hint">${opts.empty || "No messages yet."}</p>`}
-    ${t?.status === "resolved" && !station ? "" : `<div class="fu-reply"><textarea id="fu_${key}" rows="2" placeholder="${isField() ? "Reply to the station…" : "Write to the case officer…"}"></textarea>
+    ${t?.status === "resolved" && !station ? "" : `<div class="fu-reply">${fuQuick(type, id, key)}<textarea id="fu_${key}" rows="2" placeholder="${isField() ? "Reply to the station…" : "Write to the case officer…"}"></textarea>
       <div class="fu-row"><span class="hint">${hint}</span><button class="btn primary sm" data-act="fusend" data-st="${type}" data-sid="${h(id)}" data-key="${key}">${ic("chat")} Send</button></div></div>`}
   </div>`;
 }
 
+// Quick replies: one click fills the box with a starter; you edit it and press Send. A person still sends every message.
+function fuQuick(type, id, key) {
+  const r = type === "finding" ? (S.released || []).find((x) => x.finding_id === id) : null;
+  const qs = isField()
+    ? (type === "package" ? ["Update from the field: ", "Question for the station: "]
+      : r?.decision === "dismissed" ? ["Thank you, noted. No further action from me.", "Understood. I'll keep watching for this at future meetings."]
+      : ["I'll re-debrief the asset on this at our next meeting and report back.", "The asset has context the station may not have: ", "Can the station say, in general terms, what the records show here?"])
+    : ["Thank you. The ruling stands on the records; please re-debrief the asset at the next meeting.", "Noted. That context changes the picture; we'll re-check and update the ruling.", "Please ask the asset where they were between "];
+  return `<div class="fu-quick"><span>Quick reply</span>${qs.map((q) => `<button type="button" class="nf-chip" data-act="fuchip" data-key="${key}" data-q="${h(q)}">${h(q.trim().replace(/:$/, "…").replace(/between$/, "between …"))}</button>`).join("")}</div>`;
+}
 function threadStatus(t) {
   if (!t) return "";
   const yours = t.status === "open" && t.waiting_on === (isField() ? "field" : "station");
@@ -1226,9 +1288,7 @@ function stepStrip(steps) {
       <span class="st-t"><b>${h(s.t)}</b><span>${s.sub}</span></span>${s.count != null ? `<span class="st-c ${s.count ? "hot" : ""}">${s.count}</span>` : ""}</button></li>`).join("")}</ol>`;
 }
 function hello(extra = "") {
-  const u = S.session.user, p = persona(u);
-  return `<div class="hello card">${avatarFor(u, "lg")}<div class="hello-t"><span class="eyebrow">${h(p.abbr)} · compartments ${h(u.compartments.join(", "))}</span>
-    <h1>${h(p.title)}${u.user_id === "u.co" || u.user_id === "u.co22" ? ` <span class="faint">· ${h(u.compartments.join(", "))}</span>` : ""}</h1><p>${h(p.job)}</p></div>${extra}</div>${briefStrip()}${flowRibbon()}`;
+  return `${whoBar(extra)}${assetStrip()}${nextStep()}${homeRoutes()}`;
 }
 function queueRow(icon, title, sub, btn, cls = "") {
   return `<div class="q-row ${cls}"><span class="q-ic">${ic(icon)}</span><div class="q-t"><b>${title}</b><span>${sub}</span></div>${btn}</div>`;
@@ -1236,10 +1296,8 @@ function queueRow(icon, title, sub, btn, cls = "") {
 function homeDash() {
   if (!S.session) return loading;
   const u = S.session.user;
-  if (u.role === "validation_officer") return officerHome(true);
-  if (u.role === "chief_of_station") return chiefHome();
-  if (u.role === "cmo") return cmoHome();
-  return fieldHome();
+  const html = u.role === "validation_officer" ? officerHome(true) : u.role === "chief_of_station" ? chiefHome() : u.role === "cmo" ? cmoHome() : fieldHome();
+  return html.replace('<div class="page">', '<div class="page home">');      // the home-only tidy rules apply here, not on other pages
 }
 function officerHome(ci) {
   const pk = S.packages || [];
@@ -1274,15 +1332,11 @@ function officerHome(ci) {
         <div><b>${pulls}</b><span>location pulls logged</span></div></div>
       ${pairs.map((p) => `<div class="callout warn">${ic("alert")}<span><b>${p.sources.map((s) => h(srcName(s))).join(" ↔ ")}</b> aligned on ${p.count} stories. <button class="linkbtn" data-act="pairfilter" data-a="${h(p.sources[0])}" data-b="${h(p.sources[1])}">See the stories</button></span></div>`).join("")}</div>` : "";
   const assets = myAssets().map((a) => `<button class="srcrow" data-act="source" data-src="${h(a.id)}"><b>${h(a.name || a.id)}</b><span class="mono faint">${h(a.id)}</span><span>${plural(a.pkgs.length, "package")}</span>${ic("right")}</button>`).join("");
-  return `<div class="page">${hello(`<button class="btn" data-act="upload">${ic("upload")} Upload package</button>`)}
-    ${nextMeetingsPanel()}
-    <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
-    ${assetGlance()}
-    <div class="dash-cols"><div class="card panel"><div class="panel-h"><b>Your queue</b><span class="hint">Most urgent first</span></div>
-        ${q.length ? q.join("") : `<div class="empty">${ic("check")}<b>Nothing waiting on you.</b><span>New packages, flags to rule on and replies from the field appear here.</span></div>`}</div>
-      <div class="dash-side">${ciPanel}<div class="card panel"><div class="panel-h"><b>Sources you cover</b></div>${assets}</div></div></div>
-    ${oversightStrip("Beyond the single package")}
-    ${standardsLink()}</div>`;
+  return `<div class="page">${hello()}
+    <div class="card panel"><div class="panel-h"><b>Waiting on you</b><span class="hint">Most urgent first</span></div>
+      ${q.length ? q.join("") : `<div class="empty">${ic("check")}<b>Nothing waiting on you.</b><span>New packages, flags to rule on and replies from the field appear here.</span></div>`}</div>
+    <details class="more-fold home-more"><summary>${ic("down")} More: next meetings, counterintelligence signals, sources you cover</summary>
+      ${nextMeetingsPanel()}${assetGlance()}<div class="dash-cols"><div>${ciPanel}</div><div class="card panel"><div class="panel-h"><b>Sources you cover</b></div>${assets}</div></div>${oversightStrip("Beyond the single package")}</details></div>`;
 }
 function chiefHome() {
   const rel = S.released || [], th = S.threads || [], audit = S.audit || [], pk = S.packages || [];
@@ -1304,11 +1358,11 @@ function chiefHome() {
     { t: "Rulings", sub: "What reached you", count: rel.length, act: `data-view="released"` },
     { t: "Oversight", sub: "Audit log", count: pulls, act: `data-view="audit"` },
   ]);
-  return `<div class="page">${hello()}
-    ${meetingDecisionPanel()}
+  return `<div class="page desk-home">${whoBar()}${assetStrip()}
+    ${chiefDesk()}
     ${countersignPanel()}
     ${oversightStrip()}
-    <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
+    <details class="more-fold home-more"><summary>${ic("down")} More: every source, alerts</summary>
     <div class="atiles">${tile(myAssets().length, "sources", "", `data-act="jump" data-to="master"`)}${tile(pk.length, "meeting packages", "", `data-act="jump" data-to="master"`)}
       ${tile(rel.length, "rulings released to you", "", `data-view="released"`)}${tile(pairs.length, "repeated alignments", "match", `data-view="network"`)}
       ${tile(denials, "refused requests", "disc", `data-view="audit"`)}${tile(pulls, "location pulls", "disc", `data-view="audit"`)}</div>
@@ -1316,7 +1370,7 @@ function chiefHome() {
     <div class="card panel" id="master"><div class="panel-h"><b>Station picture · every source</b><span class="hint">Click a source for its profile</span></div>
       <div class="tblwrap"><table class="master"><thead><tr><th>Source</th><th>Last meeting</th><th class="num">Packages</th><th class="num">Rulings to you</th><th class="num">Concerns that stand</th><th class="num">Alignments</th><th class="num">Open follow-ups</th></tr></thead><tbody>${rows}</tbody></table></div></div>
     ${pairs.length ? `<div class="callout warn">${ic("alert")}<span>${pairs.map((p) => `<b>${p.sources.map((s) => h(srcName(s))).join(" ↔ ")}</b> aligned on ${p.count} separate stories.`).join(" ")} <button class="linkbtn" data-view="network">Open network view</button></span></div>` : ""}
-    ${standardsLink()}</div>`;
+    </details></div>`;
 }
 function cmoHome() {
   const rel = S.released || [];
@@ -1329,14 +1383,14 @@ function cmoHome() {
     { t: "Rulings by source", sub: "Which concerns stood and which were explained", act: `data-act="jump" data-to="bysrc"` },
     { t: "Follow up", sub: "Ask the station", count: (S.threads || []).filter((t) => t.status === "open").length, act: `data-view="followups"` },
   ]);
-  return `<div class="page">${hello()}
-    <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
-    ${disseminationPanel()}
+  return `<div class="page desk-home">${whoBar()}${assetStrip()}
+    ${cmoDesk()}
+    <details class="more-fold home-more"><summary>${ic("down")} More: released rulings by source, latest rulings</summary>
     <div class="card panel" id="bysrc"><div class="panel-h"><b>Released rulings by source</b></div>
       <div class="tblwrap"><table class="master"><thead><tr><th>Source</th><th class="num">Released</th><th class="num">Doesn't hold up</th><th class="num">Holds up</th><th class="num">Discrepancies that stand</th></tr></thead><tbody>${rows}</tbody></table></div></div>
     <div class="card panel"><div class="panel-h"><b>Latest rulings</b><button class="linkbtn" data-view="released">All released ›</button></div>
       ${rel.slice(0, 5).map(relRow).join("") || `<div class="empty">${ic("inbox")}<b>Nothing released to you yet.</b><span>Rulings appear here once a validation officer releases them to Collection Management.</span></div>`}</div>
-    ${standardsLink()}</div>`;
+    </details></div>`;
 }
 function relRow(r) {
   return `<div class="q-row"><span class="q-ic">${ic("file")}</span><div class="q-t"><b>${h(r.claim_text)}</b>
@@ -1430,16 +1484,19 @@ const CHECK_ORDER = ["location_records", "transit_records", "ci_surveillance", "
 
 // ---- notifications: rulings released to you, messages from the other side, threads closed
 const seenKey = () => `aavs.seen.${meId()}`;
-const lastSeen = () => { try { return localStorage.getItem(seenKey()) || ""; } catch (_) { return ""; } };
+// Before someone first opens the bell, anything older than a week counts as already read.
+const weekAgo = () => new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 19).replace("T", " ");
+const lastSeen = () => { try { return localStorage.getItem(seenKey()) || weekAgo(); } catch (_) { return weekAgo(); } };
 function notifications() {
   const me = meId(), out = [];
   if (!can("view_packet")) (S.released || []).forEach((r) => out.push({ at: r.decided_at, icon: "file", tone: r.status === "DISCREPANCY" ? "disc" : "",
-    title: `New ruling: ${DECISION_SHORT[r.decision]}`, text: r.claim_text, go: isField() ? `data-act="jump" data-to="feedback"` : `data-view="released"` }));
+    fid: r.finding_id, title: `New ruling: ${DECISION_SHORT[r.decision]}`, text: r.claim_text, go: isField() ? `data-act="jump" data-to="fb-need"` : `data-view="released"` }));
   (S.threads || []).forEach((t) => t.messages.forEach((m) => {
     if (m.author === me) return;
     const who = persona(userById(m.author)).title;
-    if (m.kind === "message") out.push({ at: m.created_at, icon: "chat", title: `${who} wrote`, text: m.body, go: `data-view="followups"` });
-    else out.push({ at: m.created_at, icon: "check", title: `${who} ${m.kind === "resolved" ? "resolved a thread" : "reopened a thread"}`, text: t.claim_text || t.subject_id, go: `data-view="followups"` });
+    const fid = t.subject_type === "finding" ? t.subject_id : null;
+    if (m.kind === "message") out.push({ at: m.created_at, icon: "chat", fid, title: `${who} wrote`, text: m.body, go: `data-view="followups"` });
+    else out.push({ at: m.created_at, icon: "check", fid, title: `${who} ${m.kind === "resolved" ? "resolved a thread" : "reopened a thread"}`, text: t.claim_text || t.subject_id, go: `data-view="followups"` });
   }));
   const seen = lastSeen();
   out.forEach((n) => (n.unread = String(n.at) > seen));
@@ -1475,14 +1532,14 @@ function coReportingPanel() {
   const tile = (n, t, tone, act) => `<button class="co-tile ${tone}" ${act}><b>${n}</b><span>${t}</span></button>`;
   const steps = ms.map((m) => { const pend = pending(m), got = m.released_total;
     const st = !got ? ["wait", "With the station"] : pend ? ["act", `${plural(got, "ruling")} · ${pend} to answer`] : ["done", `${plural(got, "ruling")} · up to date`];
-    return `<li class="co-step ${st[0]}" ${got ? `data-act="jump" data-to="feedback"` : ""}><span class="co-node">${st[0] === "done" ? ic("check") : st[0] === "act" ? ic("alert") : ic("minus")}</span>
+    return `<li class="co-step ${st[0]}" ${got ? `data-act="jump" data-to="fb-need"` : ""}><span class="co-node">${st[0] === "done" ? ic("check") : st[0] === "act" ? ic("alert") : ic("minus")}</span>
       <b>${h(fmtDate(m.meeting_date).replace(/ \d{4}$/, ""))}</b><span class="co-chip">${h(st[1])}</span></li>`; }).join("");
   const nextStep = nx ? `<li class="co-step next"><span class="co-node">${ic("play")}</span><b>${h(fmtDate(nx.date).replace(/ \d{4}$/, ""))}</b>
       <span class="co-chip">Next meeting · in ${days} day${days === 1 ? "" : "s"}</span></li>` : "";
   const tot = {}; ms.forEach((m) => Object.entries(m.released).forEach(([k, v]) => (tot[k] = (tot[k] || 0) + v)));
   const all = Object.values(tot).reduce((a, b) => a + b, 0), DCOL = { confirmed: "#e5484d", dismissed: "#2fb37a", further_validation: "#e6a23c" };
   return `<div class="card panel co-rep"><div class="panel-h"><b>${ic("checklist")} My reporting</b><span class="hint">From your own cables and the rulings released to you</span></div>
-    <div class="co-tiles">${tile(waitingYou, "waiting on you", waitingYou ? "hot" : "", `data-view="followups"`)}${tile(released, "rulings released to you", "", `data-act="jump" data-to="feedback"`)}
+    <div class="co-tiles">${tile(waitingYou, "waiting on you", waitingYou ? "hot" : "", `data-view="followups"`)}${tile(released, "rulings released to you", "", `data-act="jump" data-to="fb-need"`)}
       ${tile(withStation, `meeting${withStation === 1 ? "" : "s"} with the station`, "", "")}${tile(nx ? fmtDate(nx.date).replace(/ \d{4}$/, "") : "—", nx ? `next meeting · in ${days} day${days === 1 ? "" : "s"}${nx.site ? " · " + h(nx.site) : ""}` : "no next meeting set", nx && days <= 3 ? "soon" : "", "")}</div>
     <ol class="co-steps">${steps}${nextStep}</ol>
     ${all ? `<div class="co-fb"><span class="eyebrow">Station feedback so far</span><div class="co-bar">${Object.entries(tot).map(([k, v]) => `<i style="width:${(v / all) * 100}%;background:${DCOL[k] || "#999"}"></i>`).join("")}</div>
@@ -1502,7 +1559,7 @@ function fieldHome() {
   const steps = stepStrip([
     { t: "Submit reporting", sub: "Upload the meeting package", act: `data-act="upload"` },
     { t: "Station validates", sub: `${plural(pk.length, "meeting")} submitted · you're notified of rulings`, state: "info" },
-    { t: "Read the feedback", sub: "Rulings released to you", count: rel.length, act: `data-act="jump" data-to="feedback"` },
+    { t: "Read the feedback", sub: "Rulings released to you", count: rel.length, act: `data-act="jump" data-to="fb-need"` },
     { t: "Respond", sub: "Answer questions, send updates", count: waitingMe + unanswered, act: `data-view="followups"` },
   ]);
   const cards = assets.map((a) => {
@@ -1520,17 +1577,14 @@ function fieldHome() {
   const fb = rel.slice().sort((a, b) => String(b.decided_at).localeCompare(String(a.decided_at))).map((r) => `<details class="card fb fb-line"><summary><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="fb-claim">${h(r.claim_text)}</span><span class="faint small">${h(fmtDate(r.decided_at))}</span>${threadFor("finding", r.finding_id) ? `<span class="fb-t">${ic("chat")}</span>` : ""}${ic("down")}</summary>
       <div class="fb-b"><p class="fb-why">${PM}<b>Station's reasoning:</b> “${h(r.rationale)}”</p>
       ${threadPreview("finding", r.finding_id, { title: "Your response", label: r.claim_text, asset: r.asset_id, empty: "Add context, confirm you will re-debrief, or ask the station a question." })}</div></details>`).join("");
-  return `<div class="page">${hello(`<button class="btn primary" data-act="upload">${ic("upload")} Upload meeting package</button>`)}
-    ${coIntro()}
-    <div class="eyebrow sec nf">Your workflow · click a step</div>${steps}
-    ${coReportingPanel()}
-    ${(S.myAssets || []).filter((a) => a.file).map((a) => assetFileCard({ file: { ...a.file, watch_points: null, testing: null } }).replace('<details class="card afile" open>', `<details class="card afile"><!-- ${h(a.asset_id)} -->`).replace("Asset file</b>", `Asset file · ${h(a.cryptonym || a.asset_id)}</b>`)).join("")}
-    <div class="dash-cols"><div class="dash-main">
-        <div id="feedback"><div class="eyebrow sec">Station feedback</div>
-          ${fb || `<div class="card empty">${ic("inbox")}<b>No rulings released to you yet.</b><span>When the station rules on your reporting and releases it to you, it appears here with space to respond. You never see the raw location or CI records.</span></div>`}</div></div>
-      <div class="dash-side"><div class="card panel board"><div class="panel-h"><b>${ic("bell")} Notifications ${unread ? `<span class="bdot inline">${unread} new</span>` : ""}</b>${unread ? `<button class="linkbtn" data-act="markread">Mark all read</button>` : ""}</div>
-          ${notes.slice(0, 8).map(notifRow).join("") || `<p class="hint">Nothing yet. You'll see new rulings and station messages here.</p>`}</div></div></div>
-    ${standardsLink()}</div>`;
+  const fbk = coFeedbackParts(), ns = nextStep();
+  return `<div class="page co-home">${whoBar()}
+    ${assetStrip()}
+    <div class="co-top"><div class="co-top-l">${ns}${coReportingPanel()}</div>${coNotesBoard()}</div>
+    ${fbk.need}
+    ${homeRoutes()}
+    ${fbk.done}
+  </div>`;
 }
 
 // ---- what each claim was checked against
@@ -2024,6 +2078,7 @@ const AUDIT_CATS = {
   ci: { label: "CI record queries", tone: "disc", sensitive: true, short: "CI query" },
   release: { label: "Releases", tone: "match", sensitive: true, short: "Release" },
   ruling: { label: "Rulings", tone: "match", sensitive: true, short: "Ruling" },
+  decision: { label: "Meeting & report decisions", tone: "match", sensitive: true, short: "Decision" },
   check: { label: "AAVS checks", tone: "unc", short: "AAVS check" },
   pipeline: { label: "Uploads & reads", tone: "unc", short: "Upload/read" },
   view: { label: "Views & logins", tone: "unc", routine: true, short: "View/login" },
@@ -2035,8 +2090,10 @@ function auditCat(a) {
   if (a === "query:ci_surveillance") return "ci";
   if (a.startsWith("query:")) return "check";
   if (a === "release") return "release";
-  if (a === "disposition") return "ruling";
-  if (["upload_package", "run_start", "run_end", "planner_start", "claims_extracted", "extraction_note"].includes(a)) return "pipeline";
+  if (a === "disposition" || a === "rulings_reviewed_together" || a === "rapid_ruling") return "ruling";
+  if (a === "meeting_decision" || a === "report_decision") return "decision";
+  if (a === "location_banner_view") return "collection";
+  if (["upload_package", "demo_recorded_read_attached", "run_start", "run_end", "planner_start", "claims_extracted", "extraction_note"].includes(a)) return "pipeline";
   return "view";
 }
 const parseDetail = (d) => { try { return typeof d === "string" ? JSON.parse(d) : d || {}; } catch (_) { return { text: d }; } };
@@ -2067,6 +2124,16 @@ function auditSentence(r) {
     const to = (d.release_to || []).map((x) => ROLE_LABEL[x] || x);
     return to.length ? `${who} released ${claim || "a ruling"} (${asset}) to ${h(to.join(", "))}` : `${who} withdrew the release of ${claim || "a ruling"} (${asset})`;
   }
+  if (a === "meeting_decision") return `${who} decided the next meeting with ${asset}: <b>${h(MEET_LABEL[d.decision] || d.decision)}</b>${pkg ? ` (after the ${pkg} rulings)` : ""}${d.note ? ` · “${h(d.note)}”` : ""}`;
+  if (a === "report_decision") return `${who} decided the report from ${pkg || "a meeting"} (${asset}): <b>${h(REP_LABEL[d.decision] || d.decision)}</b>${d.note ? ` · “${h(d.note)}”` : ""}`;
+  if (a === "view_report") return `${who} read the report ${h((d.reports || []).join(", "))} (${asset}) before deciding`;
+  if (a === "rulings_reviewed_together") return `${who} reviewed several suggested rulings on one screen and recorded them together, each with its own reason · ${claim || "a finding"} (${asset})`;
+  if (a === "rapid_ruling") return `<b class="t-match">Note for the Chief:</b> ${who} ruled on ${claim || "a finding"} (${asset}) within ${h(d.seconds_since_last_ruling ?? "30")} s of the previous ruling`;
+  if (a === "collection:live_watch_view") return `${who} opened Live watch for ${asset} (${plural(d.records ?? 0, "location record")})`;
+  if (a === "collection:last_seen_view") return `${who} viewed the last known location of ${asset}`;
+  if (a === "location_banner_view") return `${who} saw ${asset}'s latest location records on the home page (logged once a day)`;
+  if (a === "demo_recorded_read_attached") return `${who} attached the recorded AAVS read to ${pkg} (class demo backup: the same files, read earlier)`;
+  if (a === "demo_restarted") return `${who} restarted the class demo (${h(d.mode || "")})`;
   if (a.startsWith("denied")) return `${who} was <b class="t-disc">refused</b>: ${h(a.split(":")[1] || "")}${d.reason ? ` (${h(d.reason)} not cleared)` : ""}${asset ? ` for ${asset}` : ""}`;
   return `${who} · ${h(a)}`;
 }
@@ -2097,7 +2164,7 @@ function auditPage() {
   const f = S.auditF, cos = S.session.user.role === "chief_of_station";
   const all = S.audit, rows = auditRows();
   const count = (cat) => all.filter((r) => auditCat(r.action) === cat).length;
-  const tiles = ["denied", "collection", "ci", "ruling", "release", "check"].map((k) => {
+  const tiles = ["denied", "collection", "ci", "ruling", "decision", "release", "check"].map((k) => {
     const n = count(k), c = AUDIT_CATS[k];
     return `<button class="atile ${f.cat === k ? "on" : ""} ${n && c.sensitive ? "t-" + c.tone : ""}" data-act="af" data-k="cat" data-v="${f.cat === k ? "all" : k}">
       <b>${n}</b><span>${h(c.label)}</span>${c.hint ? `<i>${h(c.hint)}</i>` : ""}</button>`;
@@ -2190,7 +2257,7 @@ function uploadDrawer() {
         <button type="button" class="linkbtn" data-act="pastetoggle" data-target="fir_text">Paste an FIR instead</button>
         <textarea name="fir_text" id="fir_text" hidden placeholder="REPORT: …"></textarea></div>
       <div class="callout">${ic("shield")}<span>Originals become read-only once ingested. Every line is numbered so any later flag traces to the exact sentence.</span></div></div>
-    <footer><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit">${ic("upload")} Ingest package</button></footer></form>`);
+    <footer><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit">${ic("upload")} Submit package</button></footer></form>`);
   document.querySelectorAll(".drop").forEach((zone) => {
     const input = zone.querySelector("input");
     const show = () => ($(`#${input.name}_names`).textContent = [...input.files].map((f) => f.name).join(" · "));
@@ -2247,7 +2314,7 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.pkg) return openPackage(t.dataset.pkg, +t.dataset.gostep || undefined);
   if (t.dataset.view) return go(t.dataset.view);
   if (t.dataset.claim) { S.claimId = t.dataset.claim; S.triage = false; return t.dataset.goto ? setStep(3) : selectClaim(t.dataset.claim); }
-  if (t.dataset.step) return setStep(+t.dataset.step);
+  if (t.dataset.step) { if (t.dataset.act === "totriage") { S.triage = true; S.trOpen = null; } return setStep(+t.dataset.step); }
   if (t.dataset.docTab) { S.docTab = +t.dataset.docTab; return renderMain(); }
   if (t.dataset.dec) { S.drafts[current().finding.finding_id].decision = t.dataset.dec; S._keepScroll = true; return renderMain(); }
   if (t.dataset.rel) { const d = S.relDraft[t.dataset.fid]; const i = d.indexOf(t.dataset.rel); i < 0 ? d.push(t.dataset.rel) : d.splice(i, 1); return renderMain(); }
@@ -2259,8 +2326,21 @@ document.addEventListener("click", async (e) => {
     return renderMain();
   }
   switch (t.dataset.act) {
-    case "run": return startRun();
+    case "run": return S.run ? startRun() : runChoice();
+    case "profile": return profileModal(t.dataset.aid);
+    case "watch": case "wtday": case "wtrestart": case "wtplay": case "wtspeed": case "wtfly": case "upstep": return watchAct(t.dataset.act, t);
+    case "restartdemo": return overlay(`<div class="modal run-choice" role="alertdialog" aria-labelledby="rd-t"><header><h3 id="rd-t">Restart the demo?</h3><button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
+      <div class="body"><p class="rd-warn">${ic("alert")} <span>This clears everything done since the last restart: uploads, reads, rulings, messages and decisions. The earlier meetings' history stays.</span></p>
+        <div class="rc-grid"><button class="rc-card live" data-act="restartgo" data-mode="fresh"><span class="rc-ic">${ic("upload")}</span><b>Start fresh</b><span>The 17 Nov meeting is not filed yet. You upload the packet as the case officer and run AAVS.</span><em>For the full demo</em></button>
+          <button class="rc-card rec" data-act="restartgo" data-mode="sample"><span class="rc-ic">${ic("play")}</span><b>Start with the 17 Nov packet already read</b><span>Backup: the packet is filed and read by AAVS (recorded). Go straight to the validation officer's findings.</span><em>If time is short · marked RECORDED</em></button></div>
+        <div class="rd-act"><button class="btn" data-act="close">Cancel</button></div></div></div>`);
+    case "restartgo": { t.disabled = true; try { await api("/api/demo/restart", { method: "POST", json: { mode: t.dataset.mode } }); } catch (e) { t.disabled = false; return toast(e.message, true); }
+      try { localStorage.removeItem("aavsGuide2"); sessionStorage.removeItem("aavsDemoDone"); } catch (_) {}
+      toast("Demo restarted."); return setTimeout(() => location.reload(), 500); }
+    case "runlive": { const m = $("#modeSel")?.value || null; closeOverlays(); return startRun(m); }
+    case "runrec": return attachRecorded(t);
     case "source": return openSource(t.dataset.src);
+    case "fuchip": { const box = $(`#fu_${t.dataset.key}`); if (!box) return; box.value = t.dataset.q; box.focus(); box.setSelectionRange(box.value.length, box.value.length); return; }
     case "fusend": { const box = $(`#fu_${t.dataset.key}`), body = box?.value.trim(); if (!body) return toast("Write a message first.", true);
       try { S.threads = await api("/api/followups", { method: "POST", json: { subject_type: t.dataset.st, subject_id: t.dataset.sid, body } }); toast("Sent."); } catch (err) { return toast(err.message, true); }
       S._keepScroll = true; renderTop(); return renderMain(); }
@@ -2285,6 +2365,10 @@ document.addEventListener("click", async (e) => {
       catch (err) { return toast(err.message, true); }
       S._keepScroll = true; return renderMain(); }
     case "fufilter": S.fuFilter = t.dataset.k; S.fuFocus = null; return renderMain();
+    case "cofocus": { const el = document.getElementById(`fb-${t.dataset.fid}`); if (!el) return go("followups");
+      document.querySelectorAll(".cfd-r[open]").forEach((d) => { if (d !== el) d.open = false; });
+      if (el.tagName === "DETAILS") el.open = true;
+      el.scrollIntoView({ behavior: "smooth", block: "center" }); el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); return; }
     case "fuopen": S.fuFocus = { type: t.dataset.st, id: t.dataset.sid, label: t.dataset.label || "", asset: t.dataset.asset || "" }; S.fuFilter = "all";
       await go("followups"); { const el = $(".fthread.focused"); el?.scrollIntoView({ block: "center" }); el?.querySelector("textarea")?.focus({ preventScroll: true }); } return;
     case "fupkg": await go("followups"); if ($("#fuNewPkg")) { $("#fuNewPkg").value = t.dataset.sid; $("#fuNewBody").focus(); } return;
@@ -2315,19 +2399,55 @@ document.addEventListener("click", async (e) => {
     case "nextopen": return nextOpen();
     case "rule": return submitRuling();
     case "moremenu": { const m = t.parentElement.querySelector(".more-menu"); if (m) m.hidden = !m.hidden; return; }
-    case "totriage": S.triage = true; S.trOpen = null; return renderMain();
+    case "totriage": S.triage = true; S.trOpen = null; S.pkSub = null; return S.step === 3 ? renderMain() : setStep(3);
     case "trdetail": S.triage = false; S.fullView = false; S.claimId = t.dataset.cid; return setStep(3);      // the claim's own page lives on step 3
     case "tropen": S.trOpen = S.trOpen?.cid === t.dataset.cid && S.trOpen?.dec === t.dataset.tdec ? null : { cid: t.dataset.cid, dec: t.dataset.tdec }; S._keepScroll = true; renderMain(); return setTimeout(() => $(`#trr-${t.dataset.cid}`)?.focus(), 30);
     case "trrecord": return triageRecord(t.dataset.cid);
+    case "upconfback": t.closest("form")?.querySelector(".up-confirm")?.remove(); return;
+    case "upconfirm": { const f = t.closest("form"); if (!f) return; f.dataset.confirmed = "1"; return f.requestSubmit(); }
+    case "scrollto": { const el = document.querySelector(t.dataset.sel); if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600); } return; }
+    case "catf": S.catF = t.dataset.k || null; S._keepScroll = true; return renderMain();
+    case "whyopen": { S.dw = t.dataset.cid; S.dwWhy = true; S.trOpen = null; S.chg = null; S._keepScroll = true;
+      const bn = document.querySelector(".banner"); if (bn) document.documentElement.style.setProperty("--dw-top", `${Math.round(bn.getBoundingClientRect().bottom)}px`);
+      renderMain(); return setTimeout(() => { const w = document.getElementById("dw-why"); if (w) { w.open = true; w.scrollIntoView({ block: "start" }); } }, 30); }
+    case "dwopen": { S.dw = t.dataset.cid; S.dwWhy = false; S.trOpen = null; S.chg = null; S._keepScroll = true;
+      const bn = document.querySelector(".banner"); if (bn) document.documentElement.style.setProperty("--dw-top", `${Math.round(bn.getBoundingClientRect().bottom)}px`);
+      renderMain(); return setTimeout(() => $(".dw-b")?.scrollTo(0, 0), 0); }
+    case "dwclose": S.dw = null; S.trOpen = null; S.chg = null; S._keepScroll = true; return renderMain();
+    case "dwchange": S.chg = t.dataset.cid; S.trOpen = null; S._keepScroll = true; return renderMain();
+    case "relall": return releaseDefaults();
+    case "relask": return relAskModal();
+    case "relgo": { if (!lockBtn(t)) return; closeOverlays(); await releaseDefaults(); return sentPop("Rulings sent", "to the case officer, the Chief of Station and the CMO"); }
+    case "cmdask": return t.dataset.kind === "report" ? reportPreview(t.dataset.cpkg, t.dataset.cdec) : meetingConfirm(t.dataset.cpkg, t.dataset.cdec);
+    case "pktab": S.pkTab = t.dataset.k; S.dw = null; renderMain(); return $(".pk-tabs")?.scrollIntoView({ block: "nearest" });
+    case "acceptrest": return acceptRestModal();
+    case "acceptgo": { if (!lockBtn(t)) return; const ok = await acceptRestGo(); if (!ok) unlockBtn(t); return; }
+    case "relpick": S.pkSub = "release"; S.dw = null; return renderMain();
+    case "pkback": S.pkSub = null; return renderMain();
+    case "cktab": S.ckTab = t.dataset.k; S.ckSel = null; S.fOpen = null; S._keepScroll = true; return renderMain();
+    case "cksel": S.ckSel = t.dataset.cid; S.fOpen = null; S._keepScroll = true; return renderMain();
+    case "rpsel": S.rpSel = t.dataset.cid; S.fOpen = null; S.trOpen = null; S._keepScroll = true; return renderMain();
+    case "torule": S.rpSel = t.dataset.cid; S.triage = true; S.trOpen = null; S.fOpen = null; return setStep(3);
     case "fopen": S.fOpen = S.fOpen === t.dataset.cid ? null : t.dataset.cid; S.trOpen = null; S._keepScroll = true; renderMain(); return setTimeout(() => document.getElementById(`fl-${t.dataset.cid}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 40);
     case "prestory": return preStory();
     case "docpreview": return docPreview(t.dataset.pid);
     case "dpclose": return closeOverlays();
-    case "cmd": { const pkgId = t.dataset.cpkg, kind = t.dataset.kind, dec = t.dataset.cdec, note = ($(`#cmdnote-${pkgId}`)?.value || "").trim();
+    case "switchto": closeOverlays(); return switchTo(t.dataset.u, t.dataset.v);
+    case "finale": return finaleModal(t.dataset.dpk);
+    case "cosaid": S.cosAid = t.dataset.aid; return renderKeep();
+    case "cossel": (S.cosSel ||= {})[t.dataset.dpk] = t.dataset.k; renderKeep(); return $(`#cmdnote-${t.dataset.dpk}`)?.focus({ preventScroll: true });
+    case "coschange": S.cosChange = t.dataset.dpk; return renderKeep();
+    case "cmopkg": S.cmoPkg = t.dataset.dpk; return renderKeep();
+    case "cmosel": (S.cmoSel ||= {})[t.dataset.dpk] = t.dataset.k; renderKeep(); return $(`#cmdnote-${t.dataset.dpk}`)?.focus({ preventScroll: true });
+    case "cmochange": S.cmoChange = t.dataset.dpk; return renderKeep();
+    case "cmd": { if (!lockBtn(t)) return; const pkgId = t.dataset.cpkg, kind = t.dataset.kind, dec = t.dataset.cdec, note = ($(`#cmdnote-${pkgId}`)?.value || "").trim();
       try { await api(`/api/packages/${pkgId}/command`, { method: "POST", json: { kind, decision: dec, note } });
-        toast(kind === "meeting" ? `Meeting decision recorded: ${MEET_LABEL[dec]}.` : `Report decision recorded: ${REP_LABEL[dec]}.`);
-        await loadOversight(); S._keepScroll = true; return render(); }
-      catch (err) { toast(err.message, true); return; } }
+
+        if (kind === "report") S.cmoPkg = pkgId; S.cosChange = null; S.cmoChange = null; await Promise.all([loadOversight(), loadPackages()]); S._keepScroll = true; render();
+        closeOverlays();
+        if (kind === "report") finaleModal(pkgId); else sentPop(`Decision sent: ${MEET_LABEL[dec]}`, "to the case officer and the CMO");
+        return; }
+      catch (err) { unlockBtn(t); toast(err.message, true); return; } }
     case "draftreason": { const it = current(), f = it?.finding; if (!f) return;
       const d = (S.drafts[f.finding_id] ||= { decision: "confirmed", rationale: "", open: true });
       d.rationale = draftReason(it, d.decision); d.open = true; d.drafted = true; S._keepScroll = true; renderMain();
@@ -2386,14 +2506,61 @@ document.addEventListener("submit", async (e) => {
   if (e.target.id === "passForm") { e.preventDefault(); return authenticate().catch((err) => { document.body.classList.add("pre"); toast(err.message, true); }); }
   if (e.target.id !== "uploadForm") return;
   e.preventDefault();
-  const btn = e.target.querySelector('[type="submit"]'); btn.disabled = true;
+  const form = e.target;
+  if (!form.dataset.confirmed) return uploadConfirm(form);           // safeguard: confirm before anything is sent
+  delete form.dataset.confirmed;
+  const docs = uploadSummary(form);
+  form.querySelector(".up-confirm")?.remove();
+  form.insertAdjacentHTML("beforeend", ingestAnim(docs));
+  const steps = [...form.querySelectorAll(".ing-steps li")], tick = (i) => steps[i]?.classList.add("on");
+  const timers = steps.map((_, i) => setTimeout(() => tick(i), 450 + i * 650));
+  const minTime = new Promise((res) => setTimeout(res, 450 + steps.length * 650 + 200));
   try {
-    const r = await api("/api/packages", { method: "POST", body: new FormData(e.target) });
-    closeOverlays(); toast(`Package ${r.package_id} ingested.`);
+    const [r] = await Promise.all([api("/api/packages", { method: "POST", body: new FormData(form) }), minTime]);
+    steps.forEach((_, i) => tick(i));
+    const ing = form.querySelector(".ing"); ing.classList.add("done");
+    ing.querySelector(".ing-done").innerHTML = `${ic("check")} <span><b>Filed with the station</b> ${h(r.package_id)} · ${plural(r.documents?.length || docs.files.length, "document")}, every line numbered and locked</span>`;
+    if (isField()) {      // demo pathway: the case officer's part is done; hand straight to validation
+      ing.querySelector(".ing-done").insertAdjacentHTML("afterend", `<div class="ing-next"><span>Your part is done. Next, the validation officer runs AAVS on it.</span>
+        <button type="button" class="btn primary" data-act="switchto" data-u="u.vo">Continue as the validation officer ${ic("right")}</button><button type="button" class="linkbtn" data-act="close">Back to my home</button></div>`);
+      await loadPackages(); if (S.view === "home") renderMain(); return;
+    }
+    await new Promise((res) => setTimeout(res, 1500));
+    closeOverlays(); toast(`Package ${r.package_id} filed.`);
     await loadPackages();
     if (can("view_packet")) openPackage(r.package_id, 1); else go("home");
-  } catch (err) { toast(err.message, true); btn.disabled = false; }
+  } catch (err) {
+    timers.forEach(clearTimeout); form.querySelector(".ing")?.remove(); toast(err.message, true);
+  }
 });
+// What is about to be sent, read back from the form.
+function uploadSummary(form) {
+  const fd = new FormData(form), files = [];
+  const ops = form.querySelector('[name="ops_file"]').files, firs = form.querySelector('[name="fir_files"]').files;
+  if (ops.length) files.push({ kind: "Ops cable", name: ops[0].name }); else if ((fd.get("ops_text") || "").trim()) files.push({ kind: "Ops cable", name: "pasted text" });
+  [...firs].forEach((f) => files.push({ kind: "FIR", name: f.name })); if (!firs.length && (fd.get("fir_text") || "").trim()) files.push({ kind: "FIR", name: "pasted text" });
+  return { asset: fd.get("asset_id"), date: fd.get("meeting_date"), files };
+}
+function uploadConfirm(form) {
+  const d = uploadSummary(form), missing = [!d.date && "the meeting date", !d.files.some((f) => f.kind === "Ops cable") && "the ops cable", !d.files.some((f) => f.kind === "FIR") && "at least one FIR"].filter(Boolean);
+  if (missing.length) return toast(`Add ${missing.join(", ")} before submitting.`, true);
+  form.querySelector(".up-confirm")?.remove();
+  form.insertAdjacentHTML("beforeend", `<div class="up-confirm" role="alertdialog" aria-labelledby="upc-t"><div class="upc-box">
+      <span class="upc-ic">${ic("shield")}</span><h3 id="upc-t">Submit this meeting package?</h3>
+      <dl class="upc-dl"><dt>Asset</dt><dd>${h(BRIEF_ASSETS[d.asset]?.name || d.asset)} <span class="faint">${h(d.asset)}</span></dd><dt>Meeting</dt><dd>${h(fmtDate(d.date))}</dd>
+        ${d.files.map((f) => `<dt>${h(f.kind)}</dt><dd>${ic("file")} ${h(f.name)}</dd>`).join("")}</dl>
+      <p class="upc-warn">${ic("lock")} <span>Once submitted, the originals are <b>locked read-only</b>: they cannot be edited or withdrawn, and every line is numbered so any flag traces back to the exact sentence. The station's validation officer is notified.</span></p>
+      <div class="upc-act"><button type="button" class="btn" data-act="upconfback">${ic("back")} Go back and check</button><button type="button" class="btn primary lg" data-act="upconfirm">${ic("check")} Yes, submit</button></div></div></div>`);
+  setTimeout(() => form.querySelector('[data-act="upconfirm"]')?.focus(), 30);
+}
+function ingestAnim(d) {
+  const docs = d.files.slice(0, 3);
+  return `<div class="ing" role="status" aria-live="polite"><div class="ing-stage">
+      ${docs.map((f, i) => `<div class="ing-doc" style="--i:${i}">${ic("file")}<b>${h(f.kind)}</b><span>${h(f.name)}</span></div>`).join("")}
+      <div class="ing-vault">${ic("lock")}<span>Station records</span></div></div>
+    <ol class="ing-steps"><li>${ic("check")} Received by the station</li><li>${ic("check")} Every line numbered</li><li>${ic("check")} Originals locked read-only</li><li>${ic("check")} Sent to the validation officer</li></ol>
+    <div class="ing-done"><span class="spin"></span> Filing…</div></div>`;
+}
 $("#scrim").addEventListener("click", closeOverlays);
 document.addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
@@ -2733,7 +2900,7 @@ function opsCounters() {
     c.push(["Replies waiting", th.filter((t) => t.status === "open" && t.waiting_on === "station").length, `data-view="followups"`]);
   } else if (isField()) {
     c.push(["Waiting on you", th.filter((t) => t.status === "open" && t.waiting_on === "field").length, `data-view="followups"`]);
-    c.push(["Rulings released", (S.released || []).length, `data-act="jump" data-to="feedback"`]);
+    c.push(["Rulings released", (S.released || []).length, `data-act="jump" data-to="fb-need"`]);
   } else if (role === "chief_of_station") {
     c.push(["Dismissals to review", (S.csQueue || []).length, `data-view="home"`]);
     c.push(["Refused requests", (S.audit || []).filter((r) => r.action.startsWith("denied")).length, `data-view="audit"`]);
@@ -2750,8 +2917,7 @@ function renderOps() {
   const ds = S.session.demo_state;
   // v2: short status tag (full wording on hover), one counter set and the meeting countdowns; nothing else.
   bar.innerHTML = `${ds ? (ds.live ? `<div class="ops-backup live" title="${h(ds.short || "")}. ${h(ds.note || "")}">${ic("bolt")} LIVE READ</div>` : `<div class="ops-backup" title="BACKUP DEMO STATE: ${h(ds.short || "")}. ${h(ds.note || "")}">${ic("alert")} BACKUP · recorded read</div>`) : ""}
-    <div class="ops-c">${cnt.map(([t, n, act]) => `<button class="ops-n ${n ? "hot" : ""}" ${act} title="${h(t)}"><b>${n}</b><span>${h(t)}</span><em class="ops-short">${h(opsShort(t))}</em></button>`).join("")}</div>
-    <button class="ops-ag" data-ag="open" title="AAVS has no access of its own: a read runs read-only, inside the compartments of the officer who starts it, and every query is logged. Click for what the agent decides, what catches it and what it can reach.">${ic("lock")}<span>AAVS agent · read-only</span></button>
+    <span class="ops-sp"></span><button hidden class="ops-ag" data-ag="open" title="AAVS has no access of its own: a read runs read-only, inside the compartments of the officer who starts it, and every query is logged. Click for what the agent decides, what catches it and what it can reach.">${ic("lock")}<span>AAVS agent · read-only</span></button>
     <div class="ops-r">${dl.map((d) => `<button class="ops-d ${d.hold ? "hold" : ""}" ${d.act}><span>${h(d.t)}${d.hold ? ` · <em>HOLD</em>` : ""}</span>${countdown(d.at)}</button>`).join("")}</div>`;
 }
 
@@ -2760,7 +2926,7 @@ function decisionsPanel(r) {
   const d = S.decisions;
   if (!d || d.run_id !== r.run_id) return "";
   if (!d.ai) return `<div class="card dec dec-none">${ic("info")}<div><b>No AI decisions in this read.</b><span>Fixed rules picked the same checks for every claim. Start a live read with Claude to watch AAVS plan, choose and decide.</span></div>
-      ${can("run_validation") && S.session.ai_reads !== false ? `<button class="btn live-btn" data-act="liveread"><i class="rec"></i>Live read with Claude</button>` : ""}</div>`;
+</div>`;
   const c = d.compare, ov = d.overruled;
   const tile = (n, t, sub) => `<div class="dec-t"><b>${n}</b><span>${t}</span>${sub ? `<em>${sub}</em>` : ""}</div>`;
   const statusChip = (st) => `<span class="badge s-${st}">${h(label(st))}</span>`;
@@ -3114,13 +3280,14 @@ function strength(it) {
   const types = [...new Set(ev.map((e) => e.check))], out = types.filter((t) => OUTSIDE.includes(t)), n = ev.length;
   if (["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status) || !n) return { lvl: 0, t: "No evidence", why: "No record settles this claim." };
   const desc = `${plural(n, "record")} from ${plural(types.length, "source")}${out.length < types.length ? " (one is the asset's own earlier reporting)" : ""}`;
+  if (out.length >= 2 && f.status === "CORROBORATED") return { lvl: 3, t: "Strong", verified: true, why: `${desc}; ${out.length} independent outside sources confirm it.` };
   if (out.length >= 2) return { lvl: 3, t: "Strong", why: `${desc}; ${out.length} independent outside sources point the same way.` };
   if (out.length === 1 && (out[0] === "ci_surveillance" || ev.filter((e) => e.check === out[0]).length >= 2)) return { lvl: 2, t: "Moderate", why: `${desc}; one outside source, with direct or repeated records.` };
-  if (out.length === 1) return { lvl: 1, t: "Weak", why: `${desc}; a single outside record.` };
-  return { lvl: 1, t: "Weak", why: `${desc}; only the asset's own earlier words, which test consistency, not truth.` };
+  if (out.length === 1) return { lvl: 1, t: "Limited", why: `${desc}; a single outside record.` };
+  return { lvl: 1, t: "Limited", why: `${desc}; only the asset's own earlier words, which test consistency, not truth.` };
 }
 function meter(st, wide) {
-  return `<span class="meter m-${st.lvl}" title="${h(st.why)}"><span class="mb">${[1, 2, 3].map((i) => `<i class="${i <= st.lvl ? "on" : ""}"></i>`).join("")}</span><b>${h(st.t)}</b>${wide ? `<em>${h(st.why)}</em>` : ""}</span>`;
+  return `<span class="meter m-${st.lvl} ${st.verified ? "mv" : ""}" title="${h(st.why)}"><span class="mb">${[1, 2, 3].map((i) => `<i class="${i <= st.lvl ? "on" : ""}"></i>`).join("")}</span><b>${h(st.verified ? "Fully verified" : st.t)}</b>${wide ? `<em>${h(st.why)}</em>` : ""}</span>`;
 }
 // Why a claim matters to the Station, so the important ones rise to the top.
 function importance(it) {
@@ -3251,6 +3418,203 @@ function reportDecision(d, tag, tone) {
     ${dec ? `<span class="md-last">${ic("check")} <b>${h(dec.label)}</b>${dec.note ? `<em class="md-q">“${h(dec.note)}”</em>` : ""}</span>` : `<input id="cmdnote-${h(d.package_id)}" class="md-note sm" placeholder="Caveat for customers (optional)">
     <span class="md-btns">${b("disseminate", "primary")}${b("disseminate_caveat", "")}${b("hold", "")}</span>`}</div>`;
 }
+// ------------------------------------------------------------------ v12: decision desks (Chief of Station: the next meeting; CMO: the report)
+// One asset or report at a time: what validation found on the left, the decision on the right, and what happens next once it is made.
+const dkName = (a) => BRIEF_ASSETS[a]?.name || srcName(a);
+const d2s = (x) => fmtDate(x).replace(/ 2026$/, "");
+const firstSent = (t) => { const m = String(t || "").match(/^(.{20,260}?[.!?])(\s|$)/); return m ? m[1] : String(t || "").slice(0, 240); };
+function deskRulings(rs, max = 4) {
+  if (!rs.length) return "";
+  const order = { confirmed: 0, further_validation: 1, dismissed: 2 }, sorted = rs.slice().sort((a, b) => (order[a.decision] ?? 9) - (order[b.decision] ?? 9));
+  const li = (r) => `<li class="dk-r d-${r.decision}"><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><div><b>“${h(r.claim_text)}”</b><p><em class="pk-rl">Reason</em>${h(firstSent(r.rationale))}</p></div></li>`;
+  return `<ul class="dk-rl">${sorted.slice(0, max).map(li).join("")}</ul>${sorted.length > max ? `<details class="dk-more"><summary>${plural(sorted.length - max, "more ruling")}</summary><ul class="dk-rl">${sorted.slice(max).map(li).join("")}</ul></details>` : ""}`;
+}
+function deskCounts(rs) {
+  const c = {}; rs.forEach((r) => (c[r.decision] = (c[r.decision] || 0) + 1));
+  return [["confirmed", "doesn't hold up"], ["further_validation", "can't tell yet"], ["dismissed", "holds up"]].filter(([k]) => c[k]).map(([k, t]) => `<span class="dk-c d-${k}"><b>${c[k]}</b>${t}</span>`).join("");
+}
+function deskStages(stages) {
+  return `<ol class="dk-stg">${stages.map(([t, sub, st]) => `<li class="${st}"><i>${st === "done" ? ic("check") : st === "now" ? ic("right") : ""}</i><div><b>${t}</b><span>${sub}</span></div></li>`).join("")}</ol>`;
+}
+function deskOptions(opts, sel, act, attrs) {
+  return `<div class="dk-opts" role="radiogroup">${opts.map((o) => `<button class="dk-o ${sel === o.k ? "on" : ""} ${o.lock ? "locked" : ""}" role="radio" aria-checked="${sel === o.k}" data-act="${act}" data-k="${o.k}" ${attrs} ${o.lock ? "disabled" : ""}>
+      <span class="dk-radio"></span><span class="dk-ot"><b>${h(o.t)}${o.sug ? `<em class="dk-sug">Suggested</em>` : ""}</b><span>${o.lock ? `${ic("lock")} ${h(o.lock)}` : h(o.d)}</span></span></button>`).join("")}</div>`;
+}
+// --- Chief of Station
+function cosSuggest(m, rs, hold, why) {
+  const bad = rs.filter((r) => r.decision === "confirmed").length;
+  if (hold) return ["postpone", `Postpone the ${d2s(m.date)} meeting: ${why}. Re-plan it once validation is complete${bad ? ` and the case officer has re-debriefed the asset on the ${bad} claims that don't hold up` : ""}.`];
+  if (bad >= 2) return ["go_conditions", `Meet with extra countersurveillance on the route. Before any new tasking, the case officer re-debriefs the asset on the ${bad} claims that don't hold up.`];
+  return ["go", "Validation is complete and the asset's account holds up against the Station's records."];
+}
+function chiefDesk() {
+  const today = new Date().toISOString().slice(0, 10);
+  const ms = (S.nextMeetings || []).filter((m) => m.date && m.date >= today).sort((a, b) => String(b.from_meeting).localeCompare(String(a.from_meeting)));
+  if (!ms.length) return `<div class="card dk"><p class="hint">No meetings are scheduled.</p></div>`;
+  const m = ms.find((x) => x.asset_id === S.cosAid) || ms[0];
+  const tabs = ms.length > 1 ? `<div class="dk-tabs">${ms.map((x) => { const hx = !x.read || x.open_flags || x.awaiting_second_review || x.returned_by_chief;
+      return `<button class="dk-tab ${x === m ? "on" : ""}" data-act="cosaid" data-aid="${h(x.asset_id)}">${portrait(x.asset_id, 30)}<span><b>${h(dkName(x.asset_id))}</b><em>${x.decision ? `Decided: ${h(x.decision.label)}` : hx ? "On hold" : "Ready to decide"} · meets ${h(d2s(x.date))}</em></span></button>`; }).join("")}</div>` : "";
+  const hold = !m.read || m.open_flags || m.awaiting_second_review || m.returned_by_chief;
+  const where = (m.packages_open || []).map(d2s).join(" and ");
+  const why = !m.read ? "AAVS has not read the last meeting's packet yet" : [m.open_flags && `${plural(m.open_flags, "flag")} still to be ruled${where ? ` on the ${where} meeting${(m.packages_open || []).length > 1 ? "s" : ""}` : ""}`,
+    (m.awaiting_second_review || m.returned_by_chief) && `${plural((m.awaiting_second_review || 0) + (m.returned_by_chief || 0), "dismissal")} awaiting your second review`].filter(Boolean).join(" and ");
+  const rs = (S.released || []).filter((r) => r.package_id === m.package_id), lastOpen = (m.packages_open || []).includes(m.from_meeting);
+  const [sk, stext] = cosSuggest(m, rs, hold, why), d = m.decision, changing = S.cosChange === m.package_id;
+  const sel = (S.cosSel || {})[m.package_id];
+  const when = `${fmtDate(m.date)}${m.site ? " · " + h(m.site) : ""}${m.time ? " · " + h(m.time.slice(0, 2) + ":" + m.time.slice(2)) : ""}`;
+  const stages = deskStages([
+    ["Validation", lastOpen ? `the ${d2s(m.from_meeting)} packet is being ruled on` : `${d2s(m.from_meeting)} rulings released${hold ? " · older flags open" : ""}`, lastOpen ? "now" : "done"],
+    ["You: the next meeting", d ? `decided: ${d.label}` : `${d2s(m.date)} with ${dkName(m.asset_id)}`, d ? "done" : lastOpen ? "" : "now"],
+    ["CMO: the report", `decides whether the ${d2s(m.from_meeting)} report goes out`, d ? "now" : ""]]);
+  const left = `<section class="dk-l"><h4>What validation found <span>${h(d2s(m.from_meeting))} meeting · released to you</span></h4>
+      ${rs.length ? `<div class="dk-cs">${deskCounts(rs)}</div>${deskRulings(rs)}` : `<p class="dk-empty">${ic("clock")} ${lastOpen ? "The validation officer is still ruling on this packet. Their rulings appear here when they send them." : "No rulings on this meeting were released to you."}</p>`}
+</section>`;
+  const gate = hold ? `<div class="dk-hold">${ic("lock")}<div><b>Why Go is locked</b><span>${h(why[0].toUpperCase() + why.slice(1))}. The Station's rule (PRD 3.1): no meeting goes ahead while any of the asset's reporting is unvalidated.</span></div></div>` : `<div class="dk-ok">${ic("check")}<div><b>Validation complete</b><span>Every flag on every meeting is ruled. The decision is yours.</span></div></div>`;
+  let right;
+  if (d && !changing) right = `<section class="dk-r-col"><h4>Your decision</h4>
+      <div class="dk-done"><span class="dk-dl">${ic("check")} ${h(d.label)}</span>${d.note ? `<p>“${h(d.note)}”</p>` : ""}<span class="faint">${h(fmtDate(d.decided_at))} · logged in the audit trail</span></div>
+      <div class="dk-next"><b>What happens next</b><span>The case officer sees your decision and plans the meeting accordingly. The report from the ${h(d2s(m.from_meeting))} meeting now goes to the CMO, who decides whether it reaches customers.</span>
+        <button class="btn primary" data-act="switchto" data-u="u.cmo">Continue as the CMO ${ic("right")}</button></div>
+      <button class="linkbtn" data-act="coschange" data-dpk="${h(m.package_id)}">Change this decision</button></section>`;
+  else {
+    const lk = hold ? "Locked until validation is complete" : "";
+    const opts = [{ k: "go", t: "Go", d: `Meet as planned: ${d2s(m.date)}.`, lock: lk }, { k: "go_conditions", t: "Go with conditions", d: "Meet, with precautions you set: a new site, extra countersurveillance, a re-debrief.", lock: lk },
+      { k: "postpone", t: "Postpone", d: "Delay the meeting until validation is finished or the concerns are answered." }, { k: "stand_down", t: "Stand down", d: "Stop meeting this asset for now." }].map((o) => ({ ...o, sug: o.k === sk }));
+    right = `<section class="dk-r-col"><h4>Your decision <span>the ${h(d2s(m.date))} meeting</span></h4>
+      ${gate}
+      ${deskOptions(opts, sel, "cossel", `data-dpk="${h(m.package_id)}"`)}
+      ${sel ? `<label class="dk-lbl" for="cmdnote-${h(m.package_id)}">${sel === "go" ? "Note (optional)" : "Your reason (the case officer sees it)"}</label>
+        <textarea id="cmdnote-${h(m.package_id)}" class="dk-note" rows="4">${sel === sk ? h(stext) : ""}</textarea>
+        <button class="btn primary lg" data-act="cmdask" data-kind="meeting" data-cpkg="${h(m.package_id)}" data-cdec="${sel}">Record decision: ${h(MEET_LABEL[sel])}</button>`
+        : `<p class="dk-hint">Pick one. The suggestion follows the Station's rules and the rulings on the left; the decision is yours.</p>`}</section>`;
+  }
+  return `<div class="card dk"><div class="dk-h"><div><span class="dk-k">Your decision · the next meeting</span><h3>${h(dkName(m.asset_id))} · ${when}</h3></div>${countdown(meetingAt(m), hold ? null : "ok")}</div>
+    ${tabs}${stages}<div class="dk-b">${left}${right}</div>${validationTrack(m, hold)}</div>`;
+}
+// --- CMO
+function cmoSuggest(d, rs) {
+  const bad = rs.filter((r) => r.decision === "confirmed").length, unsure = rs.filter((r) => r.decision === "further_validation").length;
+  if (d.state !== "complete") return ["hold", "Hold until the validation officer has ruled on every flag in this meeting's reporting."];
+  if (bad || unsure) return ["disseminate_caveat", `Source reliability under review: ${[bad && `${bad} claim${bad > 1 ? "s" : ""} from this meeting do${bad > 1 ? "" : "es"} not hold up against Station records`, unsure && `${unsure} could not yet be confirmed`].filter(Boolean).join(" and ")}. Treat this reporting as unconfirmed until it is corroborated.`];
+  return ["disseminate", "Validated: the claims in this report hold up against the Station's records."];
+}
+function cmoDesk() {
+  const ds = (S.dissem || []).slice().sort((a, b) => (!!a.decision - !!b.decision) || String(b.meeting_date).localeCompare(String(a.meeting_date)));
+  if (!ds.length) return `<div class="card dk"><p class="hint">No reports yet.</p></div>`;
+  const todo = ds.filter((x) => !x.decision), done = ds.filter((x) => x.decision);
+  const d = ds.find((x) => x.package_id === S.cmoPkg) || todo.find((x) => x.state === "complete") || todo[0] || done[0];
+  const lblS = { not_read: "not validated yet", under_review: "validation in progress", complete: "validated" };
+  const tabs = `<div class="dk-tabs">${todo.map((x) => `<button class="dk-tab ${x === d ? "on" : ""}" data-act="cmopkg" data-dpk="${h(x.package_id)}">${assetBadge(x.asset_id, 28)}<span><b>${h(dkName(x.asset_id))} · ${h(d2s(x.meeting_date))}</b><em>${h(lblS[x.state])}</em></span></button>`).join("")}
+    ${done.length ? `<button class="dk-tab ${done.includes(d) ? "on" : ""}" data-act="cmopkg" data-dpk="${h(done[0].package_id)}"><span><b>Decided · ${done.length}</b><em>earlier reports</em></span></button>` : ""}</div>`;
+  const rs = (S.released || []).filter((r) => r.package_id === d.package_id), cos = (S.packages || []).find((p) => p.package_id === d.package_id)?.route?.meeting;
+  const [sk, stext] = cmoSuggest(d, rs), dec = d.decision, changing = S.cmoChange === d.package_id, sel = (S.cmoSel || {})[d.package_id];
+  const stages = deskStages([["Validation", d.state === "complete" ? "every flag ruled" : lblS[d.state], d.state === "complete" ? "done" : "now"],
+    ["Chief of Station", cos ? `next meeting: ${cos.label}` : "decides the next meeting", cos ? "done" : ""],
+    ["You: the report", dec ? `decided: ${dec.label}` : "disseminate, with a caveat, or hold", dec ? "done" : d.state === "complete" ? "now" : ""]]);
+  const left = `<section class="dk-l"><h4>What the station ruled <span>${h(d.firs.join(", "))} · released to you</span></h4>
+      ${rs.length ? `<div class="dk-cs">${deskCounts(rs)}</div>${deskRulings(rs)}` : `<p class="dk-empty">${ic("clock")} ${d.state === "complete" ? "No rulings on this report were released to you: nothing in it was flagged." : "The validation officer is still ruling. Nothing goes to customers before validation (PRD 3.1)."}</p>`}
+      ${cos ? `<div class="dk-ok">${ic("shield")}<div><b>Chief of Station: ${h(cos.label)}</b><span>The decision on the next meeting with this asset.</span></div></div>` : ""}</section>`;
+  let right;
+  if (dec && !changing) right = `<section class="dk-r-col"><h4>Your decision</h4>
+      <div class="dk-done"><span class="dk-dl">${ic("check")} ${h(dec.label)}</span>${dec.note ? `<p>“${h(dec.note)}”</p>` : ""}<span class="faint">${h(fmtDate(dec.decided_at))} · logged in the audit trail</span></div>
+      <div class="dk-next fin"><b>The report's path is complete</b><span>Filed by the case officer, checked by AAVS, ruled on by the validation officer, the next meeting decided by the Chief, and the report decided by you. Every step is in the audit log.</span>
+        <span class="dk-row"><button class="btn primary" data-act="finale" data-dpk="${h(d.package_id)}">${ic("play")} How it ended</button><button class="btn" data-act="switchto" data-u="u.cos" data-v="audit">${ic("checklist")} Audit trail (as the Chief)</button></span></div>
+      <button class="linkbtn" data-act="cmochange" data-dpk="${h(d.package_id)}">Change this decision</button></section>`;
+  else {
+    const lk = d.state !== "complete" ? "Locked until validation is complete" : "";
+    const opts = [{ k: "disseminate", t: "Disseminate", d: "Send the report to customers as written.", lock: lk }, { k: "disseminate_caveat", t: "Disseminate with a caveat", d: "Send it, with a note customers see about how far to trust it.", lock: lk },
+      { k: "hold", t: "Hold", d: "Keep it back until the concerns are resolved." }].map((o) => ({ ...o, sug: o.k === sk }));
+    right = `<section class="dk-r-col"><h4>Your decision <span>the ${h(d2s(d.meeting_date))} report</span></h4>
+      ${deskOptions(opts, sel, "cmosel", `data-dpk="${h(d.package_id)}"`)}
+      ${sel ? `<label class="dk-lbl" for="cmdnote-${h(d.package_id)}">${sel === "disseminate_caveat" ? "The caveat customers will see" : "Note (optional)"}</label>
+        <textarea id="cmdnote-${h(d.package_id)}" class="dk-note" rows="4">${sel === sk ? h(stext) : ""}</textarea>
+        <button class="btn primary lg" data-act="cmdask" data-kind="report" data-cpkg="${h(d.package_id)}" data-cdec="${sel}">${ic("file")} ${sel === "hold" ? "Review the report and hold it" : "Review the report and send"}</button>`
+        : `<p class="dk-hint">Pick one. The suggestion follows the station's rulings on the left; the decision is yours.</p>`}</section>`;
+  }
+  return `<div class="card dk"><div class="dk-h"><div><span class="dk-k">Your decision · the intelligence report</span><h3>${h(dkName(d.asset_id))} · meeting ${h(fmtDate(d.meeting_date))}</h3></div></div>
+    ${tabs}${stages}<div class="dk-b">${left}${right}</div></div>`;
+}
+// ------------------------------------------------------------------ v13: the close of the demo: the report goes out, then how the 17 Nov packet ended
+function finaleModal(pkgId) {
+  const d = (S.dissem || []).find((x) => x.package_id === pkgId); if (!d) return;
+  const dec = d.decision?.decision || "hold", out = dec !== "hold", cos = (S.packages || []).find((p) => p.package_id === pkgId)?.route?.meeting;
+  const rs = (S.released || []).filter((r) => r.package_id === pkgId), n = (k) => rs.filter((r) => r.decision === k).length;
+  const name = dkName(d.asset_id), mdate = d2s(d.meeting_date);
+  const ruled = [n("confirmed") && `${n("confirmed")} claim${n("confirmed") > 1 ? "s" : ""} didn't hold up`, n("further_validation") && `${n("further_validation")} couldn't be confirmed yet`, n("dismissed") && `${n("dismissed")} held up`].filter(Boolean).join(", ");
+  const dest = [["Headquarters desk", "shield"], ["All-source analysts", "layers"], ["Policy customers", "flag"]];
+  const steps = [["Case officer", `filed the ${mdate} ops cable and FIR`], ["AAVS", "checked every claim against the Station's records, read-only, in minutes"],
+    ["Validation officer", ruled ? `ruled: ${ruled}` : "ruled on every flag"], ["Chief of Station", cos ? `next meeting: ${cos.label}` : "the next meeting is still to decide"], ["CMO", `the report: ${d.decision?.label || "Hold"}`]];
+  const next = [cos && /postpone|stand/i.test(cos.decision) ? `The ${d2s(BRIEF_ASSETS[d.asset_id]?.at || "")} meeting with ${name} does not go ahead as planned. The case officer re-debriefs the asset on the claims that didn't hold up before any new tasking.`
+      : cos ? `The next meeting goes ahead${cos.decision === "go_conditions" ? " with the Chief's conditions" : ""}, and the case officer raises the claims that didn't hold up.` : "",
+    out ? `Customers receive the report${dec === "disseminate_caveat" ? " marked as unconfirmed, so no decision rests on it alone" : ""}.` : "The report stays at the Station until the concerns are resolved: nothing unvalidated reaches customers.",
+    d.asset_id === "A-017" ? "Counterintelligence follows up the woman seen photographing the asset at Letná Park, and why TINDERBOX keeps repeating AMBERLINE's stories." : ""].filter(Boolean);
+  overlay(`<div class="modal finale" role="dialog" aria-labelledby="fn-t"><button class="btn ghost icon fn-x" data-act="close">${ic("x")}</button>
+    <div class="fn-anim ${out ? "out" : "held"}"><div class="fn-doc">${ic("file")}<b>${h(d.firs.join(", "))}</b><span>${h(name)} · meeting ${h(mdate)}</span><em class="fn-stamp">${out ? (dec === "disseminate_caveat" ? "Disseminated · with caveat" : "Disseminated") : "Held at Station"}</em></div>
+      ${out ? `<div class="fn-dests">${dest.map(([t, icn], i) => `<div class="fn-d" style="--i:${i}"><i></i><span>${ic(icn)} ${t}</span></div>`).join("")}</div>` : ""}</div>
+    <div class="fn-body"><span class="dk-k">How it ended · the ${h(mdate)} packet</span><h3 id="fn-t">${out ? "The report went out, flagged for what it is" : "The report was held back"}</h3>
+      <ol class="fn-steps">${steps.map(([w, t], i) => `<li style="--i:${i}"><i>${ic("check")}</i><b>${w}</b><span>${h(t)}</span></li>`).join("")}</ol>
+      <div class="fn-next"><b>What happens next <em>(scenario)</em></b><ul>${next.map((x) => `<li>${h(x)}</li>`).join("")}</ul></div>
+      <p class="fn-why">${ic("info")} AAVS did the reading and the cross-checking; a named person made every decision, with a written reason, and every step is in the audit log.</p>
+      <div class="fn-acts"><button class="btn primary" data-act="switchto" data-u="u.cos" data-v="audit">${ic("checklist")} Show the audit trail</button><button class="btn" data-act="restartdemo">${ic("refresh")} Restart the demo</button><button class="linkbtn" data-act="close">Close</button></div></div></div>`);
+}
+// ------------------------------------------------------------------ v14: confirm before anything leaves a desk, and a short "sent" animation after
+function sentPop(title, sub) {
+  document.querySelector(".sentpop")?.remove();
+  document.body.insertAdjacentHTML("beforeend", `<div class="sentpop" role="status" aria-live="polite"><svg class="sp-c" viewBox="0 0 52 52"><circle cx="26" cy="26" r="23"/><path d="M15 27l7.5 7.5L37 19"/></svg><b>${h(title)}</b><span>${h(sub)}</span></div>`);
+  setTimeout(() => document.querySelector(".sentpop")?.remove(), 2700);
+}
+function confirmBox(title, body, okAttrs, okLabel) {
+  overlay(`<div class="modal small confirm" role="alertdialog" aria-labelledby="cf-t"><header><h3 id="cf-t">${title}</h3><button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
+    <div class="body cf-b">${body}<div class="cf-go"><button class="btn primary lg" ${okAttrs}>${okLabel}</button><button class="btn ghost" data-act="close">Cancel</button></div></div></div>`);
+}
+function relAskModal() {
+  const its = items().filter(lastRuling).filter((it) => !lastRuling(it).release_to.length), n = (d) => its.filter((i) => lastRuling(i).decision === d).length;
+  const settled = its.length - n("further_validation");
+  confirmBox(`Send ${plural(its.length, "ruling")}?`, `<p>Once sent, the rulings leave your desk and the next people on the pathway act on them.</p>
+    <ul class="cf-l">${settled ? `<li><b>${plural(settled, "ruling")}</b> to the case officer, the Chief of Station and the CMO${n("confirmed") ? ` (${n("confirmed")} doesn't hold up${n("dismissed") ? `, ${n("dismissed")} holds up` : ""})` : ""}</li>` : ""}
+      ${n("further_validation") ? `<li><b>${n("further_validation")} can't tell yet</b> to the Chief and the CMO only: open questions don't go to the case officer</li>` : ""}</ul>
+    <p class="hint">They see your ruling and your reason, never the Station's records. The release is written to the audit log.</p>`, `data-act="relgo"`, `${ic("send")} Yes, send them`);
+}
+function meetingConfirm(pkgId, dec) {
+  const note = ($(`#cmdnote-${pkgId}`)?.value || "").trim();
+  confirmBox(`Record “${h(MEET_LABEL[dec])}” for the next meeting?`, `<div class="cf-dec"><b>${h(MEET_LABEL[dec])}</b>${note ? `<p>“${h(note)}”</p>` : ""}</div>
+    <ul class="cf-l"><li>The <b>case officer</b> sees it and plans, or cancels, the meeting.</li><li>The <b>CMO</b> sees it beside the report they decide next.</li></ul><p class="hint">Logged in the audit trail under your name. You can change it later; the change is logged too.</p>`,
+    `data-act="cmd" data-kind="meeting" data-cpkg="${h(pkgId)}" data-cdec="${dec}"`, `${ic("send")} Yes, record and send`);
+}
+// The CMO reads the report as one page, with the station's rulings beside the lines they touch, before it goes anywhere.
+async function reportPreview(pkgId, dec) {
+  const note = ($(`#cmdnote-${pkgId}`)?.value || "").trim(), d = (S.dissem || []).find((x) => x.package_id === pkgId) || {};
+  let docs; try { docs = await api(`/api/packages/${pkgId}/report`); } catch (e) { return toast(e.message, true); }
+  const rs = (S.released || []).filter((r) => r.package_id === pkgId);
+  const head = (t) => /^[A-Z][A-Z ]{2,}:\s/.test(t);
+  const page = docs.map((doc) => { const L = doc.lines.filter((l) => l.text.trim());
+    const meta = L.filter((l) => head(l.text)), body = L.filter((l) => !head(l.text));
+    const at = (n) => rs.filter((r) => r.line_no === n && (!r.doc_ref || r.doc_ref === doc.doc_ref));
+    return `<div class="rp-doc"><div class="rp-cls">SYNTHETIC // TRAINING USE ONLY</div>
+      <dl class="rp-meta">${meta.filter((l) => !/^CLASSIFICATION/.test(l.text)).map((l) => { const [k, ...v] = l.text.split(":"); return `<dt>${h(k)}</dt><dd>${h(v.join(":").trim())}</dd>`; }).join("")}</dl>
+      ${dec === "disseminate_caveat" && note ? `<div class="rp-cav"><b>CAVEAT</b> ${h(note)}</div>` : ""}
+      <div class="rp-body">${body.map((l) => { const a = at(l.line_no);
+        return `<p class="${a.length ? "marked " + a[0].decision : ""}"><span class="rp-ln">${l.line_no}</span><span>${h(l.text)}${a.map((r) => `<em class="rp-note"><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span> ${h(firstSent(r.rationale))}</em>`).join("")}</span></p>`; }).join("")}</div></div>`; }).join("");
+  const out = dec !== "hold";
+  overlay(`<div class="modal report-pv" role="dialog" aria-labelledby="rp-t"><header><div><span class="dk-k">One-page review · before it goes ${out ? "to customers" : "anywhere"}</span><h3 id="rp-t">${h(docs.map((x) => x.doc_ref || x.filename).join(", "))}</h3></div><button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
+    <div class="body rp-b">${page}
+      <p class="hint rp-key">${ic("info")} Marked lines carry the station's ruling and reason. ${out ? "Customers receive the report text" + (dec === "disseminate_caveat" ? " with your caveat on top" : "") + "; the rulings stay inside the Station." : "Held reports stay at the Station."}</p></div>
+    <footer class="rp-f"><span><b>${h(REP_LABEL[dec])}</b>${out ? " · to Headquarters, analysts and policy customers" : " · nothing leaves the Station"}</span>
+      <span class="rp-acts"><button class="btn ghost" data-act="close">Back</button><button class="btn primary lg" data-act="cmd" data-kind="report" data-cpkg="${h(pkgId)}" data-cdec="${dec}">${ic(out ? "send" : "lock")} ${out ? "Confirm and send to customers" : "Confirm: hold the report"}</button></span></footer></div>`);
+}
+function renderKeep() {
+  const els = [document.scrollingElement, $("#stage"), $(".stage"), $("main")].filter(Boolean), tops = els.map((e) => e.scrollTop);
+  renderMain(); els.forEach((e, i) => { e.scrollTop = tops[i]; });
+}
+// A button that sends something works once: a second (nervous) click while it is in flight does nothing.
+const lockBtn = (t) => { if (!t || t.dataset.busy) return false; t.dataset.busy = "1"; t.disabled = true; return true; };
+const unlockBtn = (t) => { if (t) { delete t.dataset.busy; t.disabled = false; } };
+async function switchTo(uid, view) {
+  try { await api("/api/session", { method: "DELETE" }).catch(() => {}); await api("/api/session", { method: "POST", json: { user_id: uid, passphrase: "" } }); } catch (e) { return toast(e.message, true); }
+  await signIn(uid); window.scrollTo(0, 0); $(".stage")?.scrollTo?.(0, 0);
+  if (view) { closeOverlays(); await go(view); }
+}
+
 // ------------------------------------------------------------------ v2: draft a ruling reason from the records (the officer edits it)
 function draftReason(it, decision) {
   const f = it.finding || {}, seen = new Set();
@@ -3426,7 +3790,9 @@ async function triageRecord(cid) {
   if (rationale.length < 20) return toast("Write at least 20 characters of reasoning.", true);
   try {
     const r = await api(`/api/findings/${it.finding.finding_id}/disposition`, { method: "POST", json: { decision: S.trOpen.dec, rationale, release_to: lastRuling(it)?.release_to || [] } });
-    it.finding.dispositions = r.dispositions; S.trOpen = null; loadPackages();
+    it.finding.dispositions = r.dispositions; S.trOpen = null; S.fOpen = null; if (S.step === 3 && S.triage !== false) S.rpSel = null;
+    if (S.dw === cid) { S.chg = null; const nx = pkOrder().find((i) => isFlag(i) && !lastRuling(i)); S.dw = nx ? nx.claim.claim_id : null; }
+    loadPackages();
     toast(openFlags().length ? "Ruling recorded." : "Ruling recorded. Every flag now has a ruling."); S._keepScroll = true; renderMain();
   } catch (e) { toast(e.message, true); }
 }
@@ -3540,7 +3906,7 @@ function scoreLegend() {
   return `<div class="sc-legend"><b>How strength is scored</b> (counts only the records behind the verdict)
     <span>${meter({ lvl: 3, t: "Strong", why: "" }, false)} two or more independent outside sources agree</span>
     <span>${meter({ lvl: 2, t: "Moderate", why: "" }, false)} one direct outside source (e.g. countersurveillance), repeated records, or the asset's own earlier statements contradicting the claim</span>
-    <span>${meter({ lvl: 1, t: "Weak", why: "" }, false)} a single outside record</span></div>`;
+    <span>${meter({ lvl: 1, t: "Limited", why: "" }, false)} a single outside record</span></div>`;
 }
 // Which records counted toward the strength, from which source, and whether each is independent of the asset.
 function scoreLine(it) {
@@ -3552,6 +3918,907 @@ function scoreLine(it) {
   const chip = (e) => { const own = e.check === "prior_reporting";
     return `<span class="sc-rec ${own ? "own" : "out"}" title="${h(SRC_NAME[e.check] || e.check)}${own ? ": the asset's own earlier words" : ": a record independent of the asset"}">${ic(e.check)}<code>${h(e.record_id)}</code><em>${h(REC_SHORT[e.check] || e.check)}${own ? " · asset's own" : ""}</em></span>`; };
   return `<span class="sc-k">Scored</span>${meter(st, false)}<span class="sc-recs">${ev.map(chip).join("") || `<span class="faint">no record</span>`}</span><span class="sc-why">${h(st.why)}</span>`;
+}
+
+// ------------------------------------------------------------------ v3 (simpler): the route of a report, the checks in plain words, one ruling at a time
+// Where one meeting's report is, from the case officer filing it to the CMO's decision. Every role sees the same five stops.
+const ROUTE_ROLE = { case_officer: 0, validation_officer: 2, chief_of_station: 3, cmo: 4 };
+function routeStages(p) {
+  if (p.pending) return [
+    { who: "Case officer", t: "Files the ops cable and FIR", st: "now", sub: "Not filed yet" },
+    { who: "AAVS", t: "Checks every claim against the records", st: "next", sub: "After filing" },
+    { who: "Validation officer", t: "Rules on each flag, then releases", st: "next", sub: "After AAVS" },
+    { who: "Chief of Station", t: "Decides the next meeting", st: "next", sub: "After the rulings" },
+    { who: "CMO", t: "Decides the intelligence report", st: "next", sub: "After the rulings" }];
+  const L = p.latest, rt = p.route || {}, vrDone = !!rt.validated, docs = p.documents || [];
+  const nCable = docs.filter((d) => d.doc_type === "OPS_CABLE").length, nFir = docs.length - nCable;
+  const filed = [nCable && plural(nCable, "ops cable"), nFir && plural(nFir, "FIR")].filter(Boolean).join(" + ") || plural(docs.length, "document");
+  const aavs = p.running ? ["now", "Reading now"] : L ? ["done", `${plural(L.findings, "claim")} checked · ${plural(L.flags, "flag")}`] : rt.read ? ["done", "Checked"] : ["now", "Waiting for a read"];
+  const vo = L ? (L.open_flags ? ["now", `${L.flags - L.open_flags} of ${plural(L.flags, "flag")} ruled`] : vrDone ? ["done", L.flags ? `All ${L.flags} ruled · released` : "No flags"] : ["now", "All ruled · to release"])
+    : vrDone ? ["done", "Rulings released"] : rt.read || p.running ? ["now", "Ruling on the flags"] : ["next", "After AAVS"];
+  const dec = (d, who) => d ? ["done", d.label] : vrDone ? ["now", "Decision due"] : ["next", who === "cos" ? "Go is locked until every flag is ruled" : "Waits for the rulings"];
+  return [
+    { who: "Case officer", t: "Files the ops cable and FIR", st: "done", sub: `${filed} · ${fmtDate(p.uploaded_at || p.meeting_date)}` },
+    { who: "AAVS", t: "Checks every claim against the records", st: aavs[0], sub: aavs[1], ai: true },
+    { who: "Validation officer", t: "Rules on each flag, then releases", st: vo[0], sub: vo[1] },
+    { who: "Chief of Station", t: "Decides the next meeting", st: dec(rt.meeting, "cos")[0], sub: dec(rt.meeting, "cos")[1] },
+    { who: "CMO", t: "Decides the intelligence report", st: dec(rt.report)[0], sub: dec(rt.report)[1] },
+  ];
+}
+function routeTracker(p, o = {}) {
+  const me = ROUTE_ROLE[S.session.user.role], st = routeStages(p);
+  const act = (i) => me !== 2 || (i !== 1 && i !== 2) ? "" : o.compact ? (i === 2 ? 'data-act="totriage" data-step="3"' : 'data-step="2"') : `data-pkg="${h(p.package_id)}" data-gostep="${i + 1}"`;
+  return `<div class="route ${o.compact ? "compact" : ""}">${o.title ? `<div class="rt-h"><b>${o.title}</b></div>` : ""}<ol class="rt">${st.map((x, i) => {
+    const a = act(i);
+    return `<li class="rt-s ${x.st} ${i === me ? "me" : ""} ${x.ai ? "ai" : ""}"><${a ? "button" : "div"} class="rt-b" ${a}>
+      <span class="rt-n">${x.st === "done" ? ic("check") : i + 1}</span><span class="rt-x"><b>${h(x.who)}${i === me ? ` <i class="rt-me">You</i>` : ""}</b>${o.compact ? "" : `<span class="rt-t">${h(x.t)}</span>`}<em>${h(x.sub)}</em></span></${a ? "button" : "div"}></li>`; }).join(`<li class="rt-a" aria-hidden="true">${ic("right")}</li>`)}</ol></div>`;
+}
+// On every home page: the latest report from each source the person covers, and where it is on its route.
+function homeRoutes() {
+  const pend = pendingFiling(), seen = new Set(pend.map((x) => x.asset_id));
+  const pk = S.packages || [];
+  const latest = [...pend, ...pk.slice().sort((a, b) => String(b.meeting_date).localeCompare(String(a.meeting_date))).filter((p) => !seen.has(p.asset_id) && seen.add(p.asset_id))].slice(0, 3);
+  if (!latest.length) return "";
+  return `<div class="card routes"><div class="rts-h"><div><b>Where each report is</b><span>Every meeting report goes through the same five steps, left to right. Your step is marked <i class="rt-me">You</i>.</span></div>
+      <button class="linkbtn" data-view="flow">How the Station works ${ic("right")}</button></div>
+    ${latest.map((p) => `<div class="rts-row"><div class="rts-name">${assetBadge(p.asset_id, 22)}<b>${h(p.cryptonym || p.asset_id)}</b><span>Meeting ${h(fmtDate(p.meeting_date))}${p.pending ? " · not filed yet" : ""}</span>${can("view_packet") && !p.pending ? `<button class="btn sm ${p.latest?.open_flags ? "primary" : ""}" data-pkg="${h(p.package_id)}">${p.latest?.open_flags ? `Open packet · ${plural(p.latest.open_flags, "flag")} to rule` : "Open packet"} ${ic("right")}</button>` : ""}</div>${routeTracker(p, { compact: true })}</div>`).join("")}</div>`;
+}
+
+// Step 2: what AAVS checked, written out. For each claim: what the asset said, which records AAVS looked at and what each one showed.
+const CK_TONE = { discrepancy: "against", match: "concern", support: "for", info: "info" };
+function checkLines(f) {
+  const checks = f.checks_selected?.checks || [];
+  if (!checks.length) return `<li class="ck t-none">${ic("info")}<span class="ck-r">No Station source can test this kind of claim, so AAVS ran no check.</span></li>`;
+  return checks.map((ck) => {
+    const sig = ck.signals || [], top = ["discrepancy", "match", "support", "info"].map((k) => sig.find((x) => x.severity === k)).find(Boolean);
+    const tone = top ? CK_TONE[top.severity] || "info" : "none", pr = ck.params || {};
+    const win = pr.start && pr.end ? `${fmtTime(pr.start)}–${fmtTime(pr.end)}` : "";
+    const found = sig.length ? sig.map((x) => `${h(x.text)}${(x.record_ids || []).length ? ` <span class="fact-ids">${x.record_ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}`).join("<br>")
+      : ck.status !== "ok" ? "The check was refused or failed; nothing was used." : ck.records_returned ? `${plural(ck.records_returned, "record")} returned; none bears on the claim.` : "Nothing found.";
+    return `<li class="ck t-${tone}"><span class="ck-s">${catTag(ck.check)}${win ? `<span class="ck-w">${win}</span>` : ""}</span><span class="ck-r">${found}</span></li>`;
+  }).join("");
+}
+const RESULT_LINE = { DISCREPANCY: "The records contradict this claim", SIGNIFICANT_MATCH: "The records match, but the match is a concern", CORROBORATED: "Supported by the records", UNCHECKED: "No Station record can settle this", NEEDS_CLARIFICATION: "Too ambiguous to check as written" };
+// Step 2: what AAVS checked. Tabs sort the claims; pick one on the left, read exactly what AAVS checked on the right; the full report is one click further.
+const CK_TABS = [["flag", "Flagged", "The records disagree with the claim or raise a concern. You rule on these."], ["ok", "Supported", "The records back the claim up. No ruling needed."],
+  ["un", "Couldn't be checked", "No Station record can settle these. They stay open questions, never treated as true."], ["all", "All claims", "Every claim AAVS pulled from the cable and FIR."]];
+function ckGroups() {
+  const its = items(), by = (a, b) => strength(b).lvl - strength(a).lvl, unc = (i) => ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(i.finding?.status);
+  const flag = its.filter(isFlag).sort((a, b) => (!!lastRuling(a) - !!lastRuling(b)) || (a.finding.status === "DISCREPANCY" ? 0 : 1) - (b.finding.status === "DISCREPANCY" ? 0 : 1) || by(a, b));
+  const ok = its.filter((i) => !isFlag(i) && i.finding?.status === "CORROBORATED").sort(by), un = its.filter((i) => !isFlag(i) && unc(i));
+  const rest = its.filter((i) => !flag.includes(i) && !ok.includes(i) && !un.includes(i));
+  return { flag, ok, un, all: [...flag, ...ok, ...rest, ...un] };
+}
+function keyFinding(it) {
+  const f = it.finding || {}, fx = factsOf(it);
+  const x = f.status === "CORROBORATED" ? fx.find((y) => y.tone === "for") : fx.find((y) => y.tone === "against" || y.tone === "concern");
+  return x ? x.text : firstSentence(f.summary) || "No Station record bears on this claim.";
+}
+function ckRow(it, on) {
+  const f = it.finding || {}, cid = h(it.claim.claim_id), unc = ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status), d = lastRuling(it);
+  return `<button class="ckr s-${f.status} ${on ? "on" : ""}" data-act="cksel" data-cid="${cid}" aria-pressed="${on}">
+    <span class="ckr-top"><span class="badge s-${f.status}">${h(label(f.status))}</span>${unc ? "" : meter(strength(it), false)}${isFlag(it) ? (d ? `<span class="ckr-st done">${ic("check")} Ruled</span>` : `<span class="ckr-st">To rule</span>`) : ""}</span>
+    <span class="ckr-claim">${h(it.claim.text)}</span><span class="ckr-find">${h(keyFinding(it))}</span></button>`;
+}
+function ckDetail(it) {
+  const f = it.finding || {}, cid = it.claim.claim_id, unc = ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status), kind = flagKind(it), isOpen = S.fOpen === cid;
+  const doc = S.run.documents[it.claim.doc_id], d = lastRuling(it), n = (f.checks_selected?.checks || []).length;
+  return `<div class="ckd s-${f.status}" id="fl-${h(cid)}">
+    <div class="ckd-h"><span class="badge s-${f.status}">${h(label(f.status))}</span>${unc ? "" : meter(strength(it), false)}
+      <span class="ckc-res t-${f.status}">${h(kind === "public" ? "Already public before the asset reported it" : RESULT_LINE[f.status] || "")}</span></div>
+    <div class="ckd-sec"><span class="ckc-k">The asset said <button class="linkbtn ckd-src" data-act="doc" data-doc="${h(it.claim.doc_id)}" data-line="${it.claim.line_no}">${doc?.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR"} line ${it.claim.line_no} ${ic("right")}</button></span>
+      <p class="ckd-claim">${h(it.claim.text)}</p></div>
+    <div class="ckd-sec"><span class="ckc-k">What AAVS checked${n ? ` · ${plural(n, "check")}` : ""}, and what each record showed</span><ul class="cks">${checkLines(f)}</ul></div>
+    ${!unc ? `<div class="ckd-sec"><span class="ckc-k">How strong the evidence is</span><div class="fl-score">${scoreLine(it)}</div></div>` : ""}
+    ${isFlag(it) ? (d ? `<div class="ckd-ruled"><span class="pill ${d.decision}">${ic("check")} You ruled: ${h(rulingLabel(d.decision, f.status, kind))}</span><span>“${h(d.rationale)}”</span></div>`
+      : `${recBlock(it)}<div class="ckd-go"><button class="btn primary" data-act="torule" data-cid="${h(cid)}">Rule on this flag ${ic("right")}</button></div>`) : ""}
+    <div class="ckd-more"><button class="btn sm" data-act="fopen" data-cid="${h(cid)}" aria-expanded="${isOpen}">${ic(isOpen ? "up" : "down")} ${isOpen ? "Hide the full report" : "Full report: map, timeline, AAVS's reasoning, how it could be wrong, ask AAVS"}</button></div>
+    ${isOpen ? `<div class="fl-body">${findingDetail(it)}</div>` : ""}</div>`;
+}
+function checksPage(p, r) {
+  const its = items(), G = ckGroups(), open = openFlags().length;
+  let k = S.ckTab || (G.flag.length ? "flag" : "all"); if (!G[k].length) k = "all";
+  const list = G[k], sel = list.find((i) => i.claim.claim_id === S.ckSel) || list[0];
+  const nChecks = its.reduce((a, i) => a + (i.finding?.checks_selected?.checks?.length || 0), 0);
+  const runs = (p.runs || []).filter((x) => x.status === "complete");
+  const next = open ? `<button class="btn primary lg" data-act="totriage" data-step="3">Next: rule on ${plural(open, "flag")} ${ic("right")}</button>`
+    : `<button class="btn primary lg" data-step="4">${G.flag.length ? "Every flag is ruled" : "No flags"} · go to release ${ic("right")}</button>`;
+  const tabs = CK_TABS.map(([key, t]) => `<button class="ck-tab k-${key} ${k === key ? "on" : ""}" role="tab" aria-selected="${k === key}" data-act="cktab" data-k="${key}" ${G[key].length ? "" : "disabled"}>${h(t)}<b>${G[key].length}</b></button>`).join("");
+  return `<div class="fp ckp">
+    <div class="fp-head"><div><span class="eyebrow">${pv("aavs")} Step 2 · What AAVS checked</span>
+        <h2>${plural(its.length, "claim")} checked · ${G.flag.length ? `${plural(G.flag.length, "flag")} for your ruling` : "no flags"}</h2>
+        <p class="ckp-lead">AAVS ${isAI(r.mode) ? "(Claude, read-only, under your access) " : ""}ran ${plural(nChecks, "check")} against the Station's records in ${dur(r.duration_s)}. Choose a tab, then a claim, to see what AAVS checked and what it found. AAVS recommends; <b>you rule in step 3.</b></p></div>
+      <div class="fp-hact">${S.trace && isAI(r.mode) && !S.replay ? `<button class="btn" data-act="scan-replay" title="Play back AAVS's recorded read: every check it chose and why (about 15 seconds)">${ic("play")} Replay the scan</button>` : ""}${next}</div></div>
+    ${S.replay ? scanReplayBar(r) : ""}
+    <div class="ck-tabs" role="tablist">${tabs}</div>
+    <p class="ck-tabnote">${h(CK_TABS.find((x) => x[0] === k)[2])}</p>
+    <div class="ck-md"><div class="ck-list" role="tabpanel">${list.map((it) => ckRow(it, it === sel)).join("")}</div>
+      <div class="ck-detail">${sel ? ckDetail(sel) : ""}</div></div>
+    <details class="more-fold"><summary>${ic("down")} More: the big picture, the meeting on a timeline, and how AAVS worked</summary>
+      ${bigPictureStrip()}${meetingClock()}${decisionsPanel(r)}${workLogCard(r)}${coverageGrid()}</details>
+    <details class="more"><summary>Run again or open an earlier read</summary><div class="more-b">
+      ${runs.length > 1 ? `<label>Earlier reads <select class="select" data-act="runsel">${runs.map((x) => `<option value="${x.run_id}" ${x.run_id === r.run_id ? "selected" : ""}>${h(fmtDate(x.started_at))} ${fmtTime(x.started_at)} · ${h(modeLabel(x.mode))}</option>`).join("")}</select></label>` : ""}
+      ${can("run_validation") ? `<label>New read ${modeSelect()}</label><button class="btn" data-act="run">${ic("play")} Run again</button>` : ""}</div></details></div>`;
+}
+
+// What a ruling means, in plain words, so the choice is clear before it is made.
+function rulingMeans(dec, it) {
+  const s = it.finding?.status, pub = flagKind(it) === "public";
+  if (dec === "confirmed") return pub ? "The report adds nothing new: it was public before the asset reported it. It stays on the asset's record." : s === "SIGNIFICANT_MATCH" ? "The concern stands and goes on the asset's record for the Chief and the CMO." : "The flag stands: the records contradict what the asset said. It goes on the asset's record for the Chief and the CMO.";
+  if (dec === "dismissed") return pub ? "You judge the asset had it first-hand, not from the press, and say why. A second officer (the Chief) must agree before it counts." : "You judge the claim holds up despite the records, and say why. A second officer (the Chief) must agree before it counts.";
+  return "Not settled yet: the Station checks further before relying on it. Held from the case officer until it is.";
+}
+function recBlock(it) {
+  const f = it.finding || {}, rec = recOf(it), kind = flagKind(it);
+  return `<div class="recb r-${rec.dec}"><div class="recb-h"><span class="recb-k">${pv("aavs")} AAVS recommends</span><b class="recb-dec r-${rec.dec}">${h(rulingLabel(rec.dec, f.status, kind))}</b></div>
+    <dl class="recb-dl"><dt>Why</dt><dd>${h(rec.why)}</dd><dt>If you accept</dt><dd>${h(rulingMeans(rec.dec, it))}</dd></dl>
+    <p class="recb-rule">${ic("info")} Set by a fixed rule on how strong the evidence is, never by the AI's opinion of the asset. The ruling is yours.</p></div>`;
+}
+
+// Step 3: your rulings. The flags on the left; the one you are on, with AAVS's recommendation and your decision, on the right.
+function rulingCard(it, n, total) {
+  const f = it.finding || {}, cid = it.claim.claim_id, d = lastRuling(it), kind = flagKind(it), rec = recOf(it), isOpen = S.fOpen === cid;
+  const o = S.trOpen?.cid === cid ? S.trOpen : null, other = ["confirmed", "dismissed", "further_validation"].filter((k) => k !== rec.dec);
+  const fx = factsOf(it), why = fx.filter((x) => x.tone === "against" || x.tone === "concern"), forx = fx.filter((x) => x.tone === "for");
+  const li = (x) => `<li>${h(x.text)}${x.ids?.length ? ` <span class="fact-ids">${x.ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}</li>`;
+  const decide = d
+    ? `<div class="rc-done"><span class="pill ${d.decision}">${ic("check")} ${h(rulingLabel(d.decision, f.status, kind))}</span><span class="rc-why">“${h(d.rationale)}”</span>${secondReviewChip(f)}<button class="btn sm ghost" data-act="trdetail" data-cid="${h(cid)}">Change</button></div>`
+    : o ? `<div class="tr-confirm"><label>Your ruling: <b>${h(rulingLabel(o.dec, f.status, kind))}</b> <span class="hint">${h(rulingMeans(o.dec, it))}</span></label>
+        <textarea id="trr-${h(cid)}" rows="3" aria-label="Your reason">${h(draftReason(it, o.dec).trim())}</textarea>
+        <div class="tr-cact"><span class="hint">Drafted from the records. Edit it: the reason is yours.</span><button class="btn sm" data-act="tropen" data-cid="${h(cid)}" data-tdec="${o.dec}">Cancel</button><button class="btn primary" data-act="trrecord" data-cid="${h(cid)}">${ic("check")} Record ruling</button></div></div>`
+    : `${recBlock(it)}<div class="rc-btns"><button class="btn primary lg" data-act="tropen" data-cid="${h(cid)}" data-tdec="${rec.dec}">${ic("check")} Accept: ${h(rulingLabel(rec.dec, f.status, kind))}</button></div>
+       <div class="rc-opts"><span class="rc-or">Or rule differently</span>${other.map((k) => `<button class="rc-opt" data-act="tropen" data-cid="${h(cid)}" data-tdec="${k}"><b>${h(rulingLabel(k, f.status, kind))}</b><span>${h(rulingMeans(k, it))}</span></button>`).join("")}</div>`;
+  return `<div class="rc s-${f.status} ${d ? "ruled" : "todo"}" id="fl-${h(cid)}">
+    <div class="rc-top"><span class="rc-n">Flag ${n} of ${total}</span><span class="badge s-${f.status}">${h(label(f.status))}</span>${meter(strength(it), false)}
+      <span class="rc-res t-${f.status}">${h(kind === "public" ? "Already public before the asset reported it" : RESULT_LINE[f.status])}</span></div>
+    <p class="ckd-claim">${h(it.claim.text)}</p>
+    <div class="rc-r ${d ? "ruled" : "need"}"><span class="fd-k">${d ? `${ic("check")} Your ruling` : "Your ruling · decision required"}</span>${decide}</div>
+    <div class="rc-ev"><div><span class="ckc-k">Why AAVS flagged it</span><ul class="rc-why-l">${why.map(li).join("") || `<li>${h(firstSentence(f.summary))}</li>`}</ul></div>
+      ${forx.length ? `<div><span class="ckc-k">What supports the asset</span><ul class="rc-for-l">${forx.map(li).join("")}</ul></div>` : ""}
+      <div><span class="ckc-k">How strong the evidence is</span><div class="fl-score">${scoreLine(it)}</div></div></div>
+    <div class="ckd-more"><button class="btn sm" data-act="fopen" data-cid="${h(cid)}" aria-expanded="${isOpen}">${ic(isOpen ? "up" : "down")} ${isOpen ? "Hide the full report" : "Full report: every check, map, timeline, AAVS's reasoning, how it could be wrong"}</button></div>
+    ${isOpen ? `<div class="fl-body">${findingDetail(it)}</div>` : ""}</div>`;
+}
+function rpSorted() {
+  return items().filter(isFlag).sort((a, b) => (!!lastRuling(a) - !!lastRuling(b)) || strength(b).lvl - strength(a).lvl || importance(b).lvl - importance(a).lvl);
+}
+function rulingsPage() {
+  const flags = items().filter(isFlag), open = openFlags().length, ruled = flags.length - open;
+  if (!flags.length) return `<div class="col-wrap slim"><div class="card emptycard"><h3>AAVS raised no flags</h3><p>Nothing needs a ruling. Release the read to close it.</p><button class="btn primary" data-step="4">Go to release ${ic("right")}</button></div></div>`;
+  const order = S.rpOrder && S.rpOrder.length === flags.length ? S.rpOrder.map((id) => flags.find((i) => i.claim.claim_id === id)).filter(Boolean) : rpSorted();
+  S.rpOrder = order.map((i) => i.claim.claim_id);           // keep the order steady while you work through it
+  const sel = order.find((i) => i.claim.claim_id === S.rpSel) || order.find((i) => !lastRuling(i)) || order[0], idx = order.indexOf(sel);
+  const row = (it, i) => { const d = lastRuling(it), f = it.finding, kind = flagKind(it);
+    return `<button class="rpr ${it === sel ? "on" : ""} ${d ? "done" : ""}" data-act="rpsel" data-cid="${h(it.claim.claim_id)}" aria-pressed="${it === sel}">
+      <span class="rpr-n">${d ? ic("check") : i + 1}</span><span class="rpr-t"><b>${h(it.claim.text)}</b>
+      <span>${d ? `Ruled: ${h(rulingLabel(d.decision, f.status, kind))}` : `AAVS recommends: ${h(rulingLabel(recOf(it).dec, f.status, kind))}`}</span></span></button>`; };
+  return `<div class="fp rp">
+    <div class="fp-head"><div><span class="eyebrow">${pv("you")} Step 3 · Your rulings</span>
+        <h2>${open ? `${plural(open, "flag")} to rule on` : "Every flag has a ruling"}</h2>
+        <p class="ckp-lead">${open ? "For each flag, read AAVS's recommendation and why, then <b>Accept</b> it or rule differently. AAVS drafts the reason from the records; you edit it and record it." : "Next, release your rulings to the case officer, the Chief of Station and the CMO."}</p>
+        <div class="rp-prog"><span class="fs-prog"><i style="width:${Math.round((100 * ruled) / flags.length)}%"></i></span><b>${ruled} of ${flags.length} ruled</b></div></div>
+      <div class="fp-hact">${open ? `<button class="btn ghost" data-step="2">${ic("back")} What AAVS checked</button>` : `<button class="btn primary lg" data-step="4">Go to release ${ic("right")}</button>`}</div></div>
+    <div class="ck-md rp-md"><div class="ck-list rp-list">${order.map(row).join("")}</div>
+      <div class="ck-detail">${rulingCard(sel, idx + 1, order.length)}
+        <div class="rp-nav">${idx > 0 ? `<button class="btn sm ghost" data-act="rpsel" data-cid="${h(order[idx - 1].claim.claim_id)}">${ic("back")} Previous flag</button>` : "<span></span>"}
+          ${idx < order.length - 1 ? `<button class="btn sm ghost" data-act="rpsel" data-cid="${h(order[idx + 1].claim.claim_id)}">Next flag ${ic("right")}</button>` : open ? "" : `<button class="btn primary" data-step="4">Go to release ${ic("right")}</button>`}</div></div></div>
+  </div>`;
+}
+
+// ------------------------------------------------------------------ v4 (simplest): ONE packet page. Pathway, the meeting on a map, one list of findings
+// (what AAVS found, where it came from, how far to trust it). Click a finding: a side panel with the evidence, AAVS's reasoning, Ask AAVS and your ruling.
+const RESULT_SHORT = { DISCREPANCY: "Contradicted", SIGNIFICANT_MATCH: "Concern", CORROBORATED: "Supported", UNCHECKED: "Can't verify", NEEDS_CLARIFICATION: "Unclear" };
+const resultShort = (it) => flagKind(it) === "public" ? "Already public" : RESULT_SHORT[it.finding?.status] || "";
+const isUnc = (it) => ["UNCHECKED", "NEEDS_CLARIFICATION"].includes(it.finding?.status);
+function backing(it) {
+  const f = it.finding || {}, seen = new Set(), want = f.status === "CORROBORATED" ? ["for"] : ["against", "concern"];
+  const ids = new Set(factsOf(it).filter((x) => want.includes(x.tone)).flatMap((x) => x.ids));
+  const all = (f.evidence || []).filter((e) => !seen.has(e.record_id) && seen.add(e.record_id));
+  return ids.size ? all.filter((e) => ids.has(e.record_id)) : all;
+}
+function pkOrder() {
+  const rank = { DISCREPANCY: 0, SIGNIFICANT_MATCH: 1, CORROBORATED: 2, NEEDS_CLARIFICATION: 3, UNCHECKED: 4 };
+  return items().slice().sort((a, b) => (isFlag(b) - isFlag(a)) || (rank[a.finding?.status] ?? 9) - (rank[b.finding?.status] ?? 9) || strength(b).lvl - strength(a).lvl);
+}
+function srcList(it) {
+  const ev = backing(it), by = {};
+  ev.forEach((e) => (by[e.check] ||= []).push(e.record_id));
+  const keys = Object.keys(by);
+  if (!keys.length) return `<span class="pk-none">${isUnc(it) ? "No Station record covers this" : "—"}</span>`;
+  return keys.map((k) => `<span class="pk-src ${k === "prior_reporting" ? "own" : ""}" title="${h(SRC_NAME[k] || k)}${k === "prior_reporting" ? ": the asset's own earlier words, not independent" : ""}">${ic(k)}<b>${h(SRC_NAME[k] || k)}</b><code>${by[k].map(h).join(", ")}</code></span>`).join("");
+}
+function trustCell(it) { return evBadge(it); }
+function pkRow(it, n) {
+  const f = it.finding || {}, cid = h(it.claim.claim_id), d = lastRuling(it), flag = isFlag(it), kind = flagKind(it);
+  const rule = !flag ? "" : d ? `<span class="pill ${d.decision}">${ic("check")} ${h(rulingLabel(d.decision, f.status, kind))}</span>`
+    : `<span class="pk-sug">AAVS suggests<br><b class="r-${recOf(it).dec}">${h(rulingLabel(recOf(it).dec, f.status, kind))}</b></span>`;
+  return `<tr class="pk-row s-${f.status} ${flag && !d ? "todo" : ""} ${S.dw === it.claim.claim_id ? "on" : ""}" data-act="dwopen" data-cid="${cid}">
+    <td class="pk-n">${n}</td>
+    <td class="pk-f"><span class="badge s-${f.status}">${h(resultShort(it))}</span><b>${h(it.claim.text)}</b><span class="pk-found"><em class="pk-rl">Reason</em>${h(keyFinding(it))}</span></td>
+    <td class="pk-s">${checkedTags(it)}</td>
+    <td class="pk-t">${trustCell(it)}</td>
+    ${flag ? `<td class="pk-r">${rule}<button class="btn sm ${d ? "ghost" : "primary"}" data-act="dwopen" data-cid="${cid}">${d ? "View" : "Review"}</button></td>` : `<td class="pk-r"><button class="btn sm ghost" data-act="dwopen" data-cid="${cid}">View</button></td>`}</tr>`;
+}
+function pkTable(title, sub, list, cls, start) {
+  list = list.filter(catMatch);
+  if (!list.length) return "";
+  return `<section class="pk-sec ${cls}"><div class="pk-sh"><b>${title}</b><span>${sub}</span></div>
+    <div class="tblwrap"><table class="pk-t"><thead><tr><th></th><th>Finding</th><th>What AAVS checked <span class="th-h">solid = records that count</span></th><th>Evidence strength</th><th>${cls === "flags" ? "Your ruling" : ""}</th></tr></thead>
+    <tbody>${list.map((it, i) => pkRow(it, start + i + 1)).join("")}</tbody></table></div></section>`;
+}
+// The meeting on a map: every timed record with a place, numbered in time order, coloured by what it says about the asset's account.
+function pkMap() {
+  const evs = meetingEvents(), geo = evs.filter((e) => e.lat != null && e.lon != null);
+  if (!geo.length) return "";
+  const num = new Map(evs.map((e, i) => [e.id, i + 1])), hm = (t) => String(t).slice(11, 16), sel = evs.find((e) => e.id === S.mcSel);
+  const row = (e) => `<button class="pkm-r t-${e.tone} ${sel?.id === e.id ? "on" : ""}" data-mc="${h(e.id)}"><i>${num.get(e.id)}</i><span class="pkm-t">${hm(e.t0)}${e.t1 ? `–${hm(e.t1)}` : ""}</span>
+      <span class="pkm-w">${ic(e.check)}<b>${h(e.where || MC_LANE[e.check][0])}</b><em>${h(MC_LANE[e.check][0])}</em></span><span class="pkm-tone">${{ against: "Conflicts", concern: "Concern", for: "Supports", context: "Context" }[e.tone] || ""}</span></button>`;
+  const counts = ["against", "concern", "for", "context"].map((t) => [t, evs.filter((e) => e.tone === t).length]).filter((x) => x[1]);
+  return `<div class="card pk-map"><div class="pkm-h"><b>${ic("location_records")} The meeting on the map</b><span>${fmtDate(evs[0].t0)} · ${plural(evs.length, "record")} with a time, numbered in order</span>
+      <span class="pkm-key">${counts.map(([t, n]) => `<span><i style="background:${MC_TONE[t][2]}"></i>${n} ${h(MC_TONE[t][0])}</span>`).join("")}</span></div>
+    <div class="pkm-b"><div id="meet-map" data-pts="${h(JSON.stringify(geo.map((e) => ({ id: e.id, n: num.get(e.id), lat: e.lat, lon: e.lon, tone: e.tone, label: `${hm(e.t0)} · ${e.where}`, lane: MC_LANE[e.check][0] }))))}" data-sel="${h(sel?.id || "")}"></div>
+      <div class="pkm-list">${evs.map(row).join("")}
+        ${sel ? `<div class="pkm-sel t-${sel.tone}"><b>${hm(sel.t0)} · ${h(sel.where)}</b><p>${h(sel.what)}</p><p class="faint">Bears on: “${h(sel.claim)}”</p><button class="btn sm" data-act="dwopen" data-cid="${h(sel.cid)}">Open that finding ${ic("right")}</button></div>`
+          : `<p class="pkm-hint">Click a pin or a row for the record. A record shows where a phone, a card or an observer was, not who carried it.</p>`}</div></div></div>`;
+}
+function pkRelease() {
+  const its = items(), flags = its.filter(isFlag), open = openFlags().length, ruled = its.filter(lastRuling);
+  const unsent = ruled.filter((it) => !lastRuling(it).release_to.length);
+  if (!flags.length) return "";
+  if (open) return `<div class="card pk-rel wait"><span class="pk-rn">3</span><div><b>Send your rulings</b><span>Rule on ${plural(open, "more flag")} first. ${ruled.length ? `${ruled.length} of ${flags.length} done.` : ""}</span></div></div>`;
+  if (unsent.length) return `<div class="card pk-rel go"><span class="pk-rn">3</span><div><b>Every flag has a ruling. Send them on.</b>
+      <span>Settled rulings go to the <b>case officer</b>, the <b>Chief</b> and the <b>CMO</b>; “can't tell yet” goes to the <b>CMO</b> and the <b>Chief</b> only. They see your ruling and reason, never the records.</span></div>
+      <div class="pk-ra"><button class="btn primary lg" data-act="relask">${ic("check")} Send ${plural(unsent.length, "ruling")}</button><button class="linkbtn" data-act="relpick">Choose recipients for each</button></div></div>`;
+  return `<div class="card pk-rel done"><span class="pk-rn">${ic("check")}</span><div><b>Rulings sent.</b><span>Next on the pathway: the Chief of Station decides the next meeting and the CMO decides the report.</span></div><div class="pk-ra"><button class="btn primary" data-act="switchto" data-u="u.cos">Continue as the Chief of Station ${ic("right")}</button><button class="linkbtn" data-act="relpick">Change recipients</button></div></div>`;
+}
+function packetPage(p, r) {
+  const its = items(), order = pkOrder(), flags = order.filter(isFlag), ok = order.filter((i) => !isFlag(i) && i.finding?.status === "CORROBORATED"), un = order.filter((i) => !flags.includes(i) && !ok.includes(i));
+  const open = openFlags().length, cable = (S.run.documents && Object.values(S.run.documents)) || [];
+  const nChecks = its.reduce((a, i) => a + (i.finding?.checks_selected?.checks?.length || 0), 0);
+  const dw = S.dw && its.find((i) => i.claim.claim_id === S.dw);
+  const runs = (p.runs || []).filter((x) => x.status === "complete");
+  if (S.replay) return `<div class="pk">${scanReplayBar(r)}</div>`;
+  const unsent = its.filter(lastRuling).filter((it) => !lastRuling(it).release_to.length).length, ruled = flags.length - open;
+  // v13: one call to action at the top, so the officer never hunts for the next step
+  const cta = !flags.length ? "" : open ? `<button class="btn primary lg" data-act="pktab" data-k="rule">${ic("flag")} Rule on ${plural(open, "flag")} ${ic("right")}</button>`
+    : unsent ? `<button class="btn primary lg" data-act="relask">${ic("send")} Send ${plural(unsent, "ruling")}</button>`
+    : `<button class="btn primary lg" data-act="switchto" data-u="u.cos">Rulings sent · Continue as the Chief ${ic("right")}</button>`;
+  const tab = S.pkTab || (open ? "overview" : "rule");
+  const T = [["overview", "Overview", ""], ["rule", "Rule on flags", flags.length ? `${ruled}/${flags.length}` : ""], ["all", "All findings", its.length], ["how", "How AAVS worked", ""]];
+  const tabs = `<div class="pk-tabs" role="tablist">${T.map(([k, t, n]) => `<button class="pk-tab ${tab === k ? "on" : ""}" role="tab" aria-selected="${tab === k}" data-act="pktab" data-k="${k}">${t}${n !== "" ? `<i>${n}</i>` : ""}</button>`).join("")}</div>`;
+  const body = tab === "overview" ? `${pkBrief(flags, ok, un)}${pkMap()}`
+    : tab === "rule" ? `${trustScale()}${open >= 2 && ruled >= 1 ? acceptRestCard(open) : ""}
+      ${pkTable(`Flagged: rule on each`, "The records contradict these claims or raise a concern. Click one to see the evidence and rule.", flags, "flags", 0) || `<p class="hint">No flags in this packet.</p>`}${pkRelease()}`
+    : tab === "all" ? `<div class="pk-bd">${catFilter(its)}
+      ${S.catF && !its.some(catMatch) ? "" : S.catF ? `<p class="pk-shown">Showing ${its.filter(catMatch).length} of ${its.length} findings checked against <b>${h(CAT[S.catF][0])}</b>. <button class="linkbtn" data-act="catf" data-k="">Show all</button></p>` : ""}</div>
+      ${pkTable(`<span class="pk-rn">1</span> Flagged`, "The records contradict these claims or raise a concern.", flags, "flags", 0)}
+      ${pkTable(`<span class="pk-rn">2</span> Supported by the records`, "No ruling needed. Strength shows how much independent evidence backs each one.", ok, "ok", flags.length)}
+      ${pkTable(`<span class="pk-rn">·</span> Couldn't be verified`, "No Station record covers these. They stay open questions, never treated as true.", un, "un", flags.length + ok.length)}`
+    : `<div class="pk-how">${decisionsPanel(r)}${workLogCard(r)}${coverageGrid()}
+      ${can("run_validation") ? `<div class="more-b">${runs.length > 1 ? `<label>Earlier reads <select class="select" data-act="runsel">${runs.map((x) => `<option value="${x.run_id}" ${x.run_id === r.run_id ? "selected" : ""}>${h(fmtDate(x.started_at))} ${fmtTime(x.started_at)} · ${h(modeLabel(x.mode))}</option>`).join("")}</select></label>` : ""}<label>New read ${modeSelect()}</label><button class="btn" data-act="run">${ic("play")} Run again</button></div>` : ""}</div>`;
+  return `<div class="pk">
+    <div class="pk-sum"><div class="pk-sum-t"><h2>${open ? `${plural(open, "flag")} need${open === 1 ? "s" : ""} your ruling` : flags.length ? (unsent ? "Every flag has a ruling: send them on" : "Rulings sent") : "No flags"}</h2>
+        <p>AAVS ${isAI(r.mode) ? "(Claude, read-only) " : ""}checked ${plural(its.length, "claim")} from the case officer's cable and FIR with ${plural(nChecks, "query", "queries")} of the Station's records in ${dur(r.duration_s)}. It suggests; you rule.</p>
+        <div class="pk-acts">${cta}${S.trace && isAI(r.mode) && !S.replay ? `<button class="btn" data-act="scan-replay">${ic("play")} Replay the scan</button>` : ""}
+          ${cable.map((d) => `<button class="btn ghost" data-act="doc" data-doc="${h(d.doc_id)}" data-line="1">${ic("file")} ${d.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR"}</button>`).join("")}</div></div>
+      <div class="pk-stats"><div class="pk-st s-flag"><b>${flags.length}</b><span>flagged</span></div><div class="pk-st s-ok"><b>${ok.length}</b><span>supported</span></div><div class="pk-st s-un"><b>${un.length}</b><span>can't verify</span></div></div></div>
+    ${tabs}${body}
+    ${dw ? dwPanel(dw) : ""}</div>`;
+}
+// Demo pace: after ruling at least one flag by hand, accept AAVS's suggestion on the rest, each with its own drafted reason the officer can read and edit first.
+function acceptRestCard(open) {
+  return `<div class="card pk-accept"><div><b>${ic("bolt")} Rule on the other ${plural(open, "flag")} at once</b><span>Review AAVS's suggested ruling and a drafted reason for each, edit any of them, then record them together. Each is still your ruling, logged in your name.</span></div>
+    <button class="btn" data-act="acceptrest">Review the suggestions</button></div>`;
+}
+function acceptRestModal() {
+  const rest = items().filter((i) => isFlag(i) && !lastRuling(i));
+  overlay(`<div class="modal accept-rest" role="dialog" aria-labelledby="ar-t"><header><h3 id="ar-t">Accept AAVS's suggestions on ${plural(rest.length, "flag")}</h3><button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
+    <div class="body"><p class="hint">Each ruling is yours: read the drafted reason and edit it if it doesn't say what you would. Every ruling is logged in your name; ruling quickly is also noted for the Chief.</p>
+      ${rest.map((it) => { const rc = recOf(it), kind = flagKind(it);
+        return `<div class="ar-i" data-fid="${h(it.finding.finding_id)}" data-dec="${rc.dec}"><div class="ar-h"><span class="pill ${rc.dec}">${h(rulingLabel(rc.dec, it.finding.status, kind))}</span><b>“${h(it.claim.text)}”</b></div>
+          <textarea class="dk-note" rows="3">${h(draftReason(it, rc.dec).trim())}</textarea></div>`; }).join("")}
+      <div class="ar-go"><button class="btn primary lg" data-act="acceptgo">${ic("check")} Record ${plural(rest.length, "ruling")}</button><button class="linkbtn" data-act="close">Cancel</button></div></div></div>`);
+}
+async function acceptRestGo() {
+  const rows = [...document.querySelectorAll(".accept-rest .ar-i")];
+  for (const row of rows) {
+    if (row.classList.contains("ok")) continue;
+    const it = items().find((i) => i.finding?.finding_id === row.dataset.fid), rationale = row.querySelector("textarea").value.trim();
+    try { const r = await api(`/api/findings/${row.dataset.fid}/disposition`, { method: "POST", json: { decision: row.dataset.dec, rationale, release_to: [], batch: true } }); if (it) it.finding.dispositions = r.dispositions; row.classList.add("ok"); row.querySelector("textarea").disabled = true; }
+    catch (e) { row.classList.add("err"); toast(e.message, true); return false; }
+  }
+  closeOverlays(); sentPop(`${plural(rows.length, "ruling")} recorded`, "Next: send them on with the button at the top"); await loadPackages(); S.pkTab = "rule"; renderMain(); return true;
+}
+// Your ruling for one flag: AAVS's suggestion with what it means, Accept, or another ruling; the reason is drafted from the records.
+function decideBox(it) {
+  const f = it.finding || {}, cid = it.claim.claim_id, d = lastRuling(it), kind = flagKind(it), rec = recOf(it);
+  const o = S.trOpen?.cid === cid ? S.trOpen : null, other = ["confirmed", "dismissed", "further_validation"].filter((k) => k !== rec.dec);
+  if (d && S.chg !== cid) return `<div class="rc-r ruled"><span class="fd-k">${ic("check")} Your ruling</span><div class="rc-done"><span class="pill ${d.decision}">${ic("check")} ${h(rulingLabel(d.decision, f.status, kind))}</span><span class="rc-why">“${h(d.rationale)}”</span>${secondReviewChip(f)}<button class="btn sm ghost" data-act="dwchange" data-cid="${h(cid)}">Change</button></div></div>`;
+  const inner = o ? `<div class="tr-confirm"><label>Your ruling: <b>${h(rulingLabel(o.dec, f.status, kind))}</b> <span class="hint">${h(rulingMeans(o.dec, it))}</span></label>
+        <textarea id="trr-${h(cid)}" rows="3" aria-label="Your reason">${h(draftReason(it, o.dec).trim())}</textarea>
+        <div class="tr-cact"><span class="hint">Drafted from the records. Edit it: the reason is yours.</span><button class="btn sm" data-act="tropen" data-cid="${h(cid)}" data-tdec="${o.dec}">Cancel</button><button class="btn primary" data-act="trrecord" data-cid="${h(cid)}">${ic("check")} Record ruling</button></div></div>`
+    : `${recBlock(it)}<div class="rc-btns"><button class="btn primary lg" data-act="tropen" data-cid="${h(cid)}" data-tdec="${rec.dec}">${ic("check")} Accept: ${h(rulingLabel(rec.dec, f.status, kind))}</button></div>
+       <div class="rc-opts"><span class="rc-or">Or rule differently</span>${other.map((k) => `<button class="rc-opt" data-act="tropen" data-cid="${h(cid)}" data-tdec="${k}"><b>${h(rulingLabel(k, f.status, kind))}</b><span>${h(rulingMeans(k, it))}</span></button>`).join("")}</div>`;
+  return `<div class="rc-r need"><span class="fd-k">Your ruling · decision required</span>${inner}</div>`;
+}
+function dwPanel(it) {
+  const f = it.finding || {}, unc = isUnc(it), order = pkOrder(), i = order.indexOf(it), doc = S.run.documents[it.claim.doc_id];
+  const vis = keyVisual(it), alts = f.alternatives || [], opens = f.uncertainties || [], n = (f.checks_selected?.checks || []).length;
+  const nav = (j, t, icon) => j >= 0 && j < order.length ? `<button class="btn sm ghost" data-act="dwopen" data-cid="${h(order[j].claim.claim_id)}" title="${t}">${ic(icon)}</button>` : `<button class="btn sm ghost" disabled>${ic(icon)}</button>`;
+  const fold = (key, title, sub, body, open) => body ? `<details class="dw-f" data-dwf="${key}" ${open ? "open" : ""} ${key === "why" ? 'id="dw-why"' : ""}><summary><b>${title}</b>${sub ? `<span>${sub}</span>` : ""}${ic("down")}</summary><div class="dw-fb">${body}</div></details>` : "";
+  return `<div class="dw-scrim" data-act="dwclose"></div><aside class="dw" role="dialog" aria-label="Finding ${i + 1}">
+    <div class="dw-h"><span class="badge s-${f.status}">${h(resultShort(it))}</span>
+      <span class="dw-pos">${i + 1} of ${order.length}</span>${nav(i - 1, "Previous finding", "up")}${nav(i + 1, "Next finding", "down")}<button class="dw-x" data-act="dwclose" title="Close (Esc)">✕</button></div>
+    <div class="dw-b">
+      <div><span class="ckc-k">The asset said <button class="linkbtn ckd-src" data-act="doc" data-doc="${h(it.claim.doc_id)}" data-line="${it.claim.line_no}">${doc?.doc_type === "OPS_CABLE" ? "Ops cable" : "FIR"} line ${it.claim.line_no} ${ic("right")}</button></span><p class="ckd-claim">${h(it.claim.text)}</p></div>
+      <div class="dw-found t-${f.status}"><div class="dw-fh"><span class="ckc-k">What AAVS found</span>${evBadge(it)}</div><p>${h(kind0(it))}</p></div>
+      ${isFlag(it) ? decideBox(it) : ""}
+      <section class="dw-s"><h4>Record types reviewed <span class="dw-sub">${plural(n, "check")} · click one for what it showed</span></h4>${typesReviewed(it)}</section>
+      ${fold("why", unc ? "Why it can't be verified" : `Why “${strength(it).t} evidence”?`, "the records that counted and how reliable each type is", whyBox(it), S.dwWhy)}
+      ${vis ? fold("vis", pingsOf(it).length ? "Where the phone was" : "The records on a timeline", "map and timeline", vis, false) : ""}
+      ${fold("reason", "AAVS's reasoning", "its own words", f.summary ? `<p class="dw-p">${h(f.summary)}</p>` : "", false)}
+      ${fold("wrong", "How this could be wrong", [alts.length && plural(alts.length, "innocent explanation"), opens.length && plural(opens.length, "open question")].filter(Boolean).join(" · "),
+        alts.length || opens.length ? `${alts.length ? `<b class="t-ok">Innocent explanations to rule out</b><ul class="dw-ul">${alts.map((a) => `<li>${h(a)}</li>`).join("")}</ul>` : ""}${opens.length ? `<b class="t-match">What would settle it</b><ul class="dw-ul">${opens.map((a) => `<li>${h(a)}</li>`).join("")}</ul>` : ""}` : "", false)}
+      ${askBox(it)}
+    </div></aside>`;
+}
+const kind0 = (it) => (flagKind(it) === "public" ? "Already public before the asset reported it. " : "") + keyFinding(it);
+async function releaseDefaults() {
+  const rec = (d) => d.decision === "further_validation" ? ["cmo", "chief_of_station"] : ["case_officer", "cmo", "chief_of_station"];
+  items().filter(lastRuling).forEach((it) => { const d = lastRuling(it); if (!d.release_to.length) S.relDraft[it.finding.finding_id] = rec(d).filter((r) => (S.session.releasable_roles || []).includes(r)); });
+  return saveRelease();
+}
+document.addEventListener("toggle", (e) => { const t = e.target; if (t.classList?.contains("dw-f") && t.open && t.querySelector("#ping-map")) setTimeout(() => (S.leafletMap ? S.leafletMap.invalidateSize() : initLeafletMap()), 40); }, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.dw) { S.dw = null; S.trOpen = null; S._keepScroll = true; renderMain(); } });
+
+// ------------------------------------------------------------------ v5: a first-time viewer always sees what is happening and what to do next
+// PROTOTYPE: the meeting the demo story turns on. Until its package is filed, every pathway shows it as "not filed yet".
+const PENDING_MEETING = { "A-017": "2026-11-17" };
+function pendingFiling() {
+  return myComps().filter((a) => PENDING_MEETING[a] && !(S.packages || []).some((p) => p.asset_id === a && p.meeting_date === PENDING_MEETING[a]))
+    .map((a) => ({ pending: true, package_id: null, asset_id: a, cryptonym: BRIEF_ASSETS[a]?.name || (S.myAssets || []).find((x) => x.asset_id === a)?.cryptonym || srcName(a), meeting_date: PENDING_MEETING[a], documents: [], route: {}, latest: null }));
+}
+function latestPkg(a) { return (S.packages || []).filter((p) => p.asset_id === a).sort((x, y) => String(y.meeting_date).localeCompare(String(x.meeting_date)))[0]; }
+function nextStep() {
+  const role = S.session.user.role, pk = S.packages || [], pend = pendingFiling();
+  const nm = (p) => `${h(p.cryptonym || srcName(p.asset_id))} · ${h(fmtDate(p.meeting_date))}`;
+  const card = (title, text, btn, tone) => `<div class="card next-step ${tone || ""}"><div class="ns-t"><span class="ns-k">Your next step</span><b>${title}</b><span>${text}</span></div>${btn || ""}</div>`;
+  const open = (p, t) => `<button class="btn primary lg" data-pkg="${h(p.package_id)}">${t} ${ic("right")}</button>`;
+  if (role === "case_officer") {
+    if (pend.length) return card(`File your ${h(fmtDate(pend[0].meeting_date))} meeting`, "Upload the ops cable and the FIR you wrote after the meeting. AAVS and the station's validation officer check it next.", `<button class="btn primary lg" data-act="upload">${ic("upload")} Upload meeting package</button>`, "go");
+    const fresh = (S.released || []).filter((r) => isNewRuling(r.finding_id) && !threadFor("finding", r.finding_id)).length;
+    if (fresh) return card(`Read ${plural(fresh, "new ruling")} on your reporting`, "The station has ruled on claims from your meetings. Read each ruling and its reason, and reply if you have context.", `<button class="btn primary lg" data-act="jump" data-to="fb-need">Read the rulings ${ic("right")}</button>`, "go");
+    const need = (S.released || []).filter((r) => coReplyState(r)[0] === "you").length;
+    if (need) return card(`Reply to the station on ${plural(need, "ruling")}`, "The station ruled that these claims don't hold up. Re-debrief the asset, or reply with context the station may not have.", `<button class="btn primary lg" data-act="jump" data-to="fb-need">Go to replies ${ic("down")}</button>`, "go");
+    return card("Nothing to do right now", "Your latest report is with the station. When the validation officer releases rulings to you, they appear below.");
+  }
+  if (role === "validation_officer") {
+    // v13: follow the newest meeting (the one the demo is about); older packets only once it is done
+    const by = pk.slice().sort((a, b) => String(b.meeting_date).localeCompare(String(a.meeting_date))), top = by[0];
+    let p = by.find((x) => x.running); if (p) return card(`AAVS is reading ${nm(p)}`, "Watch it work: it pulls out each claim, picks which Station records can test it, and runs the checks.", open(p, "Watch the read"), "go");
+    if (pend.length) return card("Waiting for the case officer", `The ${h(fmtDate(pend[0].meeting_date))} meeting with ${h(pend[0].cryptonym)} hasn't been filed yet. It appears here as soon as it is.`);
+    p = by.find((x) => !x.latest); if (p) return card(`New packet: ${nm(p)}`, "The case officer filed it. Open it and run AAVS: it checks every claim against the Station's records (about 3 minutes).", open(p, "Open the packet"), "go");
+    if (top?.latest?.open_flags) return card(`Rule on ${plural(top.latest.open_flags, "flag")}: ${nm(top)}`, "AAVS has checked the packet. Review each flag, then accept its suggested ruling or choose another.", open(top, "Open the packet"), "go");
+    if (top?.latest && (top.latest.ruled || 0) > (top.latest.released || 0)) return card(`Send your rulings: ${nm(top)}`, "Every flag has a ruling. Send them to the case officer, the Chief and the CMO.", open(top, "Open the packet"), "go");
+    if (top?.latest?.flags) { const older = by.slice(1).filter((x) => x.latest?.open_flags);
+      return card(`Your rulings on ${nm(top)} are sent`, `Next on the pathway: the Chief of Station decides the next meeting.${older.length ? ` (${plural(older.reduce((a, x) => a + x.latest.open_flags, 0), "older flag")} from ${older.map((x) => h(fmtDate(x.meeting_date))).join(", ")} still wait${older.length === 1 ? "s" : ""} for you later.)` : ""}`,
+        `<button class="btn primary lg" data-act="switchto" data-u="u.cos">Continue as the Chief ${ic("right")}</button>`, "go"); }
+    p = by.find((x) => x.latest?.open_flags); if (p) return card(`Rule on ${plural(p.latest.open_flags, "flag")}: ${nm(p)}`, "AAVS has checked the packet. Review each flag, then accept its suggested ruling or choose another.", open(p, "Open the packet"), "go");
+    return card("Nothing waiting on you", "New packets, flags to rule on and replies from the field appear here.");
+  }
+  const kind = role === "chief_of_station" ? "meeting" : "report";
+  const what = kind === "meeting" ? "the next meeting" : "the intelligence report";
+  for (const a of myComps()) {
+    const pnd = pend.find((x) => x.asset_id === a); if (pnd) return card(`Waiting for the case officer: ${h(pnd.cryptonym)}`, `The ${h(fmtDate(pnd.meeting_date))} meeting hasn't been filed yet. After it is checked and ruled on, you decide ${what}.`);
+    const p = latestPkg(a); if (!p) continue;
+    if (p.route?.validated && !p.route?.[kind]) return card(`Decide ${what}: ${nm(p)}`, kind === "meeting" ? "Validation is finished. Choose Go, Go with conditions, Postpone or Stand down below, with a reason." : "Validation is finished. Choose Disseminate, Disseminate with a caveat, or Hold below.",
+      `<button class="btn primary lg" data-act="scrollto" data-sel=".card.dk">Decide ${ic("down")}</button>`, "go");
+    if (!p.route?.validated) return card(`Waiting on validation: ${nm(p)}`, `The validation officer is still ruling on this packet. You decide ${what} once the rulings are in${kind === "meeting" ? "; until then Go stays locked" : ""}.`);
+  }
+  return card("Nothing waiting on you", `Your ${kind === "meeting" ? "meeting" : "report"} decisions are up to date.`);
+}
+// The signed-in person, in one line.
+function whoBar(extra = "") {
+  const u = S.session.user, p = persona(u);
+  return `<div class="who-bar">${avatarFor(u)}<div><b>${h(p.title)}</b><span>${h(p.job)}</span></div>${extra}</div>`;
+}
+
+// ------------------------------------------------------------------ v6: the case officer's feedback, grouped by meeting, with what each ruling means for them
+const CO_DO = {
+  confirmed: { DISCREPANCY: "Re-debrief the asset on this at your next meeting, or reply with context the station may not have.", SIGNIFICANT_MATCH: "The concern stands. Raise it carefully at the next meeting and reply with anything you know." },
+  dismissed: "No action needed: the station checked it and it holds up.",
+  further_validation: "The station is still checking. You will hear when it is settled.",
+};
+const coDo = (r) => typeof CO_DO[r.decision] === "string" ? CO_DO[r.decision] : (CO_DO[r.decision] || {})[r.status] || CO_DO.confirmed.DISCREPANCY;
+function coReplyState(r) {
+  const t = threadFor("finding", r.finding_id);
+  if (!t) return r.decision === "dismissed" ? ["none", "No reply needed"] : ["you", "Not answered yet"];
+  if (t.status !== "open") return ["done", "Resolved"];
+  return t.waiting_on === "field" ? ["you", "The station is waiting for your reply"] : ["sent", "You replied · waiting for the station"];
+}
+function coNotesBoard() {
+  const ns = notifications(), unread = ns.filter((n) => n.unread).length;
+  return `<div class="card co-notes"><div class="co-notes-h"><b>${ic("bell")} Notifications</b>${unread ? `<span class="co-badge">${unread} new</span>` : `<span class="faint">all read</span>`}</div>
+    ${ns.length ? `<div class="co-notes-l">${ns.slice(0, 7).map((n) => `<button class="co-note-i ${n.unread ? "unread" : ""} ${n.tone || ""}" ${n.fid ? `data-act="cofocus" data-fid="${h(n.fid)}"` : n.go}><span class="co-note-ic">${ic(n.icon || "info")}</span>
+      <span class="co-note-t"><b>${h(n.title)}</b><span>${h(n.text || "")}</span></span><span class="co-note-d">${h(fmtDate(n.at))}</span></button>`).join("")}</div>` : `<p class="hint">Nothing yet. Rulings and messages from the station appear here.</p>`}
+    <button class="linkbtn" data-view="followups">All conversations ${ic("right")}</button></div>`;
+}
+function coOverview() {
+  const rel = S.released || [], st = rel.map((r) => coReplyState(r)[0]);
+  const need = st.filter((x) => x === "you").length, sent = st.filter((x) => x === "sent").length, done = rel.length - need - sent, B = BRIEF_ASSETS[myComps()[0]] || {};
+  const tile = (n, t, sub, cls, to) => `<button class="co-ov ${cls}" data-act="jump" data-to="${to}"><b>${n}</b><span>${t}</span><em>${sub}</em></button>`;
+  return `<div class="co-ov-row">${tile(need, "Need your reply", need ? "the station is waiting on you" : "nothing waiting on you", need ? "hot" : "", "fb-need")}
+    ${tile(sent, "With the station", "you replied: awaiting their answer", "", "fb-need")}
+    ${tile(done, "Resolved", "settled, or no action needed", "ok", "fb-done")}
+    ${B.nextShort ? tile(h(B.nextShort), "Next meeting", h(B.next.split(" · ").slice(1).join(" · ")), "", "as-co") : ""}</div>`;
+}
+// v11: the rulings that need the case officer (full cards) sit apart from the settled ones (one line each, open for detail).
+function coFeedbackParts() {
+  const rel = S.released || [], pk = S.packages || [];
+  const meet = (r) => pk.find((p) => p.package_id === r.package_id)?.meeting_date || "";
+  const MEAN = { confirmed: { DISCREPANCY: "The station's records contradict this.", SIGNIFICANT_MATCH: "The station's concern stands." }, dismissed: "Checked: it holds up.", further_validation: "Still being checked." };
+  const mean = (r) => typeof MEAN[r.decision] === "string" ? MEAN[r.decision] : (MEAN[r.decision] || {})[r.status] || MEAN.confirmed.DISCREPANCY;
+  const src = (r) => /fir/i.test(r.filename || r.doc_ref || "") ? "FIR" : "Ops cable";
+  const btn = (r, st) => st === "none" ? "" : `<button class="btn sm ${st === "you" ? "primary" : ""}" data-act="fuopen" data-st="finding" data-sid="${h(r.finding_id)}" data-label="${h(r.claim_text)}" data-asset="${h(r.asset_id)}">${ic("chat")} ${st === "you" ? "Reply to the station" : "Open the conversation"}</button>`;
+  const full = (r) => { const [st, stt] = coReplyState(r);
+    return `<div class="cfb-r d-${r.decision}" id="fb-${h(r.finding_id)}">
+      <div class="cfb-said"><span class="cfb-k">Meeting ${h(fmtDate(meet(r)))} · your asset said · ${h(src(r))} ${h(r.doc_ref || "")}${r.line_no ? `, line ${r.line_no}` : ""}</span><p class="cfb-q">“${h(r.claim_text)}”</p></div>
+      <div class="cfb-stat"><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="cfb-mean">${h(mean(r))}</span><span class="cfb-st s-${st}">${h(stt)}</span></div>
+      <div class="cfb-why"><span>Station's reason</span><p>${h(r.rationale)}</p></div>
+      <div class="cfb-do"><span>What to do</span><p>${h(coDo(r))}</p></div>
+      <div class="cfb-reply">${btn(r, st)}</div></div>`; };
+  const line = (r) => { const [st, stt] = coReplyState(r);
+    return `<details class="cfd-r d-${r.decision}" id="fb-${h(r.finding_id)}"><summary><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="cfd-q">“${h(r.claim_text)}”</span><span class="cfd-m">${h(fmtDate(meet(r)))}</span><span class="cfb-st s-${st}">${h(stt)}</span>${ic("down")}</summary>
+      <div class="cfd-b"><div class="cfb-why"><span>Station's reason</span><p>${h(r.rationale)}</p></div><div class="cfb-do"><span>What to do</span><p>${h(coDo(r))}</p></div><div class="cfb-reply">${btn(r, st)}</div></div></details>`; };
+  const byDate = (a, b) => String(meet(b)).localeCompare(String(meet(a))) || String(b.decided_at).localeCompare(String(a.decided_at));
+  const open = rel.filter((r) => ["you", "sent"].includes(coReplyState(r)[0])).sort((a, b) => (coReplyState(a)[0] === "you" ? 0 : 1) - (coReplyState(b)[0] === "you" ? 0 : 1) || byDate(a, b));
+  const settled = rel.filter((r) => !open.includes(r)).sort(byDate);
+  const nYou = open.filter((r) => coReplyState(r)[0] === "you").length;
+  const need = `<section class="co-sec need" id="fb-need"><div class="co-sec-h"><span class="co-sec-ic">${ic("chat")}</span><div><b>Needs your reply${open.length ? ` · ${open.length}` : ""}</b>
+      <span>${rel.length ? "Station rulings on your asset's claims that are still open. You see the ruling and its reason, never the station's records." : "When the validation officer rules on a claim from your cables, it appears here."}</span></div>${nYou ? `<span class="co-badge">${nYou} waiting on you</span>` : ""}</div>
+    ${open.length ? `<div class="cfb-list">${open.map(full).join("")}</div>` : `<p class="co-empty">${ic("check")} Nothing waiting on you.${settled.length ? " Settled rulings are listed further down." : ""}</p>`}</section>`;
+  const done = settled.length ? `<section class="co-sec done" id="fb-done"><div class="co-sec-h"><span class="co-sec-ic ok">${ic("check")}</span><div><b>Resolved · ${settled.length}</b><span>Settled rulings, and claims that held up. Click one to see the station's reason and the conversation.</span></div></div>
+    <div class="cfd-list">${settled.map(line).join("")}</div></section>` : "";
+  return { need, done };
+}
+function coFeedback() {
+  const rel = S.released || [], pk = S.packages || [];
+  if (!rel.length) return `<div class="card cfb" id="feedback"><div class="cfb-h"><div><b>What the station said about your reporting</b><span>When the validation officer rules on a claim from your cables, the ruling and their reason appear here. Nothing has been released to you yet.</span></div></div></div>`;
+  const groups = {};
+  rel.forEach((r) => (groups[r.package_id] ||= []).push(r));
+  const meet = (pid) => pk.find((p) => p.package_id === pid)?.meeting_date || "";
+  const order = Object.keys(groups).sort((a, b) => String(meet(b)).localeCompare(String(meet(a))));
+  const need = rel.filter((r) => coReplyState(r)[0] === "you").length;
+  const MEAN = { confirmed: { DISCREPANCY: "The station's records contradict this.", SIGNIFICANT_MATCH: "The station's concern stands." }, dismissed: "Checked: it holds up.", further_validation: "Still being checked." };
+  const mean = (r) => typeof MEAN[r.decision] === "string" ? MEAN[r.decision] : (MEAN[r.decision] || {})[r.status] || MEAN.confirmed.DISCREPANCY;
+  const row = (r) => { const [st, stt] = coReplyState(r), src = /fir/i.test(r.filename || r.doc_ref || "") ? "FIR" : "Ops cable";
+    return `<div class="cfb-r d-${r.decision}">
+      <div class="cfb-said"><span class="cfb-k">Your asset said · ${h(src)} ${h(r.doc_ref || "")}${r.line_no ? `, line ${r.line_no}` : ""}</span><p class="cfb-q">“${h(r.claim_text)}”</p></div>
+      <div class="cfb-stat"><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><span class="cfb-mean">${h(mean(r))}</span><span class="cfb-st s-${st}">${h(stt)}</span></div>
+      <div class="cfb-why"><span>Station's reason</span><p>${h(r.rationale)}</p></div>
+      <div class="cfb-do"><span>What to do</span><p>${h(coDo(r))}</p></div>
+      ${st === "none" ? "" : `<div class="cfb-reply"><button class="btn sm ${st === "you" ? "primary" : ""}" data-act="fuopen" data-st="finding" data-sid="${h(r.finding_id)}" data-label="${h(r.claim_text)}" data-asset="${h(r.asset_id)}">${ic("chat")} ${st === "you" ? "Reply to the station" : "Open the conversation"}</button></div>`}</div>`; };
+  return `<div class="card cfb" id="feedback">
+    <div class="cfb-h"><div><b>What the station said about your reporting</b><span>When the validation officer rules on a claim from your cables, the ruling and their reason come here. You see the ruling, never the station's records.</span></div>
+      ${need ? `<div class="cfb-n"><b>${need}</b><span>need${need === 1 ? "s" : ""} your reply</span></div>` : ""}</div>
+    <div class="cfb-key"><span><i class="pill confirmed">Claim doesn't hold up</i> the records contradict what the asset told you: re-debrief them</span><span><i class="pill dismissed">Claim holds up</i> checked and fine: no action</span></div>
+    ${order.map((pid, i) => { const g = groups[pid], n = g.filter((r) => coReplyState(r)[0] === "you").length, d = meet(pid);
+      return `<details class="cfb-g" ${i === 0 ? "open" : ""}><summary><b>Meeting ${h(d ? fmtDate(d) : pid)}</b><span>${plural(g.length, "ruling")}${n ? ` · <em>${n} need${n === 1 ? "s" : ""} your reply</em>` : ""}</span><span class="cfb-ref">${h(g[0].doc_ref || "")}</span>${ic("down")}</summary>
+        <div class="cfb-list">${g.map(row).join("")}</div></details>`; }).join("")}</div>`;
+}
+
+// ------------------------------------------------------------------ v7: record types with one name, colour and icon; a trust scale; "In brief"
+const CAT = { location_records: ["Phone location", "#38bdf8", "Where the asset's phone was"], transit_records: ["Transit card", "#2dd4bf", "Where the asset's transit card was tapped"],
+  ci_surveillance: ["Countersurveillance", "#f472b6", "What the Station's own team saw"], imagery: ["Station imagery", "#facc15", "Photos of named sites"],
+  open_source: ["Press", "#4ade80", "What was public, and when"], cross_source: ["Other sources", "#fb923c", "What the Station's other sources reported"],
+  prior_reporting: ["Asset's earlier reports", "#a78bfa", "What the asset said before (not independent)"] };
+const CAT_ORDER = Object.keys(CAT);
+function catTag(k, o = {}) {
+  const c = CAT[k] || [SRC_NAME[k] || k, "#94a3b8", ""];
+  return `<span class="cat ${o.off ? "off" : ""}" style="--c:${c[1]}" title="${h(c[2])}${o.off ? " · checked, nothing that bears on the claim" : ""}">${ic(k)}<b>${h(c[0])}</b>${o.ids?.length ? `<code>${o.ids.map(h).join(", ")}</code>` : ""}</span>`;
+}
+const checkedTypes = (it) => [...new Set((it.finding?.checks_selected?.checks || []).map((c) => c.check))];
+function checkedTags(it) {
+  const by = {}; backing(it).forEach((e) => (by[e.check] ||= []).push(e.record_id));
+  const types = [...new Set([...Object.keys(by), ...checkedTypes(it)])];
+  if (!types.length) return `<span class="pk-none">No Station source can test this</span>`;
+  return types.sort((a, b) => !!by[b] - !!by[a]).map((k) => catTag(k, { ids: by[k], off: !by[k] })).join("");
+}
+function trustScale() {
+  const bar = (l, d) => `<span class="evb ${d} l${l}"><span class="evb-bars">${[1, 2, 3].map((i) => `<i class="${i <= l ? "on" : ""}"></i>`).join("")}</span></span>`;
+  return `<div class="pk-scale"><b>Evidence strength</b><span class="ps-note">how much evidence backs AAVS's finding, whichever way it points. The verdict badge says which way.</span>
+    <span class="lv">${bar(3, "for")}<b>Fully verified</b><em>supported by two or more independent outside sources</em></span>
+    <span class="l3">${bar(3, "for")}<b>Strong</b><em>two or more independent sources agree</em></span><span class="l2">${bar(2, "for")}<b>Moderate</b><em>one direct source, repeated records, or the asset's own earlier words</em></span>
+    <span class="l1">${bar(1, "for")}<b>Limited</b><em>a single outside record: AAVS suggests "can't tell yet"</em></span><span>${bar(0, "none")}<b>Not verifiable yet</b><em>no record either way, never evidence against the claim</em></span></div>`;
+}
+function catFilter(its) {
+  const k = S.catF || "", n = (c) => its.filter((i) => checkedTypes(i).includes(c)).length;
+  return `<div class="pk-cats"><b>Record types</b><button class="cat-f ${!k ? "on" : ""}" data-act="catf" data-k="">All <i>${its.length}</i></button>
+    ${CAT_ORDER.filter((c) => n(c)).map((c) => `<button class="cat-f ${k === c ? "on" : ""}" style="--c:${CAT[c][1]}" data-act="catf" data-k="${c}" title="${h(CAT[c][2])}">${ic(c)} ${h(CAT[c][0])} <i>${n(c)}</i></button>`).join("")}</div>`;
+}
+const catMatch = (it) => !S.catF || checkedTypes(it).includes(S.catF);
+
+// ------------------------------------------------------------------ v8: evidence strength that never reads "unverified" as "false"
+// Strength = how much backs AAVS's finding, in whichever direction. The bars take the finding's colour (green supports
+// the claim, red contradicts it); a claim no record covers is "Not verifiable yet", in grey, never a weak verdict.
+const dirOf = (it) => isUnc(it) ? "none" : it.finding?.status === "CORROBORATED" ? "for" : "against";
+function evBadge(it, o = {}) {
+  const st = strength(it), d = dirOf(it), cid = h(it.claim.claim_id);
+  const why = o.why === false ? "" : `<button class="why-btn" data-act="whyopen" data-cid="${cid}" title="Why this rating: which records counted and how reliable each type is">Why?</button>`;
+  if (d === "none") return `<span class="evb none"><span class="evb-bars"><i></i><i></i><i></i></span><span class="evb-t"><b>Not verifiable yet</b>${o.short ? "" : "<em>No record either way. Not evidence against the claim.</em>"}</span></span>`;
+  return `<span class="evb ${d} l${st.lvl} ${st.verified ? "lv" : ""}"><span class="evb-bars">${[1, 2, 3].map((i) => `<i class="${i <= st.lvl ? "on" : ""}"></i>`).join("")}</span><span class="evb-t"><b>${st.verified ? `${ic("check")} Fully verified` : `${h(st.t)} evidence`}</b>${o.short ? "" : `<em>${d === "for" ? "supports the claim" : flagKind(it) === "public" ? "it was already public" : "against the claim"}</em>`}</span>${why}</span>`;
+}
+// Why a rating: the records that counted, how far each type can be relied on, and the rule that set it.
+function whyBox(it) {
+  const st = strength(it), ev = backing(it), by = {};
+  ev.forEach((e) => (by[e.check] ||= []).push(e.record_id));
+  if (isUnc(it)) return `<p class="dw-p">No Station record covers this claim, so AAVS cannot test it either way. It stays an open question: it is <b>not</b> evidence that the claim is false. Ask the case officer to clarify, or ask AAVS what record would settle it.</p>`;
+  return `<p class="dw-p"><b>${h(st.t)} evidence ${dirOf(it) === "for" ? "for the claim" : flagKind(it) === "public" ? "that it was already public" : "against the claim"}.</b> ${h(st.why)}</p>
+    <ul class="why-l">${Object.entries(by).map(([k, ids]) => `<li>${catTag(k, { ids })}<span class="rely">${h((SOURCE_RELY[k] || ["", ""])[0])}</span><span class="why-e">${h((SOURCE_RELY[k] || ["", ""])[1])}</span></li>`).join("")}</ul>
+    <p class="why-rule">${ic("info")} The rule: <b>Strong</b> when two or more independent outside sources agree; <b>Moderate</b> for one direct source (the Station's own countersurveillance), repeated records, or the asset's own earlier words contradicting the claim; <b>Limited</b> for a single outside record. The asset's own earlier reports test consistency, not truth.</p>`;
+}
+// Each record type AAVS reviewed for a claim: how far that type can be relied on, and whether its records count.
+function typesReviewed(it) {
+  const f = it.finding || {}, checks = f.checks_selected?.checks || [], by = {};
+  backing(it).forEach((e) => (by[e.check] ||= []).push(e.record_id));
+  if (!checks.length) return `<p class="dw-p">No Station source can test this kind of claim, so AAVS ran no check.</p>`;
+  return `<div class="tr-list">${checks.map((ck) => {
+    const sig = ck.signals || [], ids = by[ck.check], found = sig.map((x) => x.text).join(" ") || (ck.records_returned ? `${plural(ck.records_returned, "record")} returned; none bears on the claim.` : "Nothing found.");
+    const pr = ck.params || {}, win = pr.start && pr.end ? `${fmtTime(pr.start)}–${fmtTime(pr.end)}` : "";
+    return `<details class="trv ${ids ? "counts" : "none"}"><summary>${catTag(ck.check, { off: !ids })}<span class="rely" title="${h((SOURCE_RELY[ck.check] || ["", ""])[1])}">${h((SOURCE_RELY[ck.check] || ["", ""])[0])}</span>
+        <span class="trv-r">${ids ? `${plural(ids.length, "record")} count${ids.length === 1 ? "s" : ""}` : "nothing relevant"}</span>${ic("down")}</summary>
+      <div class="trv-b">${win ? `<span class="ck-w">Searched ${win}</span>` : ""}<p>${h(found)}</p>${ids ? `<span class="fact-ids">${ids.map((i) => `<code>${h(i)}</code>`).join("")}</span>` : ""}${ck.reason ? `<p class="trv-why">${pv("aavs")} Why AAVS checked it: ${h(ck.reason)}</p>` : ""}</div></details>`; }).join("")}</div>`;
+}
+// "In brief" as separate cards, grouped; each opens the finding.
+function briefCard(it) {
+  const types = [...new Set(backing(it).map((e) => e.check))];
+  return `<button class="bc s-${it.finding.status}" data-act="dwopen" data-cid="${h(it.claim.claim_id)}">
+    <span class="bc-top"><span class="badge s-${it.finding.status}">${h(resultShort(it))}</span>${evBadge(it, { short: true, why: false })}</span>
+    <span class="bc-claim">${h(it.claim.text)}</span>
+    <span class="bc-types">${types.map((k) => catTag(k)).join("") || (isUnc(it) ? `<span class="pk-none">No Station record covers this</span>` : "")}</span></button>`;
+}
+function pkBrief(flags, ok, un) {
+  const P = S.picture, lead = P?.headline ? wholeSentences(P.headline) : "";
+  const grp = (cls, t, sub, list) => list.length ? `<div class="bg ${cls}"><div class="bg-h"><b>${t}</b><span>${sub}</span></div><div class="bg-cards">${list.map(briefCard).join("")}</div></div>` : "";
+  return `<div class="card pk-brief"><div class="pkb-h"><b>In brief</b><span>Each card is one claim. Click it for everything behind it.</span></div>
+    ${lead ? `<p class="pkb-lead">${pv("aavs")} ${h(lead)}</p>` : ""}
+    ${grp("g-flag", `Flagged · ${flags.length}`, "the records disagree with the claim or raise a concern: you rule on these", flags)}
+    ${grp("g-ok", `Supported · ${ok.length}`, "the records back the claim up", ok)}
+    ${grp("g-un", `Not verifiable yet · ${un.length}`, "no Station record covers these: open questions, not evidence against the asset", un)}</div>`;
+}
+
+// ------------------------------------------------------------------ v9: the asset at a glance on every home, and the full profile one click away
+// Portraits are AI-generated faces of people who do not exist (StyleGAN, thispersondoesnotexist.com), labelled as such wherever they appear.
+// The drawn SVG below is the fallback for any asset without one.
+const PHOTO = { "A-017": "/static/img/portraits/A-017.jpg", "A-022": "/static/img/portraits/A-022.jpg" };
+const PORTRAIT = {
+  "A-017": { bg: ["#c9cfd6", "#8e98a3"], skin: ["#f0c9a8", "#d9a27c", "#b97f5c"], lip: "#b9756a", hair: ["#4b3424", "#2c1d13"], iris: "#5b6b4a",
+    suit: ["#3b4552", "#1f262f"], shirt: "#eef1f4", tie: ["#7b2f35", "#5a2027"], age: 42,
+    hair_d: "M32.4 46.5 C30.4 36 31.6 26 38 21.4 C42.6 17.6 49 16.8 54.6 17.6 C62.4 18.8 68.6 24.6 69 33.4 C69.2 38 68.6 42.4 67.8 46.5 C67.2 40.6 66.2 36.4 64.2 33.6 C61.6 30.4 57.4 29.6 53.4 29.2 C48.4 28.6 43.6 27.6 40.4 26.2 C38.4 29.6 36.4 32 35.2 35.6 C34 38.8 33 42.4 32.4 46.5 Z",
+    part: "M40.4 26.2 C44 22.2 50 20.6 56 21" },
+  "A-022": { bg: ["#cfd3cb", "#8f978d"], skin: ["#e6b896", "#c98f6a", "#a46c4b"], lip: "#a8685c", hair: ["#9a958f", "#5e5a55"], iris: "#3f4a57",
+    suit: ["#4a4f45", "#272a24"], shirt: "#dfe3e6", tie: null, age: 54, glasses: true, stubble: true, heavy: true,
+    hair_d: "M32.4 46 C31 33 35 24 42 21.6 C46 22.6 49 25.2 50.4 24.6 C52 25.2 55 22.6 58.6 21.8 C65.6 24.4 69.4 33 67.8 46 C67 40 65.6 35.4 63.4 32.6 C62.4 30 60 28.6 57 28.4 C53 30.2 47 30.2 43.4 28.4 C40.2 28.6 38 30.2 36.8 32.6 C34.6 35.6 33.2 40 32.4 46 Z" },
+};
+let _pn = 0;
+function portrait(aid, size = 64) {
+  if (PHOTO[aid]) return `<img class="portrait photo" src="${PHOTO[aid]}" width="${size}" height="${size}" alt="AI-generated face of a fictional person (this person does not exist)" loading="lazy">`;
+  const p = PORTRAIT[aid] || PORTRAIT["A-017"], u = `p${++_pn}`, [s0, s1, s2] = p.skin, w = p.heavy ? 1.06 : 1;
+  const face = `M${50 - 17 * w} 44 C${50 - 17 * w} 28 41 20.5 50 20.5 C59 20.5 ${50 + 17 * w} 28 ${50 + 17 * w} 44 C${50 + 17.2 * w} 52 ${50 + 15.6 * w} 60 ${50 + 10.6 * w} 65.4 C${50 + 7 * w} 68.8 54 69.6 50 69.6 C46 69.6 ${50 - 7 * w} 68.8 ${50 - 10.6 * w} 65.4 C${50 - 15.6 * w} 60 ${50 - 17.2 * w} 52 ${50 - 17 * w} 44 Z`;
+  const eye = (x, d) => `<path d="M${x - 3.6} 45.3 C${x - 2} 43.5 ${x + 2} 43.5 ${x + 3.6} 45.3 C${x + 2} 46.6 ${x - 2} 46.6 ${x - 3.6} 45.3 Z" fill="#f3ede6"/>
+    <circle cx="${x + d}" cy="45.1" r="1.55" fill="${p.iris}"/><circle cx="${x + d}" cy="45.1" r=".7" fill="#141414"/><circle cx="${x + d + .5}" cy="44.6" r=".35" fill="#fff" opacity=".85"/>
+    <path d="M${x - 3.8} 45.2 C${x - 2} 43.1 ${x + 2} 43.1 ${x + 3.8} 45.2" stroke="#3a2a22" stroke-width=".6" fill="none" stroke-linecap="round"/>
+    <path d="M${x - 3.4} 43.6 C${x - 1.6} 42.4 ${x + 1.6} 42.4 ${x + 3.4} 43.6" stroke="${s2}" stroke-width=".5" fill="none" opacity=".7"/>
+    <path d="M${x - 3} 46.6 C${x - 1} 47.6 ${x + 1.4} 47.6 ${x + 3} 46.7" stroke="${s2}" stroke-width=".5" fill="none" opacity="${p.age > 50 ? .9 : .55}"/>`;
+  const brow = (x, m) => `<path d="M${x - 4.2 * m} ${41.4} C${x - 2 * m} 39.6 ${x + 1.5 * m} 39.5 ${x + 4.4 * m} 40.6" stroke="${p.hair[1]}" stroke-width="${p.heavy ? 1.9 : 1.5}" fill="none" stroke-linecap="round" opacity=".9"/>`;
+  return `<svg class="portrait" viewBox="13 12 74 76" width="${size}" height="${size}" role="img" aria-label="Portrait of a fictional person (illustration)">
+  <defs>
+    <radialGradient id="${u}bg" cx="50%" cy="35%" r="75%"><stop offset="0" stop-color="${p.bg[0]}"/><stop offset="1" stop-color="${p.bg[1]}"/></radialGradient>
+    <radialGradient id="${u}sk" cx="44%" cy="40%" r="62%"><stop offset="0" stop-color="${s0}"/><stop offset=".62" stop-color="${s1}"/><stop offset="1" stop-color="${s2}"/></radialGradient>
+    <linearGradient id="${u}nk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${s2}"/><stop offset=".5" stop-color="${s1}"/></linearGradient>
+    <linearGradient id="${u}hr" x1="0" y1="0" x2=".3" y2="1"><stop offset="0" stop-color="${p.hair[0]}"/><stop offset="1" stop-color="${p.hair[1]}"/></linearGradient>
+    <linearGradient id="${u}su" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${p.suit[0]}"/><stop offset="1" stop-color="${p.suit[1]}"/></linearGradient>
+    <filter id="${u}soft" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation=".35"/></filter>
+    <filter id="${u}blur"><feGaussianBlur stdDeviation="1.6"/></filter>
+    <filter id="${u}grain"><feTurbulence type="fractalNoise" baseFrequency="1.4" numOctaves="2" seed="${aid === "A-022" ? 7 : 3}"/><feColorMatrix values="0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 .55 0"/></filter>
+    <filter id="${u}stub"><feTurbulence type="fractalNoise" baseFrequency="2.6" numOctaves="1" seed="4"/><feColorMatrix values="0 0 0 0 .25  0 0 0 0 .22  0 0 0 0 .2  0 0 0 -1.4 1.05"/><feComposite in2="SourceGraphic" operator="in"/></filter>
+    <clipPath id="${u}fc"><path d="${face}"/></clipPath><clipPath id="${u}hc"><path d="${p.hair_d}"/></clipPath>
+  </defs>
+  <rect x="0" y="0" width="100" height="100" fill="url(#${u}bg)"/><ellipse cx="${p.light ? 30 : 30}" cy="30" rx="34" ry="30" fill="#fff" opacity=".18" filter="url(#${u}blur)"/>
+  <ellipse cx="50" cy="96" rx="48" ry="16" fill="#000" opacity=".18" filter="url(#${u}blur)"/>
+  <g filter="url(#${u}soft)" style="filter:url(#${u}soft) saturate(.82) contrast(1.04)">
+    <path d="M42 62 L42 74 C45 77 55 77 58 74 L58 62 Z" fill="url(#${u}nk)"/>
+    <path d="M10 100 C12 88 20 81 34 77.4 C39 76 41.6 74.2 42.6 71.6 L50 86 L57.4 71.6 C58.4 74.2 61 76 66 77.4 C80 81 88 88 90 100 Z" fill="url(#${u}su)"/>
+    <path d="M42 70.4 C44.6 73.2 55.4 73.2 58 70.4 L57.4 71.8 L50 90 L42.6 71.8 Z" fill="${p.shirt}"/>
+    ${p.tie ? `<path d="M47.6 73.4 L52.4 73.4 L51.6 77.6 L48.4 77.6 Z" fill="${p.tie[0]}"/><path d="M48.4 77.4 L51.6 77.4 L53.4 93 L50 96.6 L46.6 93 Z" fill="url(#${u}su)" opacity="0"/><path d="M48.4 77.4 L51.6 77.4 L53.4 93 L50 96.6 L46.6 93 Z" fill="${p.tie[1]}"/>` : `<path d="M45.6 73 L50 78 L54.4 73" stroke="#b7bcc1" stroke-width=".6" fill="none"/>`}
+    <path d="M42.6 71.6 L47.4 89 L39.4 100 M57.4 71.6 L52.6 89 L60.6 100" stroke="#11151a" stroke-width=".8" fill="none" opacity=".55"/>
+    <path d="M42.6 71.6 L36 78 L44.6 83 L39 100 M57.4 71.6 L64 78 L55.4 83 L61 100" stroke="#fff" stroke-width=".35" fill="none" opacity=".12"/>
+    <ellipse cx="${50 - 17.4 * w}" cy="47" rx="2.8" ry="5.6" fill="${s1}"/><ellipse cx="${50 + 17.4 * w}" cy="47" rx="2.8" ry="5.6" fill="${s1}"/>
+    <path d="M${50 - 17.6 * w} 44.5 C${50 - 18.6 * w} 46 ${50 - 18.4 * w} 49 ${50 - 17 * w} 50" stroke="${s2}" stroke-width=".6" fill="none"/><path d="M${50 + 17.6 * w} 44.5 C${50 + 18.6 * w} 46 ${50 + 18.4 * w} 49 ${50 + 17 * w} 50" stroke="${s2}" stroke-width=".6" fill="none"/>
+    <path d="${face}" fill="url(#${u}sk)"/>
+    <g clip-path="url(#${u}fc)">
+      <ellipse cx="${50 + 15 * w}" cy="50" rx="7" ry="16" fill="${s2}" opacity=".35" filter="url(#${u}blur)"/>
+      <ellipse cx="50" cy="73" rx="12" ry="4" fill="${s2}" opacity=".5" filter="url(#${u}blur)"/>
+      <ellipse cx="41" cy="53" rx="4.5" ry="3" fill="#d98a7a" opacity=".16" filter="url(#${u}blur)"/><ellipse cx="59" cy="53" rx="4.5" ry="3" fill="#d98a7a" opacity=".12" filter="url(#${u}blur)"/>
+      <ellipse cx="47" cy="34" rx="7" ry="4" fill="#fff" opacity=".14" filter="url(#${u}blur)"/>
+      ${p.stubble ? `<path d="M30 54 C34 62 40 70 50 71 C60 70 66 62 70 54 L70 76 L30 76 Z M44 60 C47 58.6 53 58.6 56 60 L56 58 C53 57 47 57 44 58 Z" fill="#2a2420" opacity=".55" filter="url(#${u}stub)"/>` : ""}
+      ${p.age > 50 ? `<path d="M41 37.4 C46 36.4 54 36.4 59 37.4 M42.6 35.2 C47 34.4 53 34.4 57.4 35.2" stroke="${s2}" stroke-width=".45" fill="none" opacity=".7"/>` : `<path d="M43 37 C47 36.4 53 36.4 57 37" stroke="${s2}" stroke-width=".35" fill="none" opacity=".45"/>`}
+    </g>
+    ${brow(43, 1)}${brow(57, -1)}
+    ${eye(43, .2)}${eye(57, -.2)}
+    <path d="M49.4 46 C49 50.4 47.6 53.2 46.6 55" stroke="${s2}" stroke-width=".7" fill="none" opacity=".7" stroke-linecap="round"/>
+    <path d="M46.2 55 C47.4 57 52.6 57 53.8 55 C53 56.2 51.6 56.4 50 56.2 C48.4 56.4 47 56.2 46.2 55 Z" fill="${s2}" opacity=".65"/>
+    <ellipse cx="48" cy="55.7" rx=".9" ry=".5" fill="#3a2520" opacity=".6"/><ellipse cx="52" cy="55.7" rx=".9" ry=".5" fill="#3a2520" opacity=".6"/>
+    <path d="M51 47 C51.6 50 52.2 52 52.6 53.4" stroke="#fff" stroke-width=".6" opacity=".22" fill="none"/>
+    <path d="M${p.age > 50 ? 44.6 : 45.4} 57.6 C${p.age > 50 ? 43.4 : 44.4} 59 ${p.age > 50 ? 43.4 : 44.2} 60.6 ${p.age > 50 ? 44 : 44.8} 61.6" stroke="${s2}" stroke-width=".5" fill="none" opacity=".55"/>
+    <path d="M${p.age > 50 ? 55.4 : 54.6} 57.6 C${p.age > 50 ? 56.6 : 55.6} 59 ${p.age > 50 ? 56.6 : 55.8} 60.6 ${p.age > 50 ? 56 : 55.2} 61.6" stroke="${s2}" stroke-width=".5" fill="none" opacity=".55"/>
+    <path d="M45.4 60.6 C47.4 59.6 49 59.9 50 60.3 C51 59.9 52.6 59.6 54.6 60.6 C52.6 61.3 47.4 61.3 45.4 60.6 Z" fill="${p.lip}"/>
+    <path d="M45.6 60.8 C47.6 63.2 52.4 63.2 54.4 60.8 C52.4 61.6 47.6 61.6 45.6 60.8 Z" fill="${p.lip}" opacity=".75"/>
+    <path d="M45.4 60.7 C48 61.2 52 61.2 54.6 60.7" stroke="#5a3530" stroke-width=".45" fill="none"/>
+    <path d="M47.5 64.6 C49 65.2 51 65.2 52.5 64.6" stroke="${s2}" stroke-width=".4" fill="none" opacity=".6"/>
+    <path d="${p.hair_d}" fill="url(#${u}hr)"/>
+    ${p.part ? `<path d="${p.part}" stroke="${p.hair[1]}" stroke-width=".5" fill="none" opacity=".8"/>` : ""}
+    <path d="${p.hair_d}" fill="none" stroke="${p.hair[1]}" stroke-width="1.2" opacity=".35" filter="url(#${u}blur)"/>
+    <g clip-path="url(#${u}hc)" stroke="${p.hair[0]}" stroke-width=".3" fill="none" opacity=".5">${Array.from({ length: 14 }, (_, i) => `<path d="M${32 + i * 2.6} ${40 - Math.abs(7 - i) * 1.2} C${34 + i * 2.6} 30 ${42 + i * 1.4} 23 ${50 + i * .6} 21"/>`).join("")}</g>
+    ${p.glasses ? `<g fill="none" stroke="#2a2a2a" stroke-width=".9"><rect x="37.4" y="41.6" width="11" height="8" rx="2.6"/><rect x="51.6" y="41.6" width="11" height="8" rx="2.6"/><path d="M48.4 44.6 C49.4 43.6 50.6 43.6 51.6 44.6 M37.4 44 L33.2 43.2 M62.6 44 L66.8 43.2"/></g>
+      <g fill="#fff" opacity=".12"><rect x="38" y="42.2" width="4" height="7" rx="2"/><rect x="52.2" y="42.2" width="4" height="7" rx="2"/></g>` : ""}
+  </g>
+  <rect width="100" height="100" filter="url(#${u}grain)" opacity=".16" style="mix-blend-mode:multiply"/>
+  <rect width="100" height="100" fill="none" stroke="#000" stroke-opacity=".08"/>
+</svg>`;
+}
+
+function assetStatus(aid) {
+  const pk = (S.packages || []).filter((p) => p.asset_id === aid), open = pk.reduce((a, p) => a + (p.latest?.open_flags || 0), 0);
+  const seesFlags = can("view_packet") || S.session.user.role === "chief_of_station";
+  return { open, hold: seesFlags && (open > 0 || pk.some((p) => p.route && !p.route.validated)), seesFlags };
+}
+const canWatch = () => ["validation_officer", "chief_of_station"].includes(S.session?.user?.role);
+const MV_KIND = { phone: ["Phone", "#38bdf8", "Personal phone"], work: ["Work phone", "#94a3b8", "Embassy-issued phone"], transit: ["Transit card", "#f59e0b", "Transit card tap"], ci: ["Countersurveillance", "#f87171", "Station countersurveillance"] };
+const hm = (ts) => String(ts).slice(11, 16);
+// The asset's movements are fetched once per sign-in (each fetch is a logged collection act), then shared by the banner and Live watch.
+async function loadMoves(aid, watch = false) {
+  if (!canWatch()) return null;
+  (S.moves ||= {});
+  // The home banner's fetch is logged once a day under its own name; opening Live watch is a collection act, logged every time.
+  if (watch || !(aid in S.moves)) { if (!(aid in S.moves)) S.moves[aid] = null;
+    try { S.moves[aid] = await api(`/api/assets/${aid}/movements${watch ? "" : "?purpose=banner"}`); } catch (_) { S.moves[aid] ||= { events: [], days: [] }; } }
+  return S.moves[aid];
+}
+// What has happened to this asset lately, newest first. Location items appear only for the validation officer and Chief.
+function assetUpdates(aid) {
+  const out = [], B = BRIEF_ASSETS[aid] || {}, dd = (d) => fmtDate(d);
+  for (const p of (S.packages || []).filter((x) => x.asset_id === aid)) {
+    const r = p.route || {}, at = p.uploaded_at || p.meeting_date;
+    out.push({ at, k: "file", t: `Case officer filed the ${dd(p.meeting_date)} meeting: ops cable and FIR` });
+    if (r.read) out.push({ at, k: "aavs", t: `AAVS checked the ${dd(p.meeting_date)} meeting against the Station's records` });
+    if (r.validated && (can("view_packet") || S.session.user.role === "chief_of_station")) out.push({ at, k: "ok", t: `Validation finished for the ${dd(p.meeting_date)} meeting` });
+    if (r.meeting) out.push({ at: r.meeting.at, k: "cos", t: `Chief of Station: ${r.meeting.label || r.meeting.decision} for the next meeting` });
+    if (r.report) out.push({ at: r.report.at, k: "cmo", t: `CMO: ${r.report.label || r.report.decision} (${dd(p.meeting_date)} report)` });
+  }
+  const mv = S.moves?.[aid];
+  if (mv?.events?.length) {
+    const lastDay = mv.days[mv.days.length - 1];
+    mv.events.filter((e) => e.ts.startsWith(lastDay)).forEach((e) => out.push({ at: e.ts, k: e.kind, loc: true,
+      t: e.kind === "ci" ? `Countersurveillance at ${e.near}: ${wholeSentences(e.detail).split(". ")[0]}.` : e.kind === "transit" ? `Transit card tapped at ${e.near} (${e.detail.split("· ")[1] || "transit"})` : `${MV_KIND[e.kind][2]} at ${e.near || "an unnamed spot"}` }));
+  }
+  out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  if (B.nextShort) out.splice(0, 0, { at: B.at, k: "next", t: `Next meeting ${B.next}`, next: true });
+  return out.slice(0, 8);
+}
+const UP_IC = { file: "upload", aavs: "scan", ok: "check", cos: "shield", cmo: "send", phone: "pin", work: "pin", transit: "pin", ci: "alert", next: "clock" };
+function upTicker(aid) {
+  const items = assetUpdates(aid); if (!items.length) return "";
+  return `<div class="up-tk" data-aid="${h(aid)}" data-i="0"><span class="up-live"><i></i>Latest</span>
+    <div class="up-list">${items.map((u, i) => `<span class="up-i k-${u.k} ${i ? "" : "on"}">${ic(UP_IC[u.k] || "info")}<span class="up-when">${u.next ? "Upcoming" : `${h(fmtDate(u.at))}${String(u.at).length > 10 ? " " + h(hm(u.at)) : ""}`}</span><span class="up-t">${h(u.t)}</span>${u.loc ? `<em>location</em>` : ""}</span>`).join("")}</div>
+    <span class="up-n">${items.length > 1 ? `<button class="linkbtn" data-act="upstep" data-d="-1" aria-label="Previous update">‹</button><b>1</b>/${items.length}<button class="linkbtn" data-act="upstep" data-d="1" aria-label="Next update">›</button>` : ""}</span></div>`;
+}
+function upStep(tk, d) {
+  const its = tk.querySelectorAll(".up-i"); if (its.length < 2) return;
+  const i = ((+tk.dataset.i || 0) + d + its.length) % its.length; tk.dataset.i = i;
+  its.forEach((e, j) => e.classList.toggle("on", j === i)); const b = tk.querySelector(".up-n b"); if (b) b.textContent = i + 1;
+}
+setInterval(() => document.querySelectorAll(".up-tk").forEach((tk) => { if (!tk.matches(":hover")) upStep(tk, 1); }), 4500);
+function assetFacts(aid) {
+  const r = (S.myAssets || []).find((x) => x.asset_id === aid) || {}, f = r.file || {};
+  const first = (s) => s ? String(s).split(/[.;:]|, (?=[a-z])/)[0] : "";
+  const lives = /Lives at ([^.,]+(?:, [A-Z][a-z]+)?)/.exec(f.routine || "")?.[1];
+  return [["Born", f.born], ["Lives", lives ? lives.replace("Na Hutich", "Na Hutích") : (aid === "A-022" ? "Žižkov, Prague" : "")], ["Family", first(f.family)],
+    ["Motivation", first(f.motivation)], ["Paid", f.compensation ? first(f.compensation) : ""], ["Meetings", first(f.meetings)]].filter(([, v]) => v);
+}
+function assetStrip() {
+  const mine = myComps(); if (!mine.length) return "";
+  if (canWatch() && mine.some((a) => !(a in (S.moves || {})))) Promise.all(mine.map((a) => loadMoves(a))).then(() => { if (S.view === "home") renderMain(); });
+  return `<div class="as-strip">${mine.map((a) => {
+    const B = BRIEF_ASSETS[a] || {}, r = (S.myAssets || []).find((x) => x.asset_id === a) || {}, st = assetStatus(a), f = r.file || {};
+    return `<div class="card as-card" style="--ac:${(ASSET_STYLE[a] || {}).color || "var(--accent)"}">
+      <div class="as-top"><button class="as-pic" data-act="profile" data-aid="${h(a)}" title="Open full profile">${portrait(a, 104)}<em>AI-generated · not a real person</em></button>
+      <div class="as-t"><span class="as-k">Your ${mine.length > 1 ? "source" : "asset"}</span><b>${h(B.name || r.cryptonym || a)} <span class="mono faint">${h(a)}</span></b>
+        <span class="as-job">${h(B.job || r.cover_position || "")}</span>
+        <span class="as-chips"><span class="chip ok">Active source</span>${B.recruited ? `<span class="chip">since ${h(B.recruited)}</span>` : ""}
+          ${B.nextShort ? `<span class="chip ${st.hold ? "hold" : ""}">Next meeting ${h(B.nextShort)}${st.hold ? " · HOLD" : ""}</span>` : ""}${st.seesFlags && st.open ? `<span class="chip disc">${plural(st.open, "flag")} open</span>` : ""}</span></div></div>
+      ${f.summary ? `<p class="as-sum">${h(f.summary)}</p>` : ""}
+      ${assetFacts(a).length > 1 ? `<dl class="as-facts">${assetFacts(a).map(([k, v]) => `<div><dt>${h(k)}</dt><dd>${h(v)}</dd></div>`).join("")}</dl>` : ""}
+      ${upTicker(a)}
+      <div class="as-acts"><button class="btn sm" data-act="profile" data-aid="${h(a)}">${ic("user")} Full profile</button>
+        ${canWatch() ? `<button class="btn sm" data-act="watch" data-aid="${h(a)}">${ic("pin")} Live watch</button>` : `<span class="as-lock">${ic("lock")} Location records stay with validation</span>`}</div></div>`; }).join("")}</div>`;
+}
+Object.assign(ICON, {
+  pin: '<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0113 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
+  send: '<path d="M4 12l16-8-6 16-2.5-6.5L4 12z"/>',
+  scan: '<path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><path d="M7 12h10"/>',
+});
+
+// ------------------------------------------------------------------ Live watch: where the Station's records place the asset, played back as a live feed
+// Validation officer and Chief only (Guardrail 5). Records are synthetic and real; the "live" ticks after the last record are SIMULATED in the
+// browser, labelled as such, and never stored or used by AAVS.
+const W = { aid: null, day: null, t: 0, timer: null, map: null, layer: null, me: null, sim: [], speed: 1, playing: false };
+const tsMin = (ts) => { const d = new Date(ts.replace(" ", "T") + "Z"); return d.getTime() / 60000; };
+const minTs = (m) => new Date(m * 60000).toISOString().slice(0, 16).replace("T", " ");
+function watchEvents() { const mv = S.moves?.[W.aid]; return (mv?.events || []).filter((e) => e.ts.startsWith(W.day)); }
+function watchBounds() { const ev = watchEvents(); if (!ev.length) return [0, 0]; return [tsMin(ev[0].ts) - 20, tsMin(ev[ev.length - 1].ts) + 5]; }
+const watchIsTonight = () => { const mv = S.moves?.[W.aid]; return mv && W.day === mv.days[mv.days.length - 1]; };
+async function openWatch(aid) {
+  const mine = myComps().filter(() => canWatch()); if (!mine.length) return go("home");
+  W.aid = aid && mine.includes(aid) ? aid : W.aid && mine.includes(W.aid) ? W.aid : mine[0];
+  await loadMoves(W.aid, true);
+  const mv = S.moves[W.aid]; W.day = mv.days[mv.days.length - 1] || null; W.sim = [];
+  S.view = "watch"; render(); watchPlay(true);
+}
+function watchPage() {
+  if (!canWatch()) return `<div class="page narrow"><div class="card emptycard"><span class="glyph">${ic("lock")}</span><h3>Location records are not shown to this role</h3></div></div>`;
+  const mv = S.moves?.[W.aid], B = BRIEF_ASSETS[W.aid] || {}, mine = myComps();
+  if (!mv) return loading;
+  const days = [...mv.days].reverse();
+  return `<div class="page watch">
+    <div class="page-head"><div><h1>${ic("pin")} Live watch <span class="sim-badge"><i></i>SIMULATED · synthetic records</span></h1>
+      <p>Where the Station's records place <b>${h(B.name || W.aid)}</b> during an evening: their own phones, transit card and the countersurveillance team. Played back as a live feed. Only the validation officer and the Chief see this, and each view is logged.</p></div>
+      ${mine.length > 1 ? `<div class="wt-assets">${mine.map((a) => `<button class="seg ${a === W.aid ? "on" : ""}" data-act="watch" data-aid="${h(a)}">${portrait(a, 28)}${h((BRIEF_ASSETS[a] || {}).name || a)}</button>`).join("")}</div>` : ""}</div>
+    <div class="wt-days"><span>Evening</span>${days.map((d, i) => `<button class="seg ${d === W.day ? "on" : ""}" data-act="wtday" data-d="${d}">${i === 0 ? "Latest · " : ""}${h(fmtDate(d))}</button>`).join("")}</div>
+    <div class="wt-grid">
+      <div class="card wt-mapc"><div id="wt-map"></div>
+        <div class="wt-legend">${Object.entries(MV_KIND).map(([k, [t, c]]) => `<span><i style="background:${c}"></i>${t}</span>`).join("")}<span><i class="sim"></i>Simulated tick</span></div></div>
+      <div class="wt-side">
+        <div class="card wt-clock"><div class="wt-now"><span class="wt-state" id="wt-state"></span><b id="wt-time">--:--</b><span id="wt-date">${h(fmtDate(W.day || ""))}</span></div>
+          <div class="wt-where" id="wt-where"></div>
+          <div class="wt-bar"><i id="wt-prog"></i></div>
+          <div class="wt-ctl"><button class="btn sm" data-act="wtplay" id="wt-pp">${ic("pause")} Pause</button><button class="btn sm ghost" data-act="wtrestart">${ic("refresh")} Replay evening</button>
+            <button class="btn sm ghost" data-act="wtspeed" id="wt-sp">Speed 1×</button></div></div>
+        <div class="card wt-feedc"><div class="panel-h"><b>Feed</b><span class="faint">newest first · click to find on the map</span></div><ol class="wt-feed" id="wt-feed"></ol></div>
+      </div></div>
+    <p class="hint wt-note">${ic("info")} A phone record shows where the <b>phone</b> was, not who carried it. ${W.aid === "A-017" ? "AMBERLINE says they leave their phone at home before meetings, so a phone at home while their transit card is used across town is what their account predicts." : "TINDERBOX says they leave their phone in the parked mission vehicle before meetings."} Ticks marked <b>simulated</b> are generated in your browser for the demo and are not Station records.</p>
+  </div>`;
+}
+function initWatch() {
+  if (W.map) { try { W.map.remove(); } catch (_) {} W.map = null; }
+  const el = $("#wt-map"); if (!el || typeof L === "undefined") return;
+  const esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+  W.map = L.map(el, { scrollWheelZoom: false, keyboard: false });
+  L.tileLayer(esri + "Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", { attribution: "Tiles &copy; Esri", maxZoom: 18, maxNativeZoom: 16 }).addTo(W.map);
+  L.tileLayer(esri + "Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxZoom: 18, maxNativeZoom: 16 }).addTo(W.map);
+  el.classList.add("map-dark");
+  const pts = watchEvents().filter((e) => e.lat).map((e) => [e.lat, e.lon]);
+  if (pts.length) W.map.fitBounds(pts, { padding: [50, 50], maxZoom: 15 }); else W.map.setView([50.085, 14.42], 13);
+  W.layer = L.layerGroup().addTo(W.map); W.me = null;
+  watchDraw();
+}
+function watchDraw() {
+  const ev = watchEvents(), seen = ev.filter((e) => tsMin(e.ts) <= W.t), [a, b] = watchBounds();
+  const timeEl = $("#wt-time"); if (!timeEl) return watchStop();
+  timeEl.textContent = minTs(W.t).slice(11);
+  const live = W.t >= b && watchIsTonight();
+  $("#wt-state").innerHTML = live ? `<i class="live"></i>LIVE · simulated` : W.t >= b ? "End of records" : W.playing ? `<i class="rp"></i>Replaying` : "Paused";
+  $("#wt-prog").style.width = `${Math.min(100, ((W.t - a) / Math.max(1, b - a)) * 100)}%`;
+  const ph = [...seen].reverse().find((e) => e.kind === "phone"), lastAny = seen[seen.length - 1];
+  $("#wt-where").innerHTML = ph ? `<span class="wt-k" style="--c:${MV_KIND.phone[1]}">Phone</span> ${h(ph.near || "unnamed spot")} <span class="faint">since ${h(hm(ph.ts))}</span>`
+    + (lastAny && lastAny !== ph ? `<br><span class="wt-k" style="--c:${MV_KIND[lastAny.kind][1]}">${h(MV_KIND[lastAny.kind][0])}</span> ${h(lastAny.near || "")} <span class="faint">at ${h(hm(lastAny.ts))}</span>` : "") : `<span class="faint">No record yet this evening</span>`;
+  const sims = W.sim.filter((s) => s.m <= W.t);
+  const feed = [...seen.map((e) => ({ ...e, m: tsMin(e.ts) })), ...sims].sort((x, y) => y.m - x.m);
+  const grew = feed.length > (W.shown || 0); W.shown = feed.length;      // animate an item only when it first arrives, not on every tick
+  $("#wt-feed").innerHTML = feed.map((e, i) => e.sim
+    ? `<li class="wf sim ${!i && grew ? "new" : ""}"><span class="wf-t">${h(minTs(e.m).slice(11))}</span><span class="wf-k" style="--c:#64748b">Simulated</span><span class="wf-x">Phone still at ${h(e.near || "the same spot")}. <em>Generated for the demo, not a Station record.</em></span></li>`
+    : `<li class="wf k-${e.kind} ${!i && grew ? "new" : ""}" data-act="wtfly" data-lat="${e.lat || ""}" data-lon="${e.lon || ""}"><span class="wf-t">${h(hm(e.ts))}</span><span class="wf-k" style="--c:${MV_KIND[e.kind][1]}">${h(MV_KIND[e.kind][0])}</span>
+      <span class="wf-x"><b>${h(e.near || "Unnamed spot")}</b>${e.kind === "ci" ? `<span>${h(e.detail)}</span>` : e.kind === "transit" ? `<span>${h(e.detail)}</span>` : ""}<code>${h(e.ref)}</code></span></li>`).join("") || `<li class="wf empty">Waiting for the first record…</li>`;
+  if (!W.map) return;
+  W.layer.clearLayers();
+  const trail = seen.filter((e) => e.kind === "phone").map((e) => [e.lat, e.lon]);
+  if (trail.length > 1) L.polyline(trail, { color: MV_KIND.phone[1], weight: 3, opacity: .55, dashArray: "6 6" }).addTo(W.layer);
+  seen.filter((e) => e.lat).forEach((e) => {
+    const [t, c] = MV_KIND[e.kind];
+    const mk = e.kind === "ci" ? L.marker([e.lat, e.lon], { keyboard: false, icon: L.divIcon({ className: "", iconSize: [26, 26], iconAnchor: [13, 13], html: `<div class="wt-ci">${ic("ci_surveillance")}</div>` }) })
+      : L.circleMarker([e.lat, e.lon], { radius: e.kind === "phone" ? 6 : 7, color: "#0b1220", weight: 2, fillColor: c, fillOpacity: 1 });
+    mk.bindTooltip(`${hm(e.ts)} · ${t} · ${e.near || ""}`).addTo(W.layer);
+  });
+  if (ph) {
+    const sim = sims[sims.length - 1], pos = sim ? [sim.lat, sim.lon] : [ph.lat, ph.lon];
+    L.marker(pos, { keyboard: false, icon: L.divIcon({ className: "", iconSize: [26, 26], iconAnchor: [13, 13], html: `<div class="wt-me ${live ? "live" : ""}"></div>` }) })
+      .bindTooltip(`Phone · ${ph.near || ""}`, { direction: "top" }).addTo(W.layer);
+  }
+}
+function watchTick() {
+  const [, b] = watchBounds();
+  if (W.t < b) { W.t = Math.min(b, W.t + 1); watchDraw(); if (W.t >= b && watchIsTonight()) watchPlay(false); return; }
+  if (!watchIsTonight()) { W.playing = false; watchStop(); return watchDraw(); }
+  // After the last real record: a simulated "live" tick every few minutes, jittered around the last phone position.
+  W.t += 1;
+  const ph = [...watchEvents()].reverse().find((e) => e.kind === "phone");
+  if (ph && (W.t - b) % 6 === 0) W.sim.push({ sim: true, m: W.t, lat: ph.lat + (Math.random() - .5) * 0.0003, lon: ph.lon + (Math.random() - .5) * 0.0004, near: ph.near });
+  watchDraw();
+}
+function watchStop() { clearInterval(W.timer); W.timer = null; }
+function watchPlay(fromStart) {
+  watchStop();
+  if (fromStart) { W.t = watchBounds()[0]; W.sim = []; W.shown = 0; }
+  W.playing = true;
+  const [, b] = watchBounds();
+  W.timer = setInterval(() => { if (S.view !== "watch" || !$("#wt-time")) return watchStop(); watchTick(); }, W.t >= b ? 1000 : 110 / W.speed);
+  const pp = $("#wt-pp"); if (pp) pp.innerHTML = `${ic("pause")} Pause`;
+}
+function watchAct(act, t) {
+  if (act === "watch") { closeOverlays(); return openWatch(t.dataset.aid); }
+  if (act === "wtday") { W.day = t.dataset.d; W.sim = []; render(); return watchPlay(true); }
+  if (act === "wtrestart") { return watchPlay(true); }
+  if (act === "wtplay") { if (W.timer) { watchStop(); W.playing = false; t.innerHTML = `${ic("play")} Play`; watchDraw(); } else watchPlay(false); return; }
+  if (act === "wtspeed") { W.speed = W.speed === 1 ? 3 : W.speed === 3 ? 0.5 : 1; t.textContent = `Speed ${W.speed}×`; if (W.timer) watchPlay(false); return; }
+  if (act === "wtfly" && t.dataset.lat && W.map) W.map.flyTo([+t.dataset.lat, +t.dataset.lon], 16, { duration: .6 });
+  if (act === "upstep") upStep(t.closest(".up-tk"), +t.dataset.d);
+}
+
+// Places the case officer already knows from their own file and cables (not Station location records).
+const CO_PLACES = {
+  "A-017": [{ n: "Home · Na Hutích (Dejvice)", lat: 50.1003, lon: 14.3968, c: "#a78bfa", d: "left" }, { n: "Work · Russian embassy", lat: 50.0997, lon: 14.4045, c: "#94a3b8", d: "right" }, { n: "Meetings · safe house SH-VINOHRADY", lat: 50.0772, lon: 14.4425, c: "#f59e0b", d: "left" }],
+  "A-022": [{ n: "Home · Žižkov", lat: 50.083, lon: 14.453, c: "#a78bfa", d: "bottom" }, { n: "Parks at · Holešovice Market", lat: 50.099, lon: 14.444, c: "#94a3b8" }, { n: "Meetings · Karlín", lat: 50.0925, lon: 14.45, c: "#f59e0b" }],
+};
+async function profileModal(aid) {
+  if (!S.myAssets) await loadMyAssets();
+  const B = BRIEF_ASSETS[aid] || {}, r = (S.myAssets || []).find((x) => x.asset_id === aid) || {}, f = r.file || {}, st = assetStatus(aid);
+  const canLoc = ["validation_officer", "chief_of_station"].includes(S.session.user.role);
+  let seen = null; if (canLoc) { try { seen = await api(`/api/assets/${aid}/last-seen`); } catch (_) { seen = null; } }
+  const kv = (rows) => `<dl class="pf-kv">${rows.filter(([, v]) => v).map(([k, v]) => `<dt>${h(k)}</dt><dd>${h(v)}</dd>`).join("")}</dl>`;
+  const tl = (rows) => rows?.length ? `<ol class="af-tl">${rows.map(([d, t]) => `<li><span class="mono">${h(d)}</span><span>${h(t)}</span></li>`).join("")}</ol>` : "";
+  const sec = (t, body) => body ? `<section class="pf-s"><h4>${t}</h4>${body}</section>` : "";
+  overlay(`<div class="modal profile" role="dialog" aria-labelledby="pf-t"><header><div class="pf-h">${portrait(aid, 88)}<div><span class="as-k">Asset profile · ${h(aid)}</span><h3 id="pf-t">${h(B.name || r.cryptonym || aid)}</h3>
+        <span class="as-job">${h(B.job || r.cover_position || "")}</span>
+        <span class="as-chips"><span class="chip ok">Active source</span>${B.recruited ? `<span class="chip">recruited ${h(B.recruited)}</span>` : ""}${B.next ? `<span class="chip ${st.hold ? "hold" : ""}">Next meeting: ${h(B.next)}${st.hold ? " · HOLD" : ""}</span>` : ""}</span></div></div>
+      <button class="btn ghost icon" data-act="close">${ic("x")}</button></header>
+    <div class="body pf-b">
+      ${f.summary ? `<p class="pf-sum">${h(f.summary)}</p>` : ""}
+      <div class="pf-grid"><div>
+        ${sec("Personal", kv([["Born", f.born], ["Family", f.family], ["Temperament", f.temperament]]))}
+        ${sec("How they were recruited, and why they report", kv([["Recruitment", f.recruitment], ["Motivation", f.motivation], ["Payments", f.compensation]]))}
+        ${sec("Access, as the Station understands it", kv([["Access", f.access || B.access], ["What they report", B.reports]]))}
+        ${sec("Routine and tradecraft", kv([["Routine", f.routine], ["Devices", f.devices], ["Tradecraft", f.tradecraft || B.tradecraft], ["How you meet", B.meets], ["Meetings", f.meetings]]))}
+      </div><div>
+        ${canLoc ? sec("Last known location", seen ? `<div id="prof-loc" data-lat="${seen.lat}" data-lon="${seen.lon}" data-label="${h(seen.near || "")}"></div>
+            <p class="pf-loc"><b>${h(seen.near || `${(+seen.lat).toFixed(4)}, ${(+seen.lon).toFixed(4)}`)}</b> · ${h(fmtDate(seen.ts))} ${h(String(seen.ts).slice(11, 16))}<br><span>From phone record <code>${h(seen.ping_id)}</code> (${h(seen.description)}). It shows where the phone was, not who carried it. This view was logged as a collection act.</span></p><button class="btn sm" data-act="watch" data-aid="${h(aid)}">${ic("pin")} Open Live watch</button>` : `<p class="hint">No location record held.</p>`)
+          : isField() && CO_PLACES[aid] ? sec("Where you meet", `<div id="prof-loc" data-pts='${h(JSON.stringify(CO_PLACES[aid]))}'></div>
+            <p class="pf-loc"><span>From your own asset file and meeting cables: where the asset lives, works and meets you. The Station's location records (phone, transit, countersurveillance) stay with validation and are never shown to case officers.</span></p>`)
+          : `<section class="pf-s"><h4>Location</h4><p class="hint">${ic("lock")} Location records are not shown to this role.</p></section>`}
+        ${sec("Career", tl(f.career))}
+        ${sec("Known contacts", f.contacts?.length ? `<ul class="af-ul">${f.contacts.map((x) => `<li>${h(x)}</li>`).join("")}</ul>` : "")}
+        ${sec("Past testing", tl(f.testing))}
+        ${f.watch_points ? sec(`${ic("alert")} Station watch points`, `<ul class="af-ul af-w">${f.watch_points.map((x) => `<li>${h(x)}</li>`).join("")}</ul>`) : ""}
+      </div></div>
+      ${isField() ? `<section class="pf-s"><h4>Your recent meetings</h4>${coIntro().replace(/<div class="card co-intro">/g, '<div class="co-intro">')}</section>` : ""}
+      <p class="hint pf-note">${ic("info")} Fictional training scenario: every person, record and report is invented. The photo is an AI-generated face: this person does not exist.</p></div></div>`);
+  let tries = 0;
+  const initLoc = () => { const el = $("#prof-loc"); if (!el || typeof L === "undefined") return;
+    if (el._leaflet_id) return;
+    if (!el.offsetWidth || !el.offsetHeight) { if (++tries < 40) setTimeout(initLoc, 100); return; }     // wait until the pop-up has its size
+    const m = L.map(el, { scrollWheelZoom: false, keyboard: false, zoomControl: true }), esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+    L.tileLayer(esri + "Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", { attribution: "Tiles &copy; Esri", maxZoom: 18, maxNativeZoom: 16 }).addTo(m);
+    L.tileLayer(esri + "Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxZoom: 18, maxNativeZoom: 16 }).addTo(m);
+    if (el.dataset.pts) {      // case officer: their own known places, labelled
+      const pts = JSON.parse(el.dataset.pts);
+      pts.forEach((q) => L.circleMarker([q.lat, q.lon], { radius: 8, color: "#fff", weight: 2, fillColor: q.c, fillOpacity: 1 }).addTo(m).bindTooltip(q.n, { permanent: true, direction: q.d || "top", offset: q.d === "left" ? [-8, 0] : q.d === "right" ? [8, 0] : q.d === "bottom" ? [0, 8] : [0, -8], className: "pf-tip" }));
+      m.fitBounds(pts.map((q) => [q.lat, q.lon]), { paddingTopLeft: [190, 40], paddingBottomRight: [60, 30] });
+    } else {
+      L.circleMarker([+el.dataset.lat, +el.dataset.lon], { radius: 9, color: "#fff", weight: 2, fillColor: "#38bdf8", fillOpacity: 1 }).addTo(m).bindTooltip(el.dataset.label || "Last phone record");
+      m.setView([+el.dataset.lat, +el.dataset.lon], 15);
+    } el.classList.add("map-dark"); [250, 700, 1500].forEach((t) => setTimeout(() => m.invalidateSize(), t)); };
+  setTimeout(initLoc, 80);
 }
 
 // ------------------------------------------------------------------ v2: briefing view (one answer, one visual, details folded)
@@ -3860,10 +5127,10 @@ const GUIDE = [
       ['[data-act="saverelease"]', "Release the rulings. The recommended recipients are already ticked."]],
     say: "The rulings go to the case officer, who acts on them, and to the collection management officer, who decides whether the intelligence goes to customers." },
   { who: "u.cos", go: "home", title: "The Chief of Station decides", steps: [
-      [".card.mdec", "Decide each next meeting. Go stays locked while flags are open: postpone, or go with conditions."]],
+      [".card.dk", "The decision desk: what validation found on the left, the decision on the right. Go stays locked while flags are open, so AAVS suggests Postpone. Pick it, read the drafted reason, record it, then Continue as the CMO."]],
     say: "This is what the whole system feeds: should we meet this asset again, and how? The rule from the Khost attack is built in: no high-risk meeting on unresolved validation flags." },
   { who: "u.cmo", go: "home", title: "The CMO decides the reports", steps: [
-      [".card.dissem", "Disseminate, add a caveat, or hold each report. Nothing goes out before validation."]],
+      [".card.dk", "The report desk: the station's rulings on the left; Disseminate, with a caveat, or Hold on the right. With rulings that don't hold up, the caveat is suggested and drafted."]],
     say: "And the intelligence itself: nothing goes to customers until validation is done. One meeting in; a safer meeting decision and a cleaner report out." },
 ];
 // v2: seven beats after the story. The class demo runs on the backup state (17 Nov already filed and read, replayed in
@@ -3871,22 +5138,28 @@ const GUIDE = [
 const GUIDE_V2 = [
   GUIDE[0],
   { who: "u.co", go: "home", title: "The case officer files the meeting", steps: [
-      [".co-intro", "The case officer's asset: background and their meetings so far. 17 Nov is the urgent one."],
-      ['[data-act="docpreview"]', "Open the filed 17 Nov cable and FIR so everyone sees what the case officer wrote."]],
+      [".next-step", "Every person's home starts with their next step. The case officer has to file the 17 Nov meeting: upload the ops cable and the FIR, confirm, and when it is filed, Continue as the validation officer hands straight on."],
+      [".routes", "Where each report is: the case officer files, AAVS checks, the validation officer rules, then the Chief and the CMO decide. Everyone sees the same route."],
+      ['.as-card', "The asset at a glance: click for the full profile (background, recruitment, access, routine and the case officer's recent meetings)."]],
     say: "The case officer met AMBERLINE on 17 November at the asset's urgent request and filed the cable and the intelligence report. They never see the phone or surveillance records: validation is independent of the person running the asset." },
   { who: "u.vo", go: "pkg-latest:2", title: "AAVS reads it", steps: [
       ['[data-act="scan-replay"], .scan', "Replay the scan: AAVS's recorded read of the 17 Nov package plays back in about 15 seconds."]],
     say: "This is the AI at work. Claude pulls out every claim, decides which of seven read-only sources can test each one, writes its reason, and runs the queries. Every query is logged, and code checks every record it cites." },
   { who: "u.vo", go: "pkg-latest:2", title: "What AAVS found", steps: [
-      [".fp-head", "Every finding on one page. The bar shows how many conflict, are supported or can't be verified; click a part to filter."],
-      [".card.mc", "The meeting on the clock: every timed record AAVS pulled (phone, transit card, countersurveillance) against the asset's account. Click the red marker, then open the map."],
-      [".fl-row.todo .fpd-row", "What is behind each finding: the timeline or map, the records, innocent explanations, how AAVS checked. Click one to open the row there."],
-      ['.fl-row.todo [data-act="tropen"]', "Accept a recommendation in the flag's Your ruling box: the reason is drafted from the records; edit it and record. Do two; the rest work the same way."],
-      [".fs-ok .sc-legend", "Supported claims: how strongly each was confirmed, and exactly which records counted toward it."]],
-    say: "Each row is one claim: AAVS's verdict, how strong the evidence is, and its recommendation by fixed rules. Strong evidence against a claim means it doesn't hold up; one record means can't tell yet. Open any row to see why. A person confirms every ruling with a reason, and dismissing a flag needs a second officer." },
-  { who: "u.vo", go: "pkg-latest:4", title: "Release", steps: [
-      ['[data-act="saverelease"], .emptycard', "Release the rulings. Recipients are pre-ticked: can't-tell-yet rulings go to the CMO and the Chief, not the case officer, until they are settled. (Nothing to release until at least one flag has a ruling.)"]],
-    say: "The rulings go to the case officer, who acts on them, and to the collection management officer, who decides whether the intelligence goes to customers." },
+      [".pkgview .route", "The packet's pathway: the case officer filed it, AAVS checked it, now the validation officer rules; then the Chief and the CMO decide."],
+      [".pk-brief", "In brief: one card per claim, grouped: flagged, supported, not verifiable yet. Each shows its evidence strength and the record types behind it."],
+      [".pk-map", "The meeting on the map: every timed record, numbered in order. Red conflicts with the asset's account, green supports it. Click a pin."],
+      [".pk-tabs", "Four tabs keep the packet calm: Overview (this), Rule on flags (where the work is), All findings, and How AAVS worked (the audit of its own reasoning)."],
+      [".pk-tab[data-k=rule], .pk-sec.flags .why-btn", "Why? explains any rating: which records counted, how reliable each record type is, and the rule."],
+      [".pk-tab[data-k=rule], .pk-sec.flags", "Rule on flags: each finding shows what AAVS found, which record types it checked (solid ones count, with record IDs) and how far to trust it."]],
+    say: "AAVS pulled every claim out of the cable and the intelligence report and checked each one against the Station's records. Each row says what it found, which source it came from, and how far to trust it. AAVS suggests a ruling; it never makes one." },
+  { who: "u.vo", go: "pkg-latest:2", title: "The validation officer rules", steps: [
+      [".dw .rc-r, .pk-row.todo", "Click a flag. The panel shows AAVS's suggestion, why, and what accepting it means; then where it came from, the evidence, AAVS's reasoning and Ask AAVS."],
+      [".dw .rc-r, .pk-row.todo", "Accept, or rule differently: each option says what it means. The reason is drafted from the records; edit it and record. The panel moves to the next flag."]],
+    say: "AAVS suggests a ruling by fixed rules: strong evidence against a claim means it doesn't hold up; a single record means can't tell yet. A person confirms every ruling with a reason, and dismissing a flag needs a second officer." },
+  { who: "u.vo", go: "pkg-latest:2", title: "Release", steps: [
+      [".pk-acts .btn.primary, .pk-rel", "Rule on one flag by hand, then 'Review the suggestions' rules the rest, each with its own drafted reason. When every flag has a ruling, the button at the top sends them to the case officer, the Chief and the CMO; then Continue as the Chief."]],
+    say: "The rulings go to the case officer, who acts on them, to the Chief, who decides the next meeting, and to the collection management officer, who decides whether the intelligence goes to customers. A confirmation shows exactly who receives what. Nobody downstream sees the raw records." },
   { who: "u.vo", go: "network", title: "What links the two sources", steps: [
       [".card.ci", "One package is not the whole picture: stories both sources reported, and the counterintelligence indicators for each."]],
     say: "Checking one source at a time misses the biggest risk. These two reported the same story six separate times, some after the press and in near-identical words. That could be a shared sub-source, copying the press, or a hostile service feeding both. AAVS lays out the indicators; the judgment stays human." },
@@ -3896,16 +5169,16 @@ const GUIDE_V2 = [
       ["#ag-q3", "Whose credentials: the officer who starts the read. The model identity is declared, and its reach is seven read-only sources."]],
     say: "Three questions every agent on a sensitive system has to answer. One: what does it decide? Only how to test a claim: which sources, which window, a proposed verdict. Two: what catches it when it is confidently wrong? Code refused every citation the checks did not return, and no flag stands without a person's written ruling. We also say what this does not catch: a wrong 'supported'. Three: whose credentials? It has none. A read borrows the access of the officer who starts it, read-only, and every query is in the audit log under that officer's name. Our demo runs through a personal Claude login, the same pattern as the WIRED story, so the screen says so, and it reaches only synthetic data." },
   { who: "u.cos", go: "home", title: "The Chief of Station decides", steps: [
-      [".card.mdec", "Decide each next meeting. Go stays locked while any of the asset's flags are open: postpone, or stand down."]],
+      [".card.dk", "The decision desk: what validation found on the left, the decision on the right. Go stays locked while any of the asset's flags are open, so AAVS suggests Postpone. Record it (a confirmation shows who sees it), then Continue as the CMO."]],
     say: "This is what the whole system feeds: should we meet this asset again? The rule from the Khost attack is built in: no high-risk meeting on unresolved validation flags. AMBERLINE's earlier package still has open flags, so that meeting stays on hold." },
   { who: "u.cmo", go: "home", title: "The CMO decides the reports", steps: [
-      [".card.dissem", "Disseminate, add a caveat, or hold each report. The station's rulings show on each one."]],
+      [".card.dk", "The report desk: the station's rulings on the left; Disseminate, with a caveat, or Hold on the right. With rulings that don't hold up, the caveat is suggested and drafted. Review the report and send opens the FIR as one page with the caveat on top; confirm, and the demo closes with how it ended and the audit trail."]],
     say: "And the intelligence itself: nothing goes to customers until validation is done, and the CMO sees what the station ruled. One meeting in; a safer meeting decision and a cleaner report out." },
 ];
 const GUIDE_LIVE = {
-  "The case officer files the meeting": { steps: [[".co-intro", "The case officer's asset: background and their meetings so far. 17 Nov is the urgent one."],
+  "The case officer files the meeting": { steps: [[".next-step", "Every person's home starts with their next step. The case officer has to file the 17 Nov meeting; the pathway below shows it not filed yet."],
     ['[data-act="upload"]', "Upload the 17 Nov package: both files from Desktop › AAVS-sample-packet, then submit."]] },
-  "AAVS reads it": { go: "pkg-latest:1", steps: [['[data-act="run"], .scan', "Run AAVS live with Claude. It takes about 3 minutes; talk over the scan as the sources light up."]] },
+  "AAVS reads it": { go: "pkg-latest:1", steps: [['.run-choice, [data-act="run"], .scan', "Press Run AAVS, then choose: live with Claude (about 3–4 minutes; talk over the scan) or the recorded read (instant; then press Replay the scan)."]] },
 };
 const guideScenes = () => GUIDE_V2.map((sc) => (!S.session?.demo_state && GUIDE_LIVE[sc.title] ? { ...sc, ...GUIDE_LIVE[sc.title] } : sc));
 const gSteps = () => guideScenes().flatMap((sc, si) => sc.steps.map(([sel, text], k) => ({ si, k, n: sc.steps.length, sel, text })));
@@ -3955,8 +5228,8 @@ function guidePlace(el) {
   const tip = document.getElementById("guide"); if (!tip || !el) return;
   const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect(), pad = 12;
   let top = r.bottom + pad, below = true;
-  if (top + t.height > innerHeight - 8) { top = r.top - t.height - pad; below = false; }
-  const inside = top < 96;      // no room above or below: sit inside the target's top-right corner, clear of the bars
+  if (top + t.height > innerHeight - 8 || (el.matches?.('[data-act="prestory"]') && r.top - t.height - pad >= 28)) { top = r.top - t.height - pad; below = false; }      // on the sign-in screen, never cover the first person's card
+  const inside = top < (el.matches?.('[data-act="prestory"]') ? 28 : 96);      // no room above or below: sit inside the target's top-right corner, clear of the bars
   if (inside) { top = Math.min(innerHeight - t.height - 8, Math.max(130, r.top + 10)); }
   const left = inside ? Math.max(8, Math.min(innerWidth - t.width - 8, r.right - t.width - 12)) : Math.max(8, Math.min(innerWidth - t.width - 8, r.left + Math.min(r.width, 360) / 2 - 40));
   tip.classList.toggle("inside", inside);

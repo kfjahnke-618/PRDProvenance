@@ -19,7 +19,7 @@ def _finding_with_asset(finding_id):
                          "WHERE f.finding_id=?", (finding_id,)).fetchone()
 
 
-def dispose(user: dict, finding_id: str, decision: str, rationale: str, release_to: list[str]) -> None:
+def dispose(user: dict, finding_id: str, decision: str, rationale: str, release_to: list[str], batch: bool = False) -> None:
     f = _finding_with_asset(finding_id)
     if not f:
         raise ValueError("Unknown finding")
@@ -38,8 +38,16 @@ def dispose(user: dict, finding_id: str, decision: str, rationale: str, release_
         c.execute("INSERT INTO dispositions (finding_id, decision, rationale, release_to, decided_by) VALUES (?,?,?,?,?)",
                   (finding_id, decision, rationale, json.dumps(release_to), user["user_id"]))
     audit.log(user["user_id"], "disposition", {"finding_id": finding_id, "decision": decision,
-              "release_to": release_to, "rationale": rationale}, asset_id=f["asset_id"], target=finding_id)
-    _flag_rapid_ruling(user, f)
+              "release_to": release_to, "rationale": rationale, "reviewed_together": bool(batch)}, asset_id=f["asset_id"], target=finding_id)
+    if batch:
+        # PROTOTYPE (class demo): the officer read every suggestion and its own drafted reason on one screen, then
+        # recorded them together. Logged as that, in plain words, rather than as a rush warning; each ruling above
+        # still carries its own reason, decision, officer and time.
+        audit.log(user["user_id"], "rulings_reviewed_together", {"finding_id": finding_id,
+                  "note": "One of several rulings reviewed on one screen and recorded together, each with its own reason."},
+                  asset_id=f["asset_id"], target=finding_id)
+    else:
+        _flag_rapid_ruling(user, f)
 
 
 def release(user: dict, finding_id: str, release_to: list[str]) -> None:

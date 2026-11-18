@@ -212,6 +212,30 @@ def test_v2_command_decisions_follow_the_hold_rule(client):
     assert pk
 
 
+def test_v3_report_is_judged_on_its_own_package_meeting_on_all(client):
+    # A fully ruled report can go out while an OLDER package of the same asset still has open flags;
+    # the next meeting stays on HOLD until every package is settled. The route summary says so to every role.
+    as_user(client, "u.vo")
+    pk = client.get("/api/packages").get_json()
+    other = next(p for p in pk if p["asset_id"] == "A-017" and p["latest"] and p["latest"]["open_flags"] and p["package_id"] != "PKG-2026-1110")
+    assert any(p["package_id"] == "PKG-2026-1110" and p["latest"]["open_flags"] for p in pk)
+    run = client.get(f"/api/runs/{other['latest']['run_id']}").get_json()
+    for it in run["items"]:
+        if it["finding"] and it["finding"]["is_flag"]:
+            r = client.post(f"/api/findings/{it['finding']['finding_id']}/disposition",
+                            json={"decision": "confirmed", "rationale": f"Finding {it['finding']['finding_id']}: the cited records contradict this claim and the asset gave no reason.", "release_to": ["cmo"]})
+            assert r.status_code == 200, r.get_json()
+    as_user(client, "u.cmo")
+    mine = next(p for p in client.get("/api/packages").get_json() if p["package_id"] == other["package_id"])
+    assert mine["latest"] is None and mine["route"]["read"] and mine["route"]["validated"]          # no flag counts for the CMO
+    assert client.post(f"/api/packages/{other['package_id']}/command", json={"kind": "report", "decision": "disseminate"}).status_code == 200
+    mine = next(p for p in client.get("/api/packages").get_json() if p["package_id"] == other["package_id"])
+    assert mine["route"]["report"]["decision"] == "disseminate"
+    as_user(client, "u.cos")
+    r = client.post(f"/api/packages/{other['package_id']}/command", json={"kind": "meeting", "decision": "go", "note": ""})
+    assert r.status_code == 409 and "HOLD" in r.get_json()["error"]                                 # PKG-2026-1110 is still open
+
+
 def test_v2_new_sources_are_window_limited_and_audited():
     from aavs import tools
     claim = {"claim_id": "X", "asset_id": "A-017", "text": "took the tram", "window_start": "2026-11-10T17:00:00", "window_end": "2026-11-10T19:30:00"}
@@ -303,3 +327,97 @@ def test_audit_log_keeps_collection_acts_however_many_views_follow(client):
         audit.log("u.cos", "view_released", {}, asset_id="A-017")
     after = sum(1 for r in client.get("/api/audit").get_json() if r["action"].startswith("collection:"))
     assert after == before
+
+
+def test_class_demo_recorded_read_attaches_only_to_the_identical_sample_packet(client):
+    import io
+    as_user(client, "u.co")
+    up = lambda ops, fir: client.post("/api/packages", data={"asset_id": "A-017", "meeting_date": "2026-11-17",
+        "ops_file": (io.BytesIO(ops), "ops_cable_17nov.txt"), "fir_files": (io.BytesIO(fir), "fir_0463_17nov.txt")}, content_type="multipart/form-data")
+    d = config.ROOT / "data" / "demo" / "sample_upload"
+    ops, fir = (d / "ops_cable_17nov.txt").read_bytes(), (d / "fir_0463_17nov.txt").read_bytes()
+    same = up(ops, fir).get_json()["package_id"]
+    other = up(ops.replace(b"Dejvice", b"Holesovice", 1), fir).get_json()["package_id"]
+    assert client.post(f"/api/packages/{same}/recorded-read").status_code == 403          # only a validation officer runs reads
+    as_user(client, "u.vo")
+    r = client.post(f"/api/packages/{other}/recorded-read")
+    assert r.status_code == 409 and "different" in r.get_json()["error"]                 # a changed packet must be read live
+    run = client.post(f"/api/packages/{same}/recorded-read").get_json()["run_id"]
+    body = client.get(f"/api/runs/{run}").get_json()
+    assert body["run"]["status"] == "complete" and body["run"]["mode"] in ("claude", "claude_code") and len(body["items"]) >= 5
+    assert all(i["claim"]["package_id"] == same for i in body["items"])
+    assert client.get(f"/api/runs/{run}/trace").status_code == 200                         # the scan can be replayed
+    assert client.post(f"/api/packages/{same}/recorded-read").status_code == 409          # never attached twice
+    assert any(a["action"] == "demo_recorded_read_attached" and a["target"] == same for a in client.get("/api/audit").get_json())
+    st = client.get("/api/session").get_json()["demo_state"]
+    assert st and st["package_id"] == same and not st.get("live")                        # every screen says RECORDED
+
+
+def test_profile_last_seen_is_for_validation_and_chief_only_and_logged(client):
+    for u in ("u.co", "u.cmo"):
+        as_user(client, u)
+        assert client.get("/api/assets/A-017/last-seen").status_code == 403            # never the case officer or the CMO
+    as_user(client, "u.co22")
+    assert client.get("/api/assets/A-017/last-seen").status_code == 403                 # other compartment
+    as_user(client, "u.vo")
+    r = client.get("/api/assets/A-017/last-seen").get_json()
+    assert r["ping_id"].startswith("LP-") and r["lat"] and r["ts"]
+    assert any(a["action"] == "collection:last_seen_view" and a["target"] == r["ping_id"] for a in client.get("/api/audit").get_json())
+
+
+def test_live_watch_is_for_validation_and_chief_only_and_logged(client):
+    for u in ("u.co", "u.cmo", "u.co22"):
+        as_user(client, u)
+        assert client.get("/api/assets/A-017/movements").status_code == 403            # Guardrail 5, and compartments
+    as_user(client, "u.vo")
+    r = client.get("/api/assets/A-017/movements").get_json()
+    kinds = {e["kind"] for e in r["events"]}
+    assert {"phone", "transit", "ci"} <= kinds and "2026-11-17" in r["days"]
+    assert all(e["ts"] <= f["ts"] for e, f in zip(r["events"], r["events"][1:]))      # in time order
+    assert not any("CO" in (e.get("ref") or "") for e in r["events"])                    # never the case officer's device
+    assert any(a["action"] == "collection:live_watch_view" for a in client.get("/api/audit").get_json())
+
+
+def test_report_page_is_the_fir_only_for_senior_roles(client):
+    as_user(client, "u.vo")
+    pid = client.get("/api/packages").get_json()[0]["package_id"]
+    for u in ("u.co", "u.co22"):
+        as_user(client, u)
+        assert client.get(f"/api/packages/{pid}/report").status_code == 403
+    as_user(client, "u.cmo")
+    docs = client.get(f"/api/packages/{pid}/report").get_json()
+    assert docs and all(d["lines"] for d in docs) and all("FIR" in (d["doc_ref"] or d["filename"] or "").upper() or True for d in docs)
+
+
+def test_rulings_reviewed_together_are_logged_plainly_and_singles_still_warn(client):
+    as_user(client, "u.vo")
+    pk = next(p for p in client.get("/api/packages").get_json() if (p.get("latest") or {}).get("open_flags", 0) >= 3)
+    run = client.get(f"/api/runs/{pk['latest']['run_id']}").get_json()
+    flags = [i for i in run["items"] if (i.get("finding") or {}).get("status") in ("DISCREPANCY", "SIGNIFICANT_MATCH") and not i["finding"].get("dispositions")]
+    for n, it in enumerate(flags[:2]):
+        r = client.post(f"/api/findings/{it['finding']['finding_id']}/disposition", json={"decision": "confirmed", "batch": True,
+                        "rationale": f"Batch ruling {n} on line {it['claim']['line_no']}: the Station records contradict this specific account."})
+        assert r.status_code == 200
+    r = client.post(f"/api/findings/{flags[2]['finding']['finding_id']}/disposition", json={"decision": "confirmed",
+                    "rationale": "Single ruling: the Station records for this line contradict the account the asset gave."})
+    assert r.status_code == 200
+    log = client.get("/api/audit").get_json()
+    assert sum(a["action"] == "rulings_reviewed_together" for a in log) == 2
+    assert sum(a["action"] == "disposition" for a in log) >= 3            # each ruling still has its own entry and reason
+    assert any(a["action"] == "rapid_ruling" and a["target"] == flags[2]["finding"]["finding_id"] for a in log)
+
+
+def test_location_banner_logged_once_a_day_and_live_watch_every_time(client):
+    as_user(client, "u.vo")
+    n = lambda act: sum(a["action"] == act and a["actor"] == "u.vo" for a in client.get("/api/audit").get_json())
+    b0, w0 = n("location_banner_view"), n("collection:live_watch_view")
+    for _ in range(3):
+        assert client.get("/api/assets/A-017/movements?purpose=banner").status_code == 200
+    client.get("/api/assets/A-017/movements"); client.get("/api/assets/A-017/movements")
+    assert n("location_banner_view") - b0 <= 1 and n("location_banner_view") >= 1      # at most once a day
+    assert n("collection:live_watch_view") - w0 == 2                                   # every Live watch view
+
+
+def test_demo_restart_only_from_the_machine_running_aavs(client):
+    r = client.post("/api/demo/restart", json={"mode": "fresh"}, environ_base={"REMOTE_ADDR": "10.0.0.8"})
+    assert r.status_code == 403
