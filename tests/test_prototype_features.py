@@ -389,6 +389,35 @@ def test_report_page_is_the_fir_only_for_senior_roles(client):
     assert docs and all(d["lines"] for d in docs) and all("FIR" in (d["doc_ref"] or d["filename"] or "").upper() or True for d in docs)
 
 
+def test_rulings_reviewed_together_are_logged_plainly_and_singles_still_warn(client):
+    as_user(client, "u.vo")
+    pk = next(p for p in client.get("/api/packages").get_json() if (p.get("latest") or {}).get("open_flags", 0) >= 3)
+    run = client.get(f"/api/runs/{pk['latest']['run_id']}").get_json()
+    flags = [i for i in run["items"] if (i.get("finding") or {}).get("status") in ("DISCREPANCY", "SIGNIFICANT_MATCH") and not i["finding"].get("dispositions")]
+    for n, it in enumerate(flags[:2]):
+        r = client.post(f"/api/findings/{it['finding']['finding_id']}/disposition", json={"decision": "confirmed", "batch": True,
+                        "rationale": f"Batch ruling {n} on line {it['claim']['line_no']}: the Station records contradict this specific account."})
+        assert r.status_code == 200
+    r = client.post(f"/api/findings/{flags[2]['finding']['finding_id']}/disposition", json={"decision": "confirmed",
+                    "rationale": "Single ruling: the Station records for this line contradict the account the asset gave."})
+    assert r.status_code == 200
+    log = client.get("/api/audit").get_json()
+    assert sum(a["action"] == "rulings_reviewed_together" for a in log) == 2
+    assert sum(a["action"] == "disposition" for a in log) >= 3            # each ruling still has its own entry and reason
+    assert any(a["action"] == "rapid_ruling" and a["target"] == flags[2]["finding"]["finding_id"] for a in log)
+
+
+def test_location_banner_logged_once_a_day_and_live_watch_every_time(client):
+    as_user(client, "u.vo")
+    n = lambda act: sum(a["action"] == act and a["actor"] == "u.vo" for a in client.get("/api/audit").get_json())
+    b0, w0 = n("location_banner_view"), n("collection:live_watch_view")
+    for _ in range(3):
+        assert client.get("/api/assets/A-017/movements?purpose=banner").status_code == 200
+    client.get("/api/assets/A-017/movements"); client.get("/api/assets/A-017/movements")
+    assert n("location_banner_view") - b0 <= 1 and n("location_banner_view") >= 1      # at most once a day
+    assert n("collection:live_watch_view") - w0 == 2                                   # every Live watch view
+
+
 def test_demo_restart_only_from_the_machine_running_aavs(client):
     r = client.post("/api/demo/restart", json={"mode": "fresh"}, environ_base={"REMOTE_ADDR": "10.0.0.8"})
     assert r.status_code == 403

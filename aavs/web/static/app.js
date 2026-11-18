@@ -517,6 +517,8 @@ function restoreFromHash() {
   const [, view, id, step] = location.hash.split("/");
   if (view === "pkg" && can("view_packet") && S.packages.some((p) => p.package_id === id)) return openPackage(id, +step || undefined);
   if (["released", "network", "audit"].includes(view) && can(`view_${view}`)) return go(view);
+  if (view === "sources" && !(can("view_packet") || can("view_network"))) return go("home");
+  if (view === "packages" && !can("view_packet")) return go("home");
   if (["packages", "followups", "standards", "sources", "brief", "flow", "story", "agent", "watch"].includes(view)) return go(view);
   if (view === "source" && id && can("view_network")) return openSource(decodeURIComponent(id));
   render();
@@ -549,7 +551,7 @@ function renderTop() {
         return list.length ? `<div class="mm-g">${gt}</div>${list.map(([v, t]) => `<button class="mm-i ${active === v ? "on" : ""}" data-view="${v}"><span>${t}</span>${MORE_INFO[v] ? `<em>${h(MORE_INFO[v][1])}</em>` : ""}</button>`).join("")}` : ""; }).join("")}</div></div>` : "");
   const u = S.session.user;
   $("#topActions").innerHTML = `
-    ${can("upload") ? `<button class="btn" data-act="upload">${ic("upload")}<span class="hide-sm">Upload package</span></button>` : ""}
+    ${can("upload") && S.session.user.role !== "cmo" ? `<button class="btn" data-act="upload">${ic("upload")}<span class="hide-sm">Upload package</span></button>` : ""}
     ${bellButton()}
     <button class="who" data-act="who">${avatarFor(u)}
       <span class="meta"><b>${h(persona(u).title)}</b><span>${h(persona(u).abbr)} · ${h(u.compartments.join(", "))}</span></span></button>`;
@@ -2076,6 +2078,7 @@ const AUDIT_CATS = {
   ci: { label: "CI record queries", tone: "disc", sensitive: true, short: "CI query" },
   release: { label: "Releases", tone: "match", sensitive: true, short: "Release" },
   ruling: { label: "Rulings", tone: "match", sensitive: true, short: "Ruling" },
+  decision: { label: "Meeting & report decisions", tone: "match", sensitive: true, short: "Decision" },
   check: { label: "AAVS checks", tone: "unc", short: "AAVS check" },
   pipeline: { label: "Uploads & reads", tone: "unc", short: "Upload/read" },
   view: { label: "Views & logins", tone: "unc", routine: true, short: "View/login" },
@@ -2087,8 +2090,10 @@ function auditCat(a) {
   if (a === "query:ci_surveillance") return "ci";
   if (a.startsWith("query:")) return "check";
   if (a === "release") return "release";
-  if (a === "disposition") return "ruling";
-  if (["upload_package", "run_start", "run_end", "planner_start", "claims_extracted", "extraction_note"].includes(a)) return "pipeline";
+  if (a === "disposition" || a === "rulings_reviewed_together" || a === "rapid_ruling") return "ruling";
+  if (a === "meeting_decision" || a === "report_decision") return "decision";
+  if (a === "location_banner_view") return "collection";
+  if (["upload_package", "demo_recorded_read_attached", "run_start", "run_end", "planner_start", "claims_extracted", "extraction_note"].includes(a)) return "pipeline";
   return "view";
 }
 const parseDetail = (d) => { try { return typeof d === "string" ? JSON.parse(d) : d || {}; } catch (_) { return { text: d }; } };
@@ -2119,6 +2124,16 @@ function auditSentence(r) {
     const to = (d.release_to || []).map((x) => ROLE_LABEL[x] || x);
     return to.length ? `${who} released ${claim || "a ruling"} (${asset}) to ${h(to.join(", "))}` : `${who} withdrew the release of ${claim || "a ruling"} (${asset})`;
   }
+  if (a === "meeting_decision") return `${who} decided the next meeting with ${asset}: <b>${h(MEET_LABEL[d.decision] || d.decision)}</b>${pkg ? ` (after the ${pkg} rulings)` : ""}${d.note ? ` · “${h(d.note)}”` : ""}`;
+  if (a === "report_decision") return `${who} decided the report from ${pkg || "a meeting"} (${asset}): <b>${h(REP_LABEL[d.decision] || d.decision)}</b>${d.note ? ` · “${h(d.note)}”` : ""}`;
+  if (a === "view_report") return `${who} read the report ${h((d.reports || []).join(", "))} (${asset}) before deciding`;
+  if (a === "rulings_reviewed_together") return `${who} reviewed several suggested rulings on one screen and recorded them together, each with its own reason · ${claim || "a finding"} (${asset})`;
+  if (a === "rapid_ruling") return `<b class="t-match">Note for the Chief:</b> ${who} ruled on ${claim || "a finding"} (${asset}) within ${h(d.seconds_since_last_ruling ?? "30")} s of the previous ruling`;
+  if (a === "collection:live_watch_view") return `${who} opened Live watch for ${asset} (${plural(d.records ?? 0, "location record")})`;
+  if (a === "collection:last_seen_view") return `${who} viewed the last known location of ${asset}`;
+  if (a === "location_banner_view") return `${who} saw ${asset}'s latest location records on the home page (logged once a day)`;
+  if (a === "demo_recorded_read_attached") return `${who} attached the recorded AAVS read to ${pkg} (class demo backup: the same files, read earlier)`;
+  if (a === "demo_restarted") return `${who} restarted the class demo (${h(d.mode || "")})`;
   if (a.startsWith("denied")) return `${who} was <b class="t-disc">refused</b>: ${h(a.split(":")[1] || "")}${d.reason ? ` (${h(d.reason)} not cleared)` : ""}${asset ? ` for ${asset}` : ""}`;
   return `${who} · ${h(a)}`;
 }
@@ -2149,7 +2164,7 @@ function auditPage() {
   const f = S.auditF, cos = S.session.user.role === "chief_of_station";
   const all = S.audit, rows = auditRows();
   const count = (cat) => all.filter((r) => auditCat(r.action) === cat).length;
-  const tiles = ["denied", "collection", "ci", "ruling", "release", "check"].map((k) => {
+  const tiles = ["denied", "collection", "ci", "ruling", "decision", "release", "check"].map((k) => {
     const n = count(k), c = AUDIT_CATS[k];
     return `<button class="atile ${f.cat === k ? "on" : ""} ${n && c.sensitive ? "t-" + c.tone : ""}" data-act="af" data-k="cat" data-v="${f.cat === k ? "all" : k}">
       <b>${n}</b><span>${h(c.label)}</span>${c.hint ? `<i>${h(c.hint)}</i>` : ""}</button>`;
@@ -2402,11 +2417,11 @@ document.addEventListener("click", async (e) => {
     case "dwchange": S.chg = t.dataset.cid; S.trOpen = null; S._keepScroll = true; return renderMain();
     case "relall": return releaseDefaults();
     case "relask": return relAskModal();
-    case "relgo": { closeOverlays(); await releaseDefaults(); return sentPop("Rulings sent", "to the case officer, the Chief of Station and the CMO"); }
+    case "relgo": { if (!lockBtn(t)) return; closeOverlays(); await releaseDefaults(); return sentPop("Rulings sent", "to the case officer, the Chief of Station and the CMO"); }
     case "cmdask": return t.dataset.kind === "report" ? reportPreview(t.dataset.cpkg, t.dataset.cdec) : meetingConfirm(t.dataset.cpkg, t.dataset.cdec);
     case "pktab": S.pkTab = t.dataset.k; S.dw = null; renderMain(); return $(".pk-tabs")?.scrollIntoView({ block: "nearest" });
     case "acceptrest": return acceptRestModal();
-    case "acceptgo": return acceptRestGo();
+    case "acceptgo": { if (!lockBtn(t)) return; const ok = await acceptRestGo(); if (!ok) unlockBtn(t); return; }
     case "relpick": S.pkSub = "release"; S.dw = null; return renderMain();
     case "pkback": S.pkSub = null; return renderMain();
     case "cktab": S.ckTab = t.dataset.k; S.ckSel = null; S.fOpen = null; S._keepScroll = true; return renderMain();
@@ -2425,14 +2440,14 @@ document.addEventListener("click", async (e) => {
     case "cmopkg": S.cmoPkg = t.dataset.dpk; return renderKeep();
     case "cmosel": (S.cmoSel ||= {})[t.dataset.dpk] = t.dataset.k; renderKeep(); return $(`#cmdnote-${t.dataset.dpk}`)?.focus({ preventScroll: true });
     case "cmochange": S.cmoChange = t.dataset.dpk; return renderKeep();
-    case "cmd": { const pkgId = t.dataset.cpkg, kind = t.dataset.kind, dec = t.dataset.cdec, note = ($(`#cmdnote-${pkgId}`)?.value || "").trim();
+    case "cmd": { if (!lockBtn(t)) return; const pkgId = t.dataset.cpkg, kind = t.dataset.kind, dec = t.dataset.cdec, note = ($(`#cmdnote-${pkgId}`)?.value || "").trim();
       try { await api(`/api/packages/${pkgId}/command`, { method: "POST", json: { kind, decision: dec, note } });
 
         if (kind === "report") S.cmoPkg = pkgId; S.cosChange = null; S.cmoChange = null; await Promise.all([loadOversight(), loadPackages()]); S._keepScroll = true; render();
         closeOverlays();
         if (kind === "report") finaleModal(pkgId); else sentPop(`Decision sent: ${MEET_LABEL[dec]}`, "to the case officer and the CMO");
         return; }
-      catch (err) { toast(err.message, true); return; } }
+      catch (err) { unlockBtn(t); toast(err.message, true); return; } }
     case "draftreason": { const it = current(), f = it?.finding; if (!f) return;
       const d = (S.drafts[f.finding_id] ||= { decision: "confirmed", rationale: "", open: true });
       d.rationale = draftReason(it, d.decision); d.open = true; d.drafted = true; S._keepScroll = true; renderMain();
@@ -3591,6 +3606,9 @@ function renderKeep() {
   const els = [document.scrollingElement, $("#stage"), $(".stage"), $("main")].filter(Boolean), tops = els.map((e) => e.scrollTop);
   renderMain(); els.forEach((e, i) => { e.scrollTop = tops[i]; });
 }
+// A button that sends something works once: a second (nervous) click while it is in flight does nothing.
+const lockBtn = (t) => { if (!t || t.dataset.busy) return false; t.dataset.busy = "1"; t.disabled = true; return true; };
+const unlockBtn = (t) => { if (t) { delete t.dataset.busy; t.disabled = false; } };
 async function switchTo(uid, view) {
   try { await api("/api/session", { method: "DELETE" }).catch(() => {}); await api("/api/session", { method: "POST", json: { user_id: uid, passphrase: "" } }); } catch (e) { return toast(e.message, true); }
   await signIn(uid); window.scrollTo(0, 0); $(".stage")?.scrollTo?.(0, 0);
@@ -4204,11 +4222,12 @@ function acceptRestModal() {
 async function acceptRestGo() {
   const rows = [...document.querySelectorAll(".accept-rest .ar-i")];
   for (const row of rows) {
+    if (row.classList.contains("ok")) continue;
     const it = items().find((i) => i.finding?.finding_id === row.dataset.fid), rationale = row.querySelector("textarea").value.trim();
-    try { const r = await api(`/api/findings/${row.dataset.fid}/disposition`, { method: "POST", json: { decision: row.dataset.dec, rationale, release_to: [] } }); if (it) it.finding.dispositions = r.dispositions; row.classList.add("ok"); }
-    catch (e) { row.classList.add("err"); toast(e.message, true); return; }
+    try { const r = await api(`/api/findings/${row.dataset.fid}/disposition`, { method: "POST", json: { decision: row.dataset.dec, rationale, release_to: [], batch: true } }); if (it) it.finding.dispositions = r.dispositions; row.classList.add("ok"); row.querySelector("textarea").disabled = true; }
+    catch (e) { row.classList.add("err"); toast(e.message, true); return false; }
   }
-  closeOverlays(); toast(`${plural(rows.length, "ruling")} recorded. Now send them on.`); await loadPackages(); S.pkTab = "rule"; renderMain();
+  closeOverlays(); sentPop(`${plural(rows.length, "ruling")} recorded`, "Next: send them on with the button at the top"); await loadPackages(); S.pkTab = "rule"; renderMain(); return true;
 }
 // Your ruling for one flag: AAVS's suggestion with what it means, Accept, or another ruling; the reason is drafted from the records.
 function decideBox(it) {
@@ -4558,10 +4577,12 @@ const canWatch = () => ["validation_officer", "chief_of_station"].includes(S.ses
 const MV_KIND = { phone: ["Phone", "#38bdf8", "Personal phone"], work: ["Work phone", "#94a3b8", "Embassy-issued phone"], transit: ["Transit card", "#f59e0b", "Transit card tap"], ci: ["Countersurveillance", "#f87171", "Station countersurveillance"] };
 const hm = (ts) => String(ts).slice(11, 16);
 // The asset's movements are fetched once per sign-in (each fetch is a logged collection act), then shared by the banner and Live watch.
-async function loadMoves(aid) {
+async function loadMoves(aid, watch = false) {
   if (!canWatch()) return null;
   (S.moves ||= {});
-  if (!(aid in S.moves)) { S.moves[aid] = null; try { S.moves[aid] = await api(`/api/assets/${aid}/movements`); } catch (_) { S.moves[aid] = { events: [], days: [] }; } }
+  // The home banner's fetch is logged once a day under its own name; opening Live watch is a collection act, logged every time.
+  if (watch || !(aid in S.moves)) { if (!(aid in S.moves)) S.moves[aid] = null;
+    try { S.moves[aid] = await api(`/api/assets/${aid}/movements${watch ? "" : "?purpose=banner"}`); } catch (_) { S.moves[aid] ||= { events: [], days: [] }; } }
   return S.moves[aid];
 }
 // What has happened to this asset lately, newest first. Location items appear only for the validation officer and Chief.
@@ -4607,7 +4628,7 @@ function assetFacts(aid) {
 }
 function assetStrip() {
   const mine = myComps(); if (!mine.length) return "";
-  if (canWatch() && mine.some((a) => !(a in (S.moves || {})))) Promise.all(mine.map(loadMoves)).then(() => { if (S.view === "home") renderMain(); });
+  if (canWatch() && mine.some((a) => !(a in (S.moves || {})))) Promise.all(mine.map((a) => loadMoves(a))).then(() => { if (S.view === "home") renderMain(); });
   return `<div class="as-strip">${mine.map((a) => {
     const B = BRIEF_ASSETS[a] || {}, r = (S.myAssets || []).find((x) => x.asset_id === a) || {}, st = assetStatus(a), f = r.file || {};
     return `<div class="card as-card" style="--ac:${(ASSET_STYLE[a] || {}).color || "var(--accent)"}">
@@ -4642,7 +4663,7 @@ const watchIsTonight = () => { const mv = S.moves?.[W.aid]; return mv && W.day =
 async function openWatch(aid) {
   const mine = myComps().filter(() => canWatch()); if (!mine.length) return go("home");
   W.aid = aid && mine.includes(aid) ? aid : W.aid && mine.includes(W.aid) ? W.aid : mine[0];
-  await loadMoves(W.aid);
+  await loadMoves(W.aid, true);
   const mv = S.moves[W.aid]; W.day = mv.days[mv.days.length - 1] || null; W.sim = [];
   S.view = "watch"; render(); watchPlay(true);
 }
@@ -5117,7 +5138,7 @@ const GUIDE = [
 const GUIDE_V2 = [
   GUIDE[0],
   { who: "u.co", go: "home", title: "The case officer files the meeting", steps: [
-      [".next-step", "Every person's home starts with their next step. The case officer has to file the 17 Nov meeting."],
+      [".next-step", "Every person's home starts with their next step. The case officer has to file the 17 Nov meeting: upload the ops cable and the FIR, confirm, and when it is filed, Continue as the validation officer hands straight on."],
       [".routes", "Where each report is: the case officer files, AAVS checks, the validation officer rules, then the Chief and the CMO decide. Everyone sees the same route."],
       ['.as-card', "The asset at a glance: click for the full profile (background, recruitment, access, routine and the case officer's recent meetings)."]],
     say: "The case officer met AMBERLINE on 17 November at the asset's urgent request and filed the cable and the intelligence report. They never see the phone or surveillance records: validation is independent of the person running the asset." },
@@ -5138,7 +5159,7 @@ const GUIDE_V2 = [
     say: "AAVS suggests a ruling by fixed rules: strong evidence against a claim means it doesn't hold up; a single record means can't tell yet. A person confirms every ruling with a reason, and dismissing a flag needs a second officer." },
   { who: "u.vo", go: "pkg-latest:2", title: "Release", steps: [
       [".pk-acts .btn.primary, .pk-rel", "Rule on one flag by hand, then 'Review the suggestions' rules the rest, each with its own drafted reason. When every flag has a ruling, the button at the top sends them to the case officer, the Chief and the CMO; then Continue as the Chief."]],
-    say: "The rulings go to the case officer, who acts on them, and to the collection management officer, who decides whether the intelligence goes to customers. Nobody downstream sees the raw records." },
+    say: "The rulings go to the case officer, who acts on them, to the Chief, who decides the next meeting, and to the collection management officer, who decides whether the intelligence goes to customers. A confirmation shows exactly who receives what. Nobody downstream sees the raw records." },
   { who: "u.vo", go: "network", title: "What links the two sources", steps: [
       [".card.ci", "One package is not the whole picture: stories both sources reported, and the counterintelligence indicators for each."]],
     say: "Checking one source at a time misses the biggest risk. These two reported the same story six separate times, some after the press and in near-identical words. That could be a shared sub-source, copying the press, or a hostile service feeding both. AAVS lays out the indicators; the judgment stays human." },
@@ -5148,10 +5169,10 @@ const GUIDE_V2 = [
       ["#ag-q3", "Whose credentials: the officer who starts the read. The model identity is declared, and its reach is seven read-only sources."]],
     say: "Three questions every agent on a sensitive system has to answer. One: what does it decide? Only how to test a claim: which sources, which window, a proposed verdict. Two: what catches it when it is confidently wrong? Code refused every citation the checks did not return, and no flag stands without a person's written ruling. We also say what this does not catch: a wrong 'supported'. Three: whose credentials? It has none. A read borrows the access of the officer who starts it, read-only, and every query is in the audit log under that officer's name. Our demo runs through a personal Claude login, the same pattern as the WIRED story, so the screen says so, and it reaches only synthetic data." },
   { who: "u.cos", go: "home", title: "The Chief of Station decides", steps: [
-      [".card.dk", "The decision desk: what validation found on the left, the decision on the right. Go stays locked while any of the asset's flags are open, so AAVS suggests Postpone. Record it, then Continue as the CMO."]],
+      [".card.dk", "The decision desk: what validation found on the left, the decision on the right. Go stays locked while any of the asset's flags are open, so AAVS suggests Postpone. Record it (a confirmation shows who sees it), then Continue as the CMO."]],
     say: "This is what the whole system feeds: should we meet this asset again? The rule from the Khost attack is built in: no high-risk meeting on unresolved validation flags. AMBERLINE's earlier package still has open flags, so that meeting stays on hold." },
   { who: "u.cmo", go: "home", title: "The CMO decides the reports", steps: [
-      [".card.dk", "The report desk: the station's rulings on the left; Disseminate, with a caveat, or Hold on the right. With rulings that don't hold up, the caveat is suggested and drafted."]],
+      [".card.dk", "The report desk: the station's rulings on the left; Disseminate, with a caveat, or Hold on the right. With rulings that don't hold up, the caveat is suggested and drafted. Review the report and send opens the FIR as one page with the caveat on top; confirm, and the demo closes with how it ended and the audit trail."]],
     say: "And the intelligence itself: nothing goes to customers until validation is done, and the CMO sees what the station ruled. One meeting in; a safer meeting decision and a cleaner report out." },
 ];
 const GUIDE_LIVE = {
@@ -5207,8 +5228,8 @@ function guidePlace(el) {
   const tip = document.getElementById("guide"); if (!tip || !el) return;
   const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect(), pad = 12;
   let top = r.bottom + pad, below = true;
-  if (top + t.height > innerHeight - 8) { top = r.top - t.height - pad; below = false; }
-  const inside = top < 96;      // no room above or below: sit inside the target's top-right corner, clear of the bars
+  if (top + t.height > innerHeight - 8 || (el.matches?.('[data-act="prestory"]') && r.top - t.height - pad >= 28)) { top = r.top - t.height - pad; below = false; }      // on the sign-in screen, never cover the first person's card
+  const inside = top < (el.matches?.('[data-act="prestory"]') ? 28 : 96);      // no room above or below: sit inside the target's top-right corner, clear of the bars
   if (inside) { top = Math.min(innerHeight - t.height - 8, Math.max(130, r.top + 10)); }
   const left = inside ? Math.max(8, Math.min(innerWidth - t.width - 8, r.right - t.width - 12)) : Math.max(8, Math.min(innerWidth - t.width - 8, r.left + Math.min(r.width, 360) / 2 - 40));
   tip.classList.toggle("inside", inside);

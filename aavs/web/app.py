@@ -459,7 +459,7 @@ def api_run(user, run_id):
 @api
 def api_dispose(user, finding_id):
     b = request.get_json(silent=True) or {}
-    dispose(user, finding_id, b.get("decision", ""), b.get("rationale", ""), b.get("release_to") or [])
+    dispose(user, finding_id, b.get("decision", ""), b.get("rationale", ""), b.get("release_to") or [], batch=bool(b.get("batch")))
     with app_tx() as c:
         rows = c.execute("SELECT * FROM dispositions WHERE finding_id=? ORDER BY disposition_id", (finding_id,)).fetchall()
     for r in rows:
@@ -621,7 +621,17 @@ def api_movements(user, asset_id):
         ev.append({"ts": r["ts"], "kind": "ci", "ref": r["ref"], "lat": q and q["lat"], "lon": q and q["lon"],
                    "near": r["location"], "detail": r["observation"], "end": r["end"]})
     ev.sort(key=lambda e: e["ts"])
-    audit.log(user["user_id"], "collection:live_watch_view", {"asset_id": asset_id, "records": len(ev)}, asset_id=asset_id, target=asset_id)
+    # Opening Live watch is a collection act, logged every time. The home page's "Latest" banner shows the newest
+    # location records too; it is logged under its own name, once per officer, asset and day, so it never inflates
+    # the count of deliberate location pulls.
+    if request.args.get("purpose") == "banner":
+        with app_tx() as c:
+            seen = c.execute("SELECT 1 FROM audit_log WHERE actor=? AND action='location_banner_view' AND asset_id=? AND date(ts)=date('now')",
+                             (user["user_id"], asset_id)).fetchone()
+        if not seen:
+            audit.log(user["user_id"], "location_banner_view", {"asset_id": asset_id, "records": len(ev)}, asset_id=asset_id, target=asset_id)
+    else:
+        audit.log(user["user_id"], "collection:live_watch_view", {"asset_id": asset_id, "records": len(ev)}, asset_id=asset_id, target=asset_id)
     return jsonify({"asset_id": asset_id, "events": ev, "days": sorted({e["ts"][:10] for e in ev})})
 
 
