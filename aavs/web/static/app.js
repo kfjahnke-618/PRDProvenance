@@ -643,7 +643,7 @@ function packageView() {
   return `<div class="pkgview">
     <div class="pkg-head"><div class="ph-row"><button class="crumb" data-view="packages">${ic("back")} Packages</button>
         <h1>${h(p.cryptonym || p.asset_id)} · ${h(fmtDate(p.meeting_date))}</h1><span class="mono ph-id hide-sm">${h(p.package_id)}</span>
-        ${can("run_validation") && !p.running && S.run && S.session.ai_reads !== false ? `<button class="btn live-btn" data-act="liveread" title="Start a new read with Claude and watch AAVS work live (about 3 minutes)"><i class="rec"></i>Live read with Claude</button>` : ""}</div>
+</div>
       ${routeTracker(p)}</div>
     ${suspiciousBanner()}
     <div class="pkg-body ${S.step === 3 && run && S.triage === false ? "review" : ""}">${body}</div></div>`;
@@ -1349,11 +1349,11 @@ function chiefHome() {
     { t: "Rulings", sub: "What reached you", count: rel.length, act: `data-view="released"` },
     { t: "Oversight", sub: "Audit log", count: pulls, act: `data-view="audit"` },
   ]);
-  return `<div class="page">${hello()}
-    ${meetingDecisionPanel()}
+  return `<div class="page desk-home">${whoBar()}${assetStrip()}
+    ${chiefDesk()}
     ${countersignPanel()}
-    <details class="more-fold home-more"><summary>${ic("down")} More: oversight, every source, alerts</summary>
     ${oversightStrip()}
+    <details class="more-fold home-more"><summary>${ic("down")} More: every source, alerts</summary>
     <div class="atiles">${tile(myAssets().length, "sources", "", `data-act="jump" data-to="master"`)}${tile(pk.length, "meeting packages", "", `data-act="jump" data-to="master"`)}
       ${tile(rel.length, "rulings released to you", "", `data-view="released"`)}${tile(pairs.length, "repeated alignments", "match", `data-view="network"`)}
       ${tile(denials, "refused requests", "disc", `data-view="audit"`)}${tile(pulls, "location pulls", "disc", `data-view="audit"`)}</div>
@@ -1374,8 +1374,8 @@ function cmoHome() {
     { t: "Rulings by source", sub: "Which concerns stood and which were explained", act: `data-act="jump" data-to="bysrc"` },
     { t: "Follow up", sub: "Ask the station", count: (S.threads || []).filter((t) => t.status === "open").length, act: `data-view="followups"` },
   ]);
-  return `<div class="page">${hello()}
-    ${disseminationPanel()}
+  return `<div class="page desk-home">${whoBar()}${assetStrip()}
+    ${cmoDesk()}
     <details class="more-fold home-more"><summary>${ic("down")} More: released rulings by source, latest rulings</summary>
     <div class="card panel" id="bysrc"><div class="panel-h"><b>Released rulings by source</b></div>
       <div class="tblwrap"><table class="master"><thead><tr><th>Source</th><th class="num">Released</th><th class="num">Doesn't hold up</th><th class="num">Holds up</th><th class="num">Discrepancies that stand</th></tr></thead><tbody>${rows}</tbody></table></div></div>
@@ -2404,10 +2404,17 @@ document.addEventListener("click", async (e) => {
     case "prestory": return preStory();
     case "docpreview": return docPreview(t.dataset.pid);
     case "dpclose": return closeOverlays();
+    case "switchto": return switchTo(t.dataset.u);
+    case "cosaid": S.cosAid = t.dataset.aid; return renderKeep();
+    case "cossel": (S.cosSel ||= {})[t.dataset.dpk] = t.dataset.k; renderKeep(); return $(`#cmdnote-${t.dataset.dpk}`)?.focus({ preventScroll: true });
+    case "coschange": S.cosChange = t.dataset.dpk; return renderKeep();
+    case "cmopkg": S.cmoPkg = t.dataset.dpk; return renderKeep();
+    case "cmosel": (S.cmoSel ||= {})[t.dataset.dpk] = t.dataset.k; renderKeep(); return $(`#cmdnote-${t.dataset.dpk}`)?.focus({ preventScroll: true });
+    case "cmochange": S.cmoChange = t.dataset.dpk; return renderKeep();
     case "cmd": { const pkgId = t.dataset.cpkg, kind = t.dataset.kind, dec = t.dataset.cdec, note = ($(`#cmdnote-${pkgId}`)?.value || "").trim();
       try { await api(`/api/packages/${pkgId}/command`, { method: "POST", json: { kind, decision: dec, note } });
         toast(kind === "meeting" ? `Meeting decision recorded: ${MEET_LABEL[dec]}.` : `Report decision recorded: ${REP_LABEL[dec]}.`);
-        await loadOversight(); S._keepScroll = true; return render(); }
+        if (kind === "report") S.cmoPkg = pkgId; S.cosChange = null; S.cmoChange = null; await Promise.all([loadOversight(), loadPackages()]); S._keepScroll = true; return render(); }
       catch (err) { toast(err.message, true); return; } }
     case "draftreason": { const it = current(), f = it?.finding; if (!f) return;
       const d = (S.drafts[f.finding_id] ||= { decision: "confirmed", rationale: "", open: true });
@@ -2882,7 +2889,7 @@ function decisionsPanel(r) {
   const d = S.decisions;
   if (!d || d.run_id !== r.run_id) return "";
   if (!d.ai) return `<div class="card dec dec-none">${ic("info")}<div><b>No AI decisions in this read.</b><span>Fixed rules picked the same checks for every claim. Start a live read with Claude to watch AAVS plan, choose and decide.</span></div>
-      ${can("run_validation") && S.session.ai_reads !== false ? `<button class="btn live-btn" data-act="liveread"><i class="rec"></i>Live read with Claude</button>` : ""}</div>`;
+</div>`;
   const c = d.compare, ov = d.overruled;
   const tile = (n, t, sub) => `<div class="dec-t"><b>${n}</b><span>${t}</span>${sub ? `<em>${sub}</em>` : ""}</div>`;
   const statusChip = (st) => `<span class="badge s-${st}">${h(label(st))}</span>`;
@@ -3236,13 +3243,14 @@ function strength(it) {
   const types = [...new Set(ev.map((e) => e.check))], out = types.filter((t) => OUTSIDE.includes(t)), n = ev.length;
   if (["UNCHECKED", "NEEDS_CLARIFICATION"].includes(f.status) || !n) return { lvl: 0, t: "No evidence", why: "No record settles this claim." };
   const desc = `${plural(n, "record")} from ${plural(types.length, "source")}${out.length < types.length ? " (one is the asset's own earlier reporting)" : ""}`;
+  if (out.length >= 2 && f.status === "CORROBORATED") return { lvl: 3, t: "Strong", verified: true, why: `${desc}; ${out.length} independent outside sources confirm it.` };
   if (out.length >= 2) return { lvl: 3, t: "Strong", why: `${desc}; ${out.length} independent outside sources point the same way.` };
   if (out.length === 1 && (out[0] === "ci_surveillance" || ev.filter((e) => e.check === out[0]).length >= 2)) return { lvl: 2, t: "Moderate", why: `${desc}; one outside source, with direct or repeated records.` };
   if (out.length === 1) return { lvl: 1, t: "Limited", why: `${desc}; a single outside record.` };
   return { lvl: 1, t: "Limited", why: `${desc}; only the asset's own earlier words, which test consistency, not truth.` };
 }
 function meter(st, wide) {
-  return `<span class="meter m-${st.lvl}" title="${h(st.why)}"><span class="mb">${[1, 2, 3].map((i) => `<i class="${i <= st.lvl ? "on" : ""}"></i>`).join("")}</span><b>${h(st.t)}</b>${wide ? `<em>${h(st.why)}</em>` : ""}</span>`;
+  return `<span class="meter m-${st.lvl} ${st.verified ? "mv" : ""}" title="${h(st.why)}"><span class="mb">${[1, 2, 3].map((i) => `<i class="${i <= st.lvl ? "on" : ""}"></i>`).join("")}</span><b>${h(st.verified ? "Fully verified" : st.t)}</b>${wide ? `<em>${h(st.why)}</em>` : ""}</span>`;
 }
 // Why a claim matters to the Station, so the important ones rise to the top.
 function importance(it) {
@@ -3373,6 +3381,131 @@ function reportDecision(d, tag, tone) {
     ${dec ? `<span class="md-last">${ic("check")} <b>${h(dec.label)}</b>${dec.note ? `<em class="md-q">“${h(dec.note)}”</em>` : ""}</span>` : `<input id="cmdnote-${h(d.package_id)}" class="md-note sm" placeholder="Caveat for customers (optional)">
     <span class="md-btns">${b("disseminate", "primary")}${b("disseminate_caveat", "")}${b("hold", "")}</span>`}</div>`;
 }
+// ------------------------------------------------------------------ v12: decision desks (Chief of Station: the next meeting; CMO: the report)
+// One asset or report at a time: what validation found on the left, the decision on the right, and what happens next once it is made.
+const dkName = (a) => BRIEF_ASSETS[a]?.name || srcName(a);
+const d2s = (x) => fmtDate(x).replace(/ 2026$/, "");
+const firstSent = (t) => { const m = String(t || "").match(/^(.{20,260}?[.!?])(\s|$)/); return m ? m[1] : String(t || "").slice(0, 240); };
+function deskRulings(rs, max = 4) {
+  if (!rs.length) return "";
+  const order = { confirmed: 0, further_validation: 1, dismissed: 2 }, sorted = rs.slice().sort((a, b) => (order[a.decision] ?? 9) - (order[b.decision] ?? 9));
+  const li = (r) => `<li class="dk-r d-${r.decision}"><span class="pill ${r.decision}">${h(rulingLabel(r.decision, r.status))}</span><div><b>“${h(r.claim_text)}”</b><p><em class="pk-rl">Reason</em>${h(firstSent(r.rationale))}</p></div></li>`;
+  return `<ul class="dk-rl">${sorted.slice(0, max).map(li).join("")}</ul>${sorted.length > max ? `<details class="dk-more"><summary>${plural(sorted.length - max, "more ruling")}</summary><ul class="dk-rl">${sorted.slice(max).map(li).join("")}</ul></details>` : ""}`;
+}
+function deskCounts(rs) {
+  const c = {}; rs.forEach((r) => (c[r.decision] = (c[r.decision] || 0) + 1));
+  return [["confirmed", "doesn't hold up"], ["further_validation", "can't tell yet"], ["dismissed", "holds up"]].filter(([k]) => c[k]).map(([k, t]) => `<span class="dk-c d-${k}"><b>${c[k]}</b>${t}</span>`).join("");
+}
+function deskStages(stages) {
+  return `<ol class="dk-stg">${stages.map(([t, sub, st]) => `<li class="${st}"><i>${st === "done" ? ic("check") : st === "now" ? ic("right") : ""}</i><div><b>${t}</b><span>${sub}</span></div></li>`).join("")}</ol>`;
+}
+function deskOptions(opts, sel, act, attrs) {
+  return `<div class="dk-opts" role="radiogroup">${opts.map((o) => `<button class="dk-o ${sel === o.k ? "on" : ""} ${o.lock ? "locked" : ""}" role="radio" aria-checked="${sel === o.k}" data-act="${act}" data-k="${o.k}" ${attrs} ${o.lock ? "disabled" : ""}>
+      <span class="dk-radio"></span><span class="dk-ot"><b>${h(o.t)}${o.sug ? `<em class="dk-sug">Suggested</em>` : ""}</b><span>${o.lock ? `${ic("lock")} ${h(o.lock)}` : h(o.d)}</span></span></button>`).join("")}</div>`;
+}
+// --- Chief of Station
+function cosSuggest(m, rs, hold, why) {
+  const bad = rs.filter((r) => r.decision === "confirmed").length;
+  if (hold) return ["postpone", `Postpone the ${d2s(m.date)} meeting: ${why}. Re-plan it once validation is complete${bad ? ` and the case officer has re-debriefed the asset on the ${bad} claims that don't hold up` : ""}.`];
+  if (bad >= 2) return ["go_conditions", `Meet with extra countersurveillance on the route. Before any new tasking, the case officer re-debriefs the asset on the ${bad} claims that don't hold up.`];
+  return ["go", "Validation is complete and the asset's account holds up against the Station's records."];
+}
+function chiefDesk() {
+  const today = new Date().toISOString().slice(0, 10);
+  const ms = (S.nextMeetings || []).filter((m) => m.date && m.date >= today).sort((a, b) => String(b.from_meeting).localeCompare(String(a.from_meeting)));
+  if (!ms.length) return `<div class="card dk"><p class="hint">No meetings are scheduled.</p></div>`;
+  const m = ms.find((x) => x.asset_id === S.cosAid) || ms[0];
+  const tabs = ms.length > 1 ? `<div class="dk-tabs">${ms.map((x) => { const hx = !x.read || x.open_flags || x.awaiting_second_review || x.returned_by_chief;
+      return `<button class="dk-tab ${x === m ? "on" : ""}" data-act="cosaid" data-aid="${h(x.asset_id)}">${portrait(x.asset_id, 30)}<span><b>${h(dkName(x.asset_id))}</b><em>${x.decision ? `Decided: ${h(x.decision.label)}` : hx ? "On hold" : "Ready to decide"} · meets ${h(d2s(x.date))}</em></span></button>`; }).join("")}</div>` : "";
+  const hold = !m.read || m.open_flags || m.awaiting_second_review || m.returned_by_chief;
+  const where = (m.packages_open || []).map(d2s).join(" and ");
+  const why = !m.read ? "AAVS has not read the last meeting's packet yet" : [m.open_flags && `${plural(m.open_flags, "flag")} still to be ruled${where ? ` on the ${where} meeting${(m.packages_open || []).length > 1 ? "s" : ""}` : ""}`,
+    (m.awaiting_second_review || m.returned_by_chief) && `${plural((m.awaiting_second_review || 0) + (m.returned_by_chief || 0), "dismissal")} awaiting your second review`].filter(Boolean).join(" and ");
+  const rs = (S.released || []).filter((r) => r.package_id === m.package_id), lastOpen = (m.packages_open || []).includes(m.from_meeting);
+  const [sk, stext] = cosSuggest(m, rs, hold, why), d = m.decision, changing = S.cosChange === m.package_id;
+  const sel = (S.cosSel || {})[m.package_id];
+  const when = `${fmtDate(m.date)}${m.site ? " · " + h(m.site) : ""}${m.time ? " · " + h(m.time.slice(0, 2) + ":" + m.time.slice(2)) : ""}`;
+  const stages = deskStages([
+    ["Validation", lastOpen ? `the ${d2s(m.from_meeting)} packet is being ruled on` : `${d2s(m.from_meeting)} rulings released${hold ? " · older flags open" : ""}`, lastOpen ? "now" : "done"],
+    ["You: the next meeting", d ? `decided: ${d.label}` : `${d2s(m.date)} with ${dkName(m.asset_id)}`, d ? "done" : lastOpen ? "" : "now"],
+    ["CMO: the report", `decides whether the ${d2s(m.from_meeting)} report goes out`, d ? "now" : ""]]);
+  const left = `<section class="dk-l"><h4>What validation found <span>${h(d2s(m.from_meeting))} meeting · released to you</span></h4>
+      ${rs.length ? `<div class="dk-cs">${deskCounts(rs)}</div>${deskRulings(rs)}` : `<p class="dk-empty">${ic("clock")} ${lastOpen ? "The validation officer is still ruling on this packet. Their rulings appear here when they send them." : "No rulings on this meeting were released to you."}</p>`}
+</section>`;
+  const gate = hold ? `<div class="dk-hold">${ic("lock")}<div><b>Why Go is locked</b><span>${h(why[0].toUpperCase() + why.slice(1))}. The Station's rule (PRD 3.1): no meeting goes ahead while any of the asset's reporting is unvalidated.</span></div></div>` : `<div class="dk-ok">${ic("check")}<div><b>Validation complete</b><span>Every flag on every meeting is ruled. The decision is yours.</span></div></div>`;
+  let right;
+  if (d && !changing) right = `<section class="dk-r-col"><h4>Your decision</h4>
+      <div class="dk-done"><span class="dk-dl">${ic("check")} ${h(d.label)}</span>${d.note ? `<p>“${h(d.note)}”</p>` : ""}<span class="faint">${h(fmtDate(d.decided_at))} · logged in the audit trail</span></div>
+      <div class="dk-next"><b>What happens next</b><span>The case officer sees your decision and plans the meeting accordingly. The report from the ${h(d2s(m.from_meeting))} meeting now goes to the CMO, who decides whether it reaches customers.</span>
+        <button class="btn primary" data-act="switchto" data-u="u.cmo">Continue as the CMO ${ic("right")}</button></div>
+      <button class="linkbtn" data-act="coschange" data-dpk="${h(m.package_id)}">Change this decision</button></section>`;
+  else {
+    const lk = hold ? "Locked until validation is complete" : "";
+    const opts = [{ k: "go", t: "Go", d: `Meet as planned: ${d2s(m.date)}.`, lock: lk }, { k: "go_conditions", t: "Go with conditions", d: "Meet, with precautions you set: a new site, extra countersurveillance, a re-debrief.", lock: lk },
+      { k: "postpone", t: "Postpone", d: "Delay the meeting until validation is finished or the concerns are answered." }, { k: "stand_down", t: "Stand down", d: "Stop meeting this asset for now." }].map((o) => ({ ...o, sug: o.k === sk }));
+    right = `<section class="dk-r-col"><h4>Your decision <span>the ${h(d2s(m.date))} meeting</span></h4>
+      ${gate}
+      ${deskOptions(opts, sel, "cossel", `data-dpk="${h(m.package_id)}"`)}
+      ${sel ? `<label class="dk-lbl" for="cmdnote-${h(m.package_id)}">${sel === "go" ? "Note (optional)" : "Your reason (the case officer sees it)"}</label>
+        <textarea id="cmdnote-${h(m.package_id)}" class="dk-note" rows="4">${sel === sk ? h(stext) : ""}</textarea>
+        <button class="btn primary lg" data-act="cmd" data-kind="meeting" data-cpkg="${h(m.package_id)}" data-cdec="${sel}">Record decision: ${h(MEET_LABEL[sel])}</button>`
+        : `<p class="dk-hint">Pick one. The suggestion follows the Station's rules and the rulings on the left; the decision is yours.</p>`}</section>`;
+  }
+  return `<div class="card dk"><div class="dk-h"><div><span class="dk-k">Your decision · the next meeting</span><h3>${h(dkName(m.asset_id))} · ${when}</h3></div>${countdown(meetingAt(m), hold ? null : "ok")}</div>
+    ${tabs}${stages}<div class="dk-b">${left}${right}</div>${validationTrack(m, hold)}</div>`;
+}
+// --- CMO
+function cmoSuggest(d, rs) {
+  const bad = rs.filter((r) => r.decision === "confirmed").length, unsure = rs.filter((r) => r.decision === "further_validation").length;
+  if (d.state !== "complete") return ["hold", "Hold until the validation officer has ruled on every flag in this meeting's reporting."];
+  if (bad || unsure) return ["disseminate_caveat", `Source reliability under review: ${[bad && `${bad} claim${bad > 1 ? "s" : ""} from this meeting do${bad > 1 ? "" : "es"} not hold up against Station records`, unsure && `${unsure} could not yet be confirmed`].filter(Boolean).join(" and ")}. Treat this reporting as unconfirmed until it is corroborated.`];
+  return ["disseminate", "Validated: the claims in this report hold up against the Station's records."];
+}
+function cmoDesk() {
+  const ds = (S.dissem || []).slice().sort((a, b) => (!!a.decision - !!b.decision) || String(b.meeting_date).localeCompare(String(a.meeting_date)));
+  if (!ds.length) return `<div class="card dk"><p class="hint">No reports yet.</p></div>`;
+  const todo = ds.filter((x) => !x.decision), done = ds.filter((x) => x.decision);
+  const d = ds.find((x) => x.package_id === S.cmoPkg) || todo.find((x) => x.state === "complete") || todo[0] || done[0];
+  const lblS = { not_read: "not validated yet", under_review: "validation in progress", complete: "validated" };
+  const tabs = `<div class="dk-tabs">${todo.map((x) => `<button class="dk-tab ${x === d ? "on" : ""}" data-act="cmopkg" data-dpk="${h(x.package_id)}">${assetBadge(x.asset_id, 28)}<span><b>${h(dkName(x.asset_id))} · ${h(d2s(x.meeting_date))}</b><em>${h(lblS[x.state])}</em></span></button>`).join("")}
+    ${done.length ? `<button class="dk-tab ${done.includes(d) ? "on" : ""}" data-act="cmopkg" data-dpk="${h(done[0].package_id)}"><span><b>Decided · ${done.length}</b><em>earlier reports</em></span></button>` : ""}</div>`;
+  const rs = (S.released || []).filter((r) => r.package_id === d.package_id), cos = (S.packages || []).find((p) => p.package_id === d.package_id)?.route?.meeting;
+  const [sk, stext] = cmoSuggest(d, rs), dec = d.decision, changing = S.cmoChange === d.package_id, sel = (S.cmoSel || {})[d.package_id];
+  const stages = deskStages([["Validation", d.state === "complete" ? "every flag ruled" : lblS[d.state], d.state === "complete" ? "done" : "now"],
+    ["Chief of Station", cos ? `next meeting: ${cos.label}` : "decides the next meeting", cos ? "done" : ""],
+    ["You: the report", dec ? `decided: ${dec.label}` : "disseminate, with a caveat, or hold", dec ? "done" : d.state === "complete" ? "now" : ""]]);
+  const left = `<section class="dk-l"><h4>What the station ruled <span>${h(d.firs.join(", "))} · released to you</span></h4>
+      ${rs.length ? `<div class="dk-cs">${deskCounts(rs)}</div>${deskRulings(rs)}` : `<p class="dk-empty">${ic("clock")} ${d.state === "complete" ? "No rulings on this report were released to you: nothing in it was flagged." : "The validation officer is still ruling. Nothing goes to customers before validation (PRD 3.1)."}</p>`}
+      ${cos ? `<div class="dk-ok">${ic("shield")}<div><b>Chief of Station: ${h(cos.label)}</b><span>The decision on the next meeting with this asset.</span></div></div>` : ""}</section>`;
+  let right;
+  if (dec && !changing) right = `<section class="dk-r-col"><h4>Your decision</h4>
+      <div class="dk-done"><span class="dk-dl">${ic("check")} ${h(dec.label)}</span>${dec.note ? `<p>“${h(dec.note)}”</p>` : ""}<span class="faint">${h(fmtDate(dec.decided_at))} · logged in the audit trail</span></div>
+      <div class="dk-next fin"><b>The report's path is complete</b><span>Filed by the case officer, checked by AAVS, ruled on by the validation officer, the next meeting decided by the Chief, and the report decided by you. Every step is in the audit log.</span>
+        <button class="btn" data-view="audit">${ic("checklist")} See it in the audit log</button></div>
+      <button class="linkbtn" data-act="cmochange" data-dpk="${h(d.package_id)}">Change this decision</button></section>`;
+  else {
+    const lk = d.state !== "complete" ? "Locked until validation is complete" : "";
+    const opts = [{ k: "disseminate", t: "Disseminate", d: "Send the report to customers as written.", lock: lk }, { k: "disseminate_caveat", t: "Disseminate with a caveat", d: "Send it, with a note customers see about how far to trust it.", lock: lk },
+      { k: "hold", t: "Hold", d: "Keep it back until the concerns are resolved." }].map((o) => ({ ...o, sug: o.k === sk }));
+    right = `<section class="dk-r-col"><h4>Your decision <span>the ${h(d2s(d.meeting_date))} report</span></h4>
+      ${deskOptions(opts, sel, "cmosel", `data-dpk="${h(d.package_id)}"`)}
+      ${sel ? `<label class="dk-lbl" for="cmdnote-${h(d.package_id)}">${sel === "disseminate_caveat" ? "The caveat customers will see" : "Note (optional)"}</label>
+        <textarea id="cmdnote-${h(d.package_id)}" class="dk-note" rows="4">${sel === sk ? h(stext) : ""}</textarea>
+        <button class="btn primary lg" data-act="cmd" data-kind="report" data-cpkg="${h(d.package_id)}" data-cdec="${sel}">Record decision: ${h(REP_LABEL[sel])}</button>`
+        : `<p class="dk-hint">Pick one. The suggestion follows the station's rulings on the left; the decision is yours.</p>`}</section>`;
+  }
+  return `<div class="card dk"><div class="dk-h"><div><span class="dk-k">Your decision · the intelligence report</span><h3>${h(dkName(d.asset_id))} · meeting ${h(fmtDate(d.meeting_date))}</h3></div></div>
+    ${tabs}${stages}<div class="dk-b">${left}${right}</div></div>`;
+}
+function renderKeep() {
+  const els = [document.scrollingElement, $("#stage"), $(".stage"), $("main")].filter(Boolean), tops = els.map((e) => e.scrollTop);
+  renderMain(); els.forEach((e, i) => { e.scrollTop = tops[i]; });
+}
+async function switchTo(uid) {
+  try { await api("/api/session", { method: "DELETE" }).catch(() => {}); await api("/api/session", { method: "POST", json: { user_id: uid, passphrase: "" } }); } catch (e) { return toast(e.message, true); }
+  await signIn(uid); window.scrollTo(0, 0); $(".stage")?.scrollTo?.(0, 0);
+}
+
 // ------------------------------------------------------------------ v2: draft a ruling reason from the records (the officer edits it)
 function draftReason(it, decision) {
   const f = it.finding || {}, seen = new Set();
@@ -3892,7 +4025,7 @@ function pkRow(it, n) {
     : `<span class="pk-sug">AAVS suggests<br><b class="r-${recOf(it).dec}">${h(rulingLabel(recOf(it).dec, f.status, kind))}</b></span>`;
   return `<tr class="pk-row s-${f.status} ${flag && !d ? "todo" : ""} ${S.dw === it.claim.claim_id ? "on" : ""}" data-act="dwopen" data-cid="${cid}">
     <td class="pk-n">${n}</td>
-    <td class="pk-f"><span class="badge s-${f.status}">${h(resultShort(it))}</span><b>${h(it.claim.text)}</b><span class="pk-found">${h(keyFinding(it))}</span></td>
+    <td class="pk-f"><span class="badge s-${f.status}">${h(resultShort(it))}</span><b>${h(it.claim.text)}</b><span class="pk-found"><em class="pk-rl">Reason</em>${h(keyFinding(it))}</span></td>
     <td class="pk-s">${checkedTags(it)}</td>
     <td class="pk-t">${trustCell(it)}</td>
     ${flag ? `<td class="pk-r">${rule}<button class="btn sm ${d ? "ghost" : "primary"}" data-act="dwopen" data-cid="${cid}">${d ? "View" : "Review"}</button></td>` : `<td class="pk-r"><button class="btn sm ghost" data-act="dwopen" data-cid="${cid}">View</button></td>`}</tr>`;
@@ -3925,9 +4058,9 @@ function pkRelease() {
   if (!flags.length) return "";
   if (open) return `<div class="card pk-rel wait"><span class="pk-rn">3</span><div><b>Send your rulings</b><span>Rule on ${plural(open, "more flag")} first. ${ruled.length ? `${ruled.length} of ${flags.length} done.` : ""}</span></div></div>`;
   if (unsent.length) return `<div class="card pk-rel go"><span class="pk-rn">3</span><div><b>Every flag has a ruling. Send them on.</b>
-      <span>Settled rulings go to the <b>case officer</b> and the <b>CMO</b>; “can't tell yet” goes to the <b>CMO</b> and the <b>Chief</b> only. They see your ruling and reason, never the records.</span></div>
+      <span>Settled rulings go to the <b>case officer</b>, the <b>Chief</b> and the <b>CMO</b>; “can't tell yet” goes to the <b>CMO</b> and the <b>Chief</b> only. They see your ruling and reason, never the records.</span></div>
       <div class="pk-ra"><button class="btn primary lg" data-act="relall">${ic("check")} Send ${plural(unsent.length, "ruling")}</button><button class="linkbtn" data-act="relpick">Choose recipients for each</button></div></div>`;
-  return `<div class="card pk-rel done"><span class="pk-rn">${ic("check")}</span><div><b>Rulings sent.</b><span>Next on the pathway: the Chief of Station decides the next meeting and the CMO decides the report.</span></div><button class="linkbtn" data-act="relpick">Change recipients</button></div>`;
+  return `<div class="card pk-rel done"><span class="pk-rn">${ic("check")}</span><div><b>Rulings sent.</b><span>Next on the pathway: the Chief of Station decides the next meeting and the CMO decides the report.</span></div><div class="pk-ra"><button class="btn primary" data-act="switchto" data-u="u.cos">Continue as the Chief of Station ${ic("right")}</button><button class="linkbtn" data-act="relpick">Change recipients</button></div></div>`;
 }
 function packetPage(p, r) {
   const its = items(), order = pkOrder(), flags = order.filter(isFlag), ok = order.filter((i) => !isFlag(i) && i.finding?.status === "CORROBORATED"), un = order.filter((i) => !flags.includes(i) && !ok.includes(i));
@@ -3990,7 +4123,7 @@ function dwPanel(it) {
 }
 const kind0 = (it) => (flagKind(it) === "public" ? "Already public before the asset reported it. " : "") + keyFinding(it);
 async function releaseDefaults() {
-  const rec = (d) => d.decision === "further_validation" ? ["cmo", "chief_of_station"] : ["case_officer", "cmo"];
+  const rec = (d) => d.decision === "further_validation" ? ["cmo", "chief_of_station"] : ["case_officer", "cmo", "chief_of_station"];
   items().filter(lastRuling).forEach((it) => { const d = lastRuling(it); if (!d.release_to.length) S.relDraft[it.finding.finding_id] = rec(d).filter((r) => (S.session.releasable_roles || []).includes(r)); });
   return saveRelease();
 }
@@ -4033,7 +4166,7 @@ function nextStep() {
     const pnd = pend.find((x) => x.asset_id === a); if (pnd) return card(`Waiting for the case officer: ${h(pnd.cryptonym)}`, `The ${h(fmtDate(pnd.meeting_date))} meeting hasn't been filed yet. After it is checked and ruled on, you decide ${what}.`);
     const p = latestPkg(a); if (!p) continue;
     if (p.route?.validated && !p.route?.[kind]) return card(`Decide ${what}: ${nm(p)}`, kind === "meeting" ? "Validation is finished. Choose Go, Go with conditions, Postpone or Stand down below, with a reason." : "Validation is finished. Choose Disseminate, Disseminate with a caveat, or Hold below.",
-      `<button class="btn primary lg" data-act="scrollto" data-sel="${kind === "meeting" ? ".card.mdec" : ".card.dissem"}">Decide ${ic("down")}</button>`, "go");
+      `<button class="btn primary lg" data-act="scrollto" data-sel=".card.dk">Decide ${ic("down")}</button>`, "go");
     if (!p.route?.validated) return card(`Waiting on validation: ${nm(p)}`, `The validation officer is still ruling on this packet. You decide ${what} once the rulings are in${kind === "meeting" ? "; until then Go stays locked" : ""}.`);
   }
   return card("Nothing waiting on you", `Your ${kind === "meeting" ? "meeting" : "report"} decisions are up to date.`);
@@ -4147,9 +4280,10 @@ function checkedTags(it) {
 }
 function trustScale() {
   const bar = (l, d) => `<span class="evb ${d} l${l}"><span class="evb-bars">${[1, 2, 3].map((i) => `<i class="${i <= l ? "on" : ""}"></i>`).join("")}</span></span>`;
-  return `<div class="pk-scale"><b>Evidence strength</b><span class="ps-note">how much backs AAVS's finding: <i class="dot for"></i>green when the records support the claim, <i class="dot against"></i>red when they contradict it</span>
-    <span>${bar(3, "for")}<b>Strong</b><em>two or more independent sources agree</em></span><span>${bar(2, "for")}<b>Moderate</b><em>one direct source, repeated records, or the asset's own earlier words</em></span>
-    <span>${bar(1, "for")}<b>Limited</b><em>a single outside record: AAVS suggests "can't tell yet"</em></span><span>${bar(0, "none")}<b>Not verifiable yet</b><em>no record either way, never evidence against the claim</em></span></div>`;
+  return `<div class="pk-scale"><b>Evidence strength</b><span class="ps-note">how much evidence backs AAVS's finding, whichever way it points. The verdict badge says which way.</span>
+    <span class="lv">${bar(3, "for")}<b>Fully verified</b><em>supported by two or more independent outside sources</em></span>
+    <span class="l3">${bar(3, "for")}<b>Strong</b><em>two or more independent sources agree</em></span><span class="l2">${bar(2, "for")}<b>Moderate</b><em>one direct source, repeated records, or the asset's own earlier words</em></span>
+    <span class="l1">${bar(1, "for")}<b>Limited</b><em>a single outside record: AAVS suggests "can't tell yet"</em></span><span>${bar(0, "none")}<b>Not verifiable yet</b><em>no record either way, never evidence against the claim</em></span></div>`;
 }
 function catFilter(its) {
   const k = S.catF || "", n = (c) => its.filter((i) => checkedTypes(i).includes(c)).length;
@@ -4166,7 +4300,7 @@ function evBadge(it, o = {}) {
   const st = strength(it), d = dirOf(it), cid = h(it.claim.claim_id);
   const why = o.why === false ? "" : `<button class="why-btn" data-act="whyopen" data-cid="${cid}" title="Why this rating: which records counted and how reliable each type is">Why?</button>`;
   if (d === "none") return `<span class="evb none"><span class="evb-bars"><i></i><i></i><i></i></span><span class="evb-t"><b>Not verifiable yet</b>${o.short ? "" : "<em>No record either way. Not evidence against the claim.</em>"}</span></span>`;
-  return `<span class="evb ${d} l${st.lvl}"><span class="evb-bars">${[1, 2, 3].map((i) => `<i class="${i <= st.lvl ? "on" : ""}"></i>`).join("")}</span><span class="evb-t"><b>${h(st.t)} evidence</b>${o.short ? "" : `<em>${d === "for" ? "supports the claim" : flagKind(it) === "public" ? "it was already public" : "against the claim"}</em>`}</span>${why}</span>`;
+  return `<span class="evb ${d} l${st.lvl} ${st.verified ? "lv" : ""}"><span class="evb-bars">${[1, 2, 3].map((i) => `<i class="${i <= st.lvl ? "on" : ""}"></i>`).join("")}</span><span class="evb-t"><b>${st.verified ? `${ic("check")} Fully verified` : `${h(st.t)} evidence`}</b>${o.short ? "" : `<em>${d === "for" ? "supports the claim" : flagKind(it) === "public" ? "it was already public" : "against the claim"}</em>`}</span>${why}</span>`;
 }
 // Why a rating: the records that counted, how far each type can be relied on, and the rule that set it.
 function whyBox(it) {
@@ -4356,7 +4490,7 @@ function assetStrip() {
         <span class="as-chips"><span class="chip ok">Active source</span>${B.recruited ? `<span class="chip">since ${h(B.recruited)}</span>` : ""}
           ${B.nextShort ? `<span class="chip ${st.hold ? "hold" : ""}">Next meeting ${h(B.nextShort)}${st.hold ? " · HOLD" : ""}</span>` : ""}${st.seesFlags && st.open ? `<span class="chip disc">${plural(st.open, "flag")} open</span>` : ""}</span></div></div>
       ${f.summary ? `<p class="as-sum">${h(f.summary)}</p>` : ""}
-      <dl class="as-facts">${assetFacts(a).map(([k, v]) => `<div><dt>${h(k)}</dt><dd>${h(v)}</dd></div>`).join("")}</dl>
+      ${assetFacts(a).length > 1 ? `<dl class="as-facts">${assetFacts(a).map(([k, v]) => `<div><dt>${h(k)}</dt><dd>${h(v)}</dd></div>`).join("")}</dl>` : ""}
       ${upTicker(a)}
       <div class="as-acts"><button class="btn sm" data-act="profile" data-aid="${h(a)}">${ic("user")} Full profile</button>
         ${canWatch() ? `<button class="btn sm" data-act="watch" data-aid="${h(a)}">${ic("pin")} Live watch</button>` : `<span class="as-lock">${ic("lock")} Location records stay with validation</span>`}</div></div>`; }).join("")}</div>`;
@@ -4843,10 +4977,10 @@ const GUIDE = [
       ['[data-act="saverelease"]', "Release the rulings. The recommended recipients are already ticked."]],
     say: "The rulings go to the case officer, who acts on them, and to the collection management officer, who decides whether the intelligence goes to customers." },
   { who: "u.cos", go: "home", title: "The Chief of Station decides", steps: [
-      [".card.mdec", "Decide each next meeting. Go stays locked while flags are open: postpone, or go with conditions."]],
+      [".card.dk", "The decision desk: what validation found on the left, the decision on the right. Go stays locked while flags are open, so AAVS suggests Postpone. Pick it, read the drafted reason, record it, then Continue as the CMO."]],
     say: "This is what the whole system feeds: should we meet this asset again, and how? The rule from the Khost attack is built in: no high-risk meeting on unresolved validation flags." },
   { who: "u.cmo", go: "home", title: "The CMO decides the reports", steps: [
-      [".card.dissem", "Disseminate, add a caveat, or hold each report. Nothing goes out before validation."]],
+      [".card.dk", "The report desk: the station's rulings on the left; Disseminate, with a caveat, or Hold on the right. With rulings that don't hold up, the caveat is suggested and drafted."]],
     say: "And the intelligence itself: nothing goes to customers until validation is done. One meeting in; a safer meeting decision and a cleaner report out." },
 ];
 // v2: seven beats after the story. The class demo runs on the backup state (17 Nov already filed and read, replayed in
@@ -4885,10 +5019,10 @@ const GUIDE_V2 = [
       ["#ag-q3", "Whose credentials: the officer who starts the read. The model identity is declared, and its reach is seven read-only sources."]],
     say: "Three questions every agent on a sensitive system has to answer. One: what does it decide? Only how to test a claim: which sources, which window, a proposed verdict. Two: what catches it when it is confidently wrong? Code refused every citation the checks did not return, and no flag stands without a person's written ruling. We also say what this does not catch: a wrong 'supported'. Three: whose credentials? It has none. A read borrows the access of the officer who starts it, read-only, and every query is in the audit log under that officer's name. Our demo runs through a personal Claude login, the same pattern as the WIRED story, so the screen says so, and it reaches only synthetic data." },
   { who: "u.cos", go: "home", title: "The Chief of Station decides", steps: [
-      [".card.mdec", "Decide each next meeting. Go stays locked while any of the asset's flags are open: postpone, or stand down."]],
+      [".card.dk", "The decision desk: what validation found on the left, the decision on the right. Go stays locked while any of the asset's flags are open, so AAVS suggests Postpone. Record it, then Continue as the CMO."]],
     say: "This is what the whole system feeds: should we meet this asset again? The rule from the Khost attack is built in: no high-risk meeting on unresolved validation flags. AMBERLINE's earlier package still has open flags, so that meeting stays on hold." },
   { who: "u.cmo", go: "home", title: "The CMO decides the reports", steps: [
-      [".card.dissem", "Disseminate, add a caveat, or hold each report. The station's rulings show on each one."]],
+      [".card.dk", "The report desk: the station's rulings on the left; Disseminate, with a caveat, or Hold on the right. With rulings that don't hold up, the caveat is suggested and drafted."]],
     say: "And the intelligence itself: nothing goes to customers until validation is done, and the CMO sees what the station ruled. One meeting in; a safer meeting decision and a cleaner report out." },
 ];
 const GUIDE_LIVE = {
