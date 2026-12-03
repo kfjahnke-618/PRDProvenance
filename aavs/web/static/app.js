@@ -1485,7 +1485,7 @@ const CHECK_ORDER = ["location_records", "transit_records", "ci_surveillance", "
 // ---- notifications: rulings released to you, messages from the other side, threads closed
 const seenKey = () => `aavs.seen.${meId()}`;
 // Before someone first opens the bell, anything older than a week counts as already read.
-const weekAgo = () => new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 19).replace("T", " ");
+const weekAgo = () => new Date(Date.now() - scenarioShiftMs() - 3 * 864e5).toISOString().slice(0, 19).replace("T", " ");
 const lastSeen = () => { try { return localStorage.getItem(seenKey()) || weekAgo(); } catch (_) { return weekAgo(); } };
 function notifications() {
   const me = meId(), out = [];
@@ -1523,7 +1523,7 @@ function markRead() { try { localStorage.setItem(seenKey(), new Date().toISOStri
 function coReportingPanel() {
   const ms = S.myReporting || [];
   if (!ms.length) return "";
-  const today = new Date().toISOString().slice(0, 10);
+  const today = scenarioToday();
   const pending = (m) => m.released_ids.filter((id) => { const t = threadFor("finding", id); return !t ? isNewRuling(id) : (t.status === "open" && t.waiting_on === "field"); }).length;
   const waitingYou = ms.reduce((a, m) => a + pending(m), 0) + (S.threads || []).filter((t) => t.subject_type === "package" && t.status === "open" && t.waiting_on === "field").length;
   const released = ms.reduce((a, m) => a + m.released_total, 0), withStation = ms.filter((m) => !m.released_total).length;
@@ -1862,6 +1862,23 @@ function replyPopup(t, m) {
 }
 // ------------------------------------------------------------------ PROTOTYPE: PRD workflow moments, metrics, legal alignment
 const DAY_MS = 864e5;
+// Scenario clock. The demo is set in November 2026; once its dates passed, "upcoming" meetings vanished (the Chief of
+// Station's desk said "No meetings are scheduled"). When the newest meeting on file is more than 14 days old (a finished
+// scenario such as the demo), "today" is the day after it, so the demo behaves as it did on presentation day. With current
+// data, today is the real date.
+function scenarioToday() {
+  const real = new Date().toISOString().slice(0, 10);
+  const dates = [...(S.packages || []).map((p) => p.meeting_date), ...(S.nextMeetings || []).map((m) => m.from_meeting)].filter(Boolean).sort();
+  if (!dates.length) return real;
+  const latest = Date.parse(dates[dates.length - 1]);
+  if (Date.parse(real) - latest <= 14 * DAY_MS) return real;        // current data: the real calendar
+  return new Date(latest + DAY_MS).toISOString().slice(0, 10);      // a finished scenario: the day after its newest meeting
+}
+// How far the scenario clock is behind the real one (0 for current data). Meeting times are shifted by it, so countdowns,
+// "new ruling" markers and the bell behave as they did on the scenario's day.
+function scenarioShiftMs() {
+  return Math.max(0, Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(scenarioToday()));
+}
 const utcMs = (ts) => Date.parse(String(ts).replace(" ", "T") + (String(ts).includes("Z") ? "" : "Z"));
 // PRD 3.1: read within one working day of filing, before the CMO disseminates.
 function dueChip(p) {
@@ -1879,7 +1896,7 @@ async function loadOversight() {
 }
 // PRD 3.1 moment (2), the Khost lesson: no high-risk next meeting is authorized on unruled flags.
 function nextMeetingsPanel() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = scenarioToday();
   const ms = (S.nextMeetings || []).filter((m) => !m.date || m.date >= today);
   if (!ms.length) return "";
   const rows = ms.map((m) => {
@@ -2881,7 +2898,7 @@ function modeToggles() {
     <button class="tgl ${foc ? "on" : ""}" data-act="focus" title="Briefing view: only what matters now, details folded away. Off: analyst view, everything open." aria-pressed="${foc}"><i></i><span>${foc ? "Briefing" : "Analyst"}</span></button></div>`;
 }
 const assetShort = (id) => (BRIEF_ASSETS[id]?.name || srcName(id) || id).replace("GS/", "");
-const meetingAt = (m) => { const t = (m.time || "1900").replace(/\D/g, "").padEnd(4, "0"); return Date.parse(`${m.date}T${t.slice(0, 2)}:${t.slice(2, 4)}:00+01:00`); };   // Prague local (CET)
+const meetingAt = (m) => { const t = (m.time || "1900").replace(/\D/g, "").padEnd(4, "0"); return Date.parse(`${m.date}T${t.slice(0, 2)}:${t.slice(2, 4)}:00+01:00`) + scenarioShiftMs(); };   // Prague local (CET)
 function cdText(ms) {
   if (ms <= 0) return "NOW";
   const d = Math.floor(ms / DAY_MS), hh = Math.floor(ms % DAY_MS / 36e5), mm = Math.floor(ms % 36e5 / 6e4), ss = Math.floor(ms % 6e4 / 1e3);
@@ -2905,7 +2922,7 @@ function deadlines() {
       hold: m.open_flags || m.awaiting_second_review || m.returned_by_chief }));
   else if (isField()) (S.myReporting || []).filter((r) => r.next?.date).slice(-1).forEach((r) => out.push({ at: meetingAt(r.next), t: assetShort(r.asset_id), act: `data-view="home"` }));
   else mine.forEach((a) => { const at = BRIEF_ASSETS[a].at;
-    if (at) out.push({ at: Date.parse(at), t: assetShort(a), act: `data-view="brief"` }); });
+    if (at) out.push({ at: Date.parse(at) + scenarioShiftMs(), t: assetShort(a), act: `data-view="brief"` }); });
   if (can("view_packet")) (S.packages || []).filter((p) => !p.latest && !p.running && p.uploaded_at)
     .forEach((p) => out.push({ at: utcMs(p.uploaded_at) + DAY_MS, t: `Read ${p.package_id}`, act: `data-pkg="${h(p.package_id)}" data-gostep="1"` }));
   return out.filter((d) => d.at > Date.now() - DAY_MS).sort((a, b) => a.at - b.at);
@@ -3374,13 +3391,13 @@ function assetFileCard(b) {
 }
 
 // A released ruling asks for the case officer's attention while it is new (released in the last 7 days).
-function isNewRuling(fid) { const r = (S.released || []).find((x) => x.finding_id === fid); return !!r && Date.now() - utcMs(r.decided_at) < 7 * DAY_MS; }
+function isNewRuling(fid) { const r = (S.released || []).find((x) => x.finding_id === fid); return !!r && Date.now() - scenarioShiftMs() - utcMs(r.decided_at) < 7 * DAY_MS; }
 const opsShort = (t) => (String(t).match(/flag|review|repl|waiting|released|hold|report/i) || [String(t).split(" ")[0]])[0].replace(/^repl$/i, "replies").replace(/^flag$/i, "flags").replace(/^hold$/i, "on hold").replace(/^report$/i, "reports");
 // ------------------------------------------------------------------ v2: the decisions the system feeds (Chief of Station, CMO)
 const MEET_LABEL = { go: "Go", go_conditions: "Go with conditions", postpone: "Postpone", stand_down: "Stand down" };
 const REP_LABEL = { disseminate: "Disseminate", disseminate_caveat: "Disseminate with a caveat", hold: "Hold" };
 function meetingDecisionPanel() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = scenarioToday();
   const ms = (S.nextMeetings || []).filter((m) => m.date && m.date >= today);
   if (!ms.length) return "";
   const rows = ms.map((m) => {
@@ -3467,7 +3484,7 @@ function cosSuggest(m, rs, hold, why) {
   return ["go", "Validation is complete and the asset's account holds up against the Station's records."];
 }
 function chiefDesk() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = scenarioToday();
   const ms = (S.nextMeetings || []).filter((m) => m.date && m.date >= today).sort((a, b) => String(b.from_meeting).localeCompare(String(a.from_meeting)));
   if (!ms.length) return `<div class="card dk"><p class="hint">No meetings are scheduled.</p></div>`;
   const m = ms.find((x) => x.asset_id === S.cosAid) || ms[0];
