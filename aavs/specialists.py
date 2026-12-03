@@ -216,14 +216,23 @@ class Specialist:
         audit.log(self.actor, "specialist_start", {"source": self.check_type, "claims": len(self.claims),
                                                    "required": len(self.required), "model": config.MODEL_SPECIALIST},
                   asset_id=self.asset["asset_id"], target=self.run_id)
-        try:
-            if self.claims:
-                if self.mode == "claude_code":
-                    self._run_claude_code()
-                else:
-                    self._run_api()
-        except Exception as e:  # noqa: BLE001 - one specialist failing must not stop the others
-            self.error = f"{type(e).__name__}: {e}"
+        for attempt in (1, 2):              # one fresh retry: most stalls are temporary (RT-25)
+            try:
+                if self.claims:
+                    if self.mode == "claude_code":
+                        self._run_claude_code()
+                    else:
+                        self._run_api()
+                self.error = None
+                break
+            except Exception as e:  # noqa: BLE001 - one specialist failing must not stop the others
+                self.error = f"{type(e).__name__}: {e}"
+                if attempt == 1 and self.pending():
+                    audit.log(self.actor, "specialist_retry", {"source": self.check_type, "error": self.error[:300],
+                                                               "assessed_so_far": len(self.assessments)},
+                              outcome="warning", asset_id=self.asset["asset_id"], target=self.run_id)
+                    continue
+                break
         self.seconds = round(time.time() - t0, 1)
         audit.log(self.actor, "specialist_done", {"source": self.check_type, "assessed": len(self.assessments),
                                                   "seconds": self.seconds, "error": self.error},

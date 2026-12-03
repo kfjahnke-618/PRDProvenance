@@ -242,3 +242,73 @@ def test_slow_specialist_is_stopped_and_its_claims_are_not_clean(monkeypatch):
     phone = next(i["finding"] for i in p["items"] if i["claim"]["filename"] == "ops_cable.txt" and i["claim"]["line_no"] == 13)
     assert phone["status"] == "DISCREPANCY"                        # code ran the required check; the tool's signal still flags it
     assert any("Location specialist did not finish" in n and "time limit" in n for n in phone["checks_not_completed"])
+
+
+def test_timed_out_agent_is_retried_once(monkeypatch):
+    """RT-25: a stall on the first attempt is retried with a fresh time limit; if the retry finishes, the read is complete."""
+    import time as _t
+    calls = {"Location": 0}
+
+    def script(kw):
+        name = kw["system"].split(" specialist")[0].rsplit("the ", 1)[1]
+        if name == "Location":
+            calls["Location"] += 1
+            if calls["Location"] == 1:
+                _t.sleep(0.4)                                      # first attempt stalls past the limit
+                return text_resp("still thinking")
+        return text_resp("Nothing to add.")
+
+    monkeypatch.setattr(config, "READ_MODE", "parallel")
+    monkeypatch.setattr(config, "SPECIALIST_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(llm, "create", FakeClaude(script))
+    run_id = run_validation(access.get_user("u.vo"), "PKG-2026-1013", mode="claude")
+    from aavs.audit import entries as _entries
+    acts = [e["action"] for e in _entries(100000) if e.get("target") == run_id]
+    assert "specialist_retry" in acts
+    assert load_packet(run_id)["run"]["incomplete_sources"] == []
+
+
+def test_incomplete_read_holds_the_meeting_and_the_report(monkeypatch):
+    """RT-25: if a source agent still does not finish, the read is INCOMPLETE. With every flag ruled, the Chief still cannot
+    choose Go and the CMO cannot disseminate until the read is run again; postponing is allowed. Enforced on the server."""
+    import time as _t
+    from aavs import command, review
+    from aavs.db import app_tx
+
+    def script(kw):
+        name = kw["system"].split(" specialist")[0].rsplit("the ", 1)[1]
+        if name == "Location":
+            _t.sleep(0.4)                                          # every attempt stalls
+            return text_resp("still thinking")
+        return text_resp("Nothing to add.")
+
+    monkeypatch.setattr(config, "READ_MODE", "parallel")
+    monkeypatch.setattr(config, "SPECIALIST_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(llm, "create", FakeClaude(script))
+    pkg = "PKG-2026-1013"
+    run_id = run_validation(access.get_user("u.vo"), pkg, mode="claude")
+    p = load_packet(run_id)
+    assert p["run"]["status"] == "complete" and p["run"]["incomplete_sources"] == ["location_records"]
+
+    vo = access.get_user("u.vo")
+    with app_tx() as c:                                           # the asset's other packages: read (rules-only) so they don't hold it
+        others = [r["package_id"] for r in c.execute("SELECT package_id FROM packages WHERE asset_id=(SELECT asset_id FROM packages "
+                                                      "WHERE package_id=?) AND package_id<>?", (pkg, pkg))]
+    other_runs = [run_validation(vo, o, mode="offline") for o in others]
+    with app_tx() as c:
+        flags = [r["finding_id"] for rid in [run_id] + other_runs
+                 for r in c.execute("SELECT finding_id FROM findings WHERE run_id=? AND is_flag=1", (rid,))]
+    words = ["phone", "route", "press", "staffing", "liaison", "timing", "access", "surveillance"]
+    for i, fid in enumerate(flags):                               # rule every flag, so only the incomplete read can hold
+        review.dispose(vo, fid, "confirmed", f"The {words[i % len(words)]} records contradict what the asset said in claim number {i + 1}.",
+                       ["case_officer", "cmo", "chief_of_station"])
+    with app_tx() as c:
+        st = command._open_state(c, pkg)
+    assert st["open_flags"] == 0 and st["incomplete"]
+
+    cos, cmo = access.get_user("u.cos"), access.get_user("u.cmo")
+    with pytest.raises(command.Refused, match="did not finish"):
+        command.decide(cos, "meeting", pkg, "go", "")
+    with pytest.raises(command.Refused, match="did not finish"):
+        command.decide(cmo, "report", pkg, "disseminate", "")
+    command.decide(cos, "meeting", pkg, "postpone", "Re-run the AAVS read first, the location check did not finish.")

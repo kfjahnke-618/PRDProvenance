@@ -8,6 +8,8 @@
 
 Append-only and audit-logged. These are human decisions; AAVS never makes them.
 """
+import json
+
 from . import access, audit
 from .db import app_tx
 
@@ -41,10 +43,25 @@ def latest(c, kind, package_id):
     return r
 
 
+def incomplete_sources(c, run_id):
+    """Sources whose specialist agent did not finish in a parallel read (timed out or failed, even after a retry).
+    Such a read is INCOMPLETE: it holds the next meeting and the report until it is run again (red team RT-25)."""
+    if not run_id:
+        return []
+    r = c.execute("SELECT detail FROM audit_log WHERE action='specialists_merged' AND target=? ORDER BY seq DESC LIMIT 1",
+                  (run_id,)).fetchone()
+    if not r:
+        return []
+    try:
+        return sorted((json.loads(r["detail"]).get("failed") or {}).keys())
+    except (ValueError, AttributeError):
+        return []
+
+
 def asset_open_state(c, asset_id):
     """Open validation work across ALL of an asset's packages (latest read of each): a meeting stays on HOLD while any
     earlier package still has an unruled flag or a dismissal awaiting second review, not only the newest one."""
-    tot = {"read": True, "open_flags": 0, "awaiting": 0, "returned": 0, "packages_open": []}
+    tot = {"read": True, "open_flags": 0, "awaiting": 0, "returned": 0, "packages_open": [], "incomplete": []}
     from .review import second_review_state
     for p in c.execute("SELECT package_id, meeting_date FROM packages WHERE asset_id=? ORDER BY meeting_date", (asset_id,)).fetchall():
         run = c.execute("SELECT run_id FROM runs WHERE package_id=? AND status='complete' ORDER BY started_at DESC, rowid DESC LIMIT 1",
@@ -61,6 +78,8 @@ def asset_open_state(c, asset_id):
             tot.setdefault("ruled", {}).setdefault(p["meeting_date"], {}).setdefault(d["decision"], 0)
             tot["ruled"][p["meeting_date"]][d["decision"]] += 1
         tot["open_flags"] += o
+        if incomplete_sources(c, run["run_id"]):
+            tot["incomplete"].append(p["meeting_date"])
         tot["awaiting"] += states.count("pending")
         tot["returned"] += states.count("returned")
         if o or states.count("pending") or states.count("returned"):
@@ -73,7 +92,8 @@ def _open_state(c, package_id):
     p = c.execute("SELECT asset_id FROM packages WHERE package_id=?", (package_id,)).fetchone()
     if p:
         t = asset_open_state(c, p["asset_id"])
-        return {"read": t["read"], "open_flags": t["open_flags"], "awaiting": t["awaiting"] + t["returned"]}
+        return {"read": t["read"], "open_flags": t["open_flags"], "awaiting": t["awaiting"] + t["returned"],
+                "incomplete": t["incomplete"]}
     return _package_state(c, package_id)
 
 
@@ -82,12 +102,13 @@ def _package_state(c, package_id):
     run = c.execute("SELECT run_id FROM runs WHERE package_id=? AND status='complete' ORDER BY started_at DESC, rowid DESC LIMIT 1",
                     (package_id,)).fetchone()
     if not run:
-        return {"read": False, "open_flags": 0, "awaiting": 0}
+        return {"read": False, "open_flags": 0, "awaiting": 0, "incomplete": []}
     from .review import second_review_state
     ids = [x["finding_id"] for x in c.execute("SELECT finding_id FROM findings WHERE run_id=? AND is_flag=1", (run["run_id"],))]
     open_flags = sum(1 for i in ids if not c.execute("SELECT 1 FROM dispositions WHERE finding_id=?", (i,)).fetchone())
     states = [second_review_state(c, i) for i in ids]
-    return {"read": True, "open_flags": open_flags, "awaiting": states.count("pending") + states.count("returned")}
+    return {"read": True, "open_flags": open_flags, "awaiting": states.count("pending") + states.count("returned"),
+            "incomplete": incomplete_sources(c, run["run_id"])}
 
 
 def decide(user, kind, package_id, decision, note):
@@ -104,8 +125,10 @@ def decide(user, kind, package_id, decision, note):
             if decision not in MEETING:
                 raise Refused(f"Decision must be one of {', '.join(MEETING)}")
             st = _open_state(c, package_id)
-            if decision in ("go", "go_conditions") and (not st["read"] or st["open_flags"] or st["awaiting"]):
+            if decision in ("go", "go_conditions") and (not st["read"] or st["open_flags"] or st["awaiting"] or st["incomplete"]):
                 raise Refused("The meeting stays on HOLD: " + ("AAVS has not read the last package." if not st["read"] else
+                              "the AAVS read of the " + ", ".join(st["incomplete"]) + " meeting did not finish; run it again."
+                              if st["incomplete"] else
                               f"{st['open_flags']} flag(s) unruled and {st['awaiting']} dismissal(s) awaiting second review.")
                               + " Postpone or stand down instead, or wait for validation (PRD 3.1).")
             if decision != "go" and len(note.split()) < 4:
@@ -117,8 +140,9 @@ def decide(user, kind, package_id, decision, note):
             if decision not in REPORT:
                 raise Refused(f"Decision must be one of {', '.join(REPORT)}")
             st = _package_state(c, package_id)
-            if decision != "hold" and (not st["read"] or st["open_flags"]):
-                raise Refused("This report cannot go out yet: validation is not finished (PRD 3.1). Hold it for now.")
+            if decision != "hold" and (not st["read"] or st["open_flags"] or st["incomplete"]):
+                raise Refused("This report cannot go out yet: validation is not finished (PRD 3.1)"
+                              + (" and the AAVS read did not finish; run it again" if st["incomplete"] else "") + ". Hold it for now.")
             if decision == "disseminate_caveat" and len(note.split()) < 4:
                 raise Refused("Write the caveat customers will see.")
         else:

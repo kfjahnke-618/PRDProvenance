@@ -712,6 +712,7 @@ function stepRead(p) {
   return `<div class="col-wrap">
     <div class="lead"><h2>${flags ? `AAVS raised ${plural(flags, "flag")} for your review` : "AAVS raised no flags"}</h2>
       <p>It extracted ${plural(its.length, "claim")} and ran ${plural(checks, "check")} in ${dur(r.duration_s)} (${h(modeLabel(r.mode))}). It compiles evidence and does not rate the asset. Every ruling is yours.</p></div>
+    ${incBanner(r)}
     ${scanReplayBar(r)}
     ${briefing() && !S.replay ? glanceCard(r) : ""}
     ${briefing() ? `<details class="more-fold" ${S.openDetails ? "open" : ""}><summary>${ic("down")} Show details: the big picture, every finding, and exactly how AAVS worked</summary>` : ""}
@@ -1876,6 +1877,9 @@ function scenarioToday() {
 }
 // How far the scenario clock is behind the real one (0 for current data). Meeting times are shifted by it, so countdowns,
 // "new ruling" markers and the bell behave as they did on the scenario's day.
+// A parallel read in which a source agent did not finish (even after a retry) is incomplete: it holds the meeting (RT-25).
+const incOf = (m) => (m.incomplete || []).length;
+const incWhy = (m) => `the AAVS read of the ${(m.incomplete || []).map(d2s).join(" and ")} meeting did not finish (a source agent ran out of time): run it again`;
 function scenarioShiftMs() {
   return Math.max(0, Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(scenarioToday()));
 }
@@ -1904,7 +1908,7 @@ function nextMeetingsPanel() {
     const days = m.date ? Math.round((Date.parse(m.date) - Date.parse(today)) / DAY_MS) : null;
     const waiting = (S.threads || []).filter((t) => t.asset_id === m.asset_id && t.status === "open" && t.waiting_on === "station").length;
     const items = [
-      { ok: m.read, t: "Last meeting read by AAVS", go: [m.package_id, 2] },
+      { ok: m.read && !incOf(m), t: incOf(m) ? "AAVS read did not finish: run it again" : "Last meeting read by AAVS", go: [m.package_id, 2] },
       { ok: m.read && !m.open_flags, t: m.open_flags ? `${plural(m.open_flags, "flag")} still to rule on` : "Every flag ruled", go: [m.package_id, 3] },
       { ok: m.read && (l.ruled || 0) <= (l.released || 0), t: (l.ruled || 0) > (l.released || 0) ? `${(l.ruled || 0) - (l.released || 0)} ruling(s) not yet released` : "Rulings released", go: [m.package_id, 4] },
       { ok: !waiting, t: waiting ? `${plural(waiting, "case officer reply", "case officer replies")} to answer` : "No case officer replies waiting", go: null },
@@ -2614,6 +2618,18 @@ function modeChip(m) {
   return isAI(m) ? `<span class="mode-chip ai" title="Read by AAVS using Claude">${ic("bolt")} AI read</span>`
     : `<span class="mode-chip rules" title="Rules-only backup read: no AI was used">Rules-only read</span>`;
 }
+// RT-25: a source agent did not finish (even after a retry). Its claims show "check incomplete", never clean, and the
+// next meeting and the report stay on hold until the read is run again.
+const SRC_LABEL = { location_records: "location", transit_records: "transit card", ci_surveillance: "countersurveillance",
+  imagery: "imagery", open_source: "press", prior_reporting: "prior reporting", cross_source: "other sources" };
+function incBanner(r) {
+  const inc = r.incomplete_sources || [];
+  if (!inc.length) return "";
+  return `<div class="dk-hold">${ic("lock")}<div><b>This read did not finish</b><span>The ${h(inc.map((k) => SRC_LABEL[k] || k).join(", "))} `
+    + `check${inc.length > 1 ? "s" : ""} ran out of time, even after a retry. Those claims show "check incomplete", never clean, and code `
+    + `ran the required checks itself, but a contradiction that needs reasoning may not be flagged. The next meeting and this report stay `
+    + `on hold until the read is run again${can("run_validation") ? " (\u201cRun again\u201d at the bottom of this page)" : ""}.</span></div></div>`;
+}
 function readStamp(r, nClaims, nChecks) {
   if (isAI(r.mode)) return `<div class="stamp ai">${ic("bolt")}<div><b>Read by AAVS using Claude</b>
       <span>${dur(r.duration_s)} · pulled out ${plural(nClaims, "claim")} · chose and ran ${plural(nChecks, "check")} · wrote a finding for every claim. The work log below shows each decision it made.</span></div></div>`;
@@ -2919,7 +2935,7 @@ function deadlines() {
   const out = [], mine = myComps();
   if (can("view_packet")) (S.nextMeetings || []).filter((m) => m.date && mine.includes(m.asset_id))
     .forEach((m) => out.push({ at: meetingAt(m), t: assetShort(m.asset_id), act: `data-pkg="${h(m.package_id)}" data-gostep="3"`,
-      hold: m.open_flags || m.awaiting_second_review || m.returned_by_chief }));
+      hold: m.open_flags || m.awaiting_second_review || m.returned_by_chief || incOf(m) }));
   else if (isField()) (S.myReporting || []).filter((r) => r.next?.date).slice(-1).forEach((r) => out.push({ at: meetingAt(r.next), t: assetShort(r.asset_id), act: `data-view="home"` }));
   else mine.forEach((a) => { const at = BRIEF_ASSETS[a].at;
     if (at) out.push({ at: Date.parse(at) + scenarioShiftMs(), t: assetShort(a), act: `data-view="brief"` }); });
@@ -3401,9 +3417,9 @@ function meetingDecisionPanel() {
   const ms = (S.nextMeetings || []).filter((m) => m.date && m.date >= today);
   if (!ms.length) return "";
   const rows = ms.map((m) => {
-    const hold = !m.read || m.open_flags || m.awaiting_second_review || m.returned_by_chief, d = m.decision;
+    const hold = !m.read || m.open_flags || m.awaiting_second_review || m.returned_by_chief || incOf(m), d = m.decision;
     const where = (m.packages_open || []).map((x) => fmtDate(x).replace(/ 2026$/, "")).join(" and ");
-    const why = !m.read ? "AAVS has not read the last package" : [m.open_flags && `${plural(m.open_flags, "flag")} not yet ruled${where ? ` (meetings of ${where})` : ""}`, (m.awaiting_second_review || m.returned_by_chief) && `${plural((m.awaiting_second_review || 0) + (m.returned_by_chief || 0), "dismissal")} awaiting your second review`].filter(Boolean).join(" · ");
+    const why = !m.read ? "AAVS has not read the last package" : [incOf(m) && incWhy(m), m.open_flags && `${plural(m.open_flags, "flag")} not yet ruled${where ? ` (meetings of ${where})` : ""}`, (m.awaiting_second_review || m.returned_by_chief) && `${plural((m.awaiting_second_review || 0) + (m.returned_by_chief || 0), "dismissal")} awaiting your second review`].filter(Boolean).join(" · ");
     const when = `${fmtDate(m.date)}${m.site ? " · " + h(m.site) : ""}${m.time ? " " + h(m.time.slice(0, 2) + ":" + m.time.slice(2)) : ""}`;
     const b = (k, cls, dis, tip) => `<button class="btn sm ${cls}" data-act="cmd" data-kind="meeting" data-cpkg="${h(m.package_id)}" data-cdec="${k}" ${dis ? "disabled" : ""} title="${h(tip)}">${MEET_LABEL[k]}</button>`;
     return `<div class="md-row ${hold ? "md-hold" : "md-ready"}">
@@ -3488,11 +3504,11 @@ function chiefDesk() {
   const ms = (S.nextMeetings || []).filter((m) => m.date && m.date >= today).sort((a, b) => String(b.from_meeting).localeCompare(String(a.from_meeting)));
   if (!ms.length) return `<div class="card dk"><p class="hint">No meetings are scheduled.</p></div>`;
   const m = ms.find((x) => x.asset_id === S.cosAid) || ms[0];
-  const tabs = ms.length > 1 ? `<div class="dk-tabs">${ms.map((x) => { const hx = !x.read || x.open_flags || x.awaiting_second_review || x.returned_by_chief;
+  const tabs = ms.length > 1 ? `<div class="dk-tabs">${ms.map((x) => { const hx = !x.read || x.open_flags || x.awaiting_second_review || x.returned_by_chief || incOf(x);
       return `<button class="dk-tab ${x === m ? "on" : ""}" data-act="cosaid" data-aid="${h(x.asset_id)}">${portrait(x.asset_id, 30)}<span><b>${h(dkName(x.asset_id))}</b><em>${x.decision ? `Decided: ${h(x.decision.label)}` : hx ? "On hold" : "Ready to decide"} · meets ${h(d2s(x.date))}</em></span></button>`; }).join("")}</div>` : "";
-  const hold = !m.read || m.open_flags || m.awaiting_second_review || m.returned_by_chief;
+  const hold = !m.read || m.open_flags || m.awaiting_second_review || m.returned_by_chief || incOf(m);
   const where = (m.packages_open || []).map(d2s).join(" and ");
-  const why = !m.read ? "AAVS has not read the last meeting's packet yet" : [m.open_flags && `${plural(m.open_flags, "flag")} still to be ruled${where ? ` on the ${where} meeting${(m.packages_open || []).length > 1 ? "s" : ""}` : ""}`,
+  const why = !m.read ? "AAVS has not read the last meeting's packet yet" : [incOf(m) && incWhy(m), m.open_flags && `${plural(m.open_flags, "flag")} still to be ruled${where ? ` on the ${where} meeting${(m.packages_open || []).length > 1 ? "s" : ""}` : ""}`,
     (m.awaiting_second_review || m.returned_by_chief) && `${plural((m.awaiting_second_review || 0) + (m.returned_by_chief || 0), "dismissal")} awaiting your second review`].filter(Boolean).join(" and ");
   const rs = (S.released || []).filter((r) => r.package_id === m.package_id), lastOpen = (m.packages_open || []).includes(m.from_meeting);
   const [sk, stext] = cosSuggest(m, rs, hold, why), d = m.decision, changing = S.cosChange === m.package_id;
