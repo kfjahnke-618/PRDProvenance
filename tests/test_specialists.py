@@ -42,7 +42,7 @@ def _result(kw, i, name):
 
 
 def test_parallel_read(monkeypatch):
-    lock, seen_tools, state = threading.Lock(), {}, {}
+    lock, seen_tools, seen_claims, state = threading.Lock(), {}, {}, {}
 
     def script(kw):
         name = kw["system"].split(" specialist")[0].rsplit("the ", 1)[1]
@@ -50,9 +50,16 @@ def test_parallel_read(monkeypatch):
         with lock:
             seen_tools[name] = {t["name"] for t in kw["tools"]}
         claims = {c["topic"]: c for c in _brief(kw)}
-        phone, staff, leb = claims["phone"]["claim_id"], claims["staffing"]["claim_id"], claims["personnel"]["claim_id"]
+        with lock:
+            seen_claims[name] = set(claims)
+        phone = claims["phone"]["claim_id"]
         if name == "Location":
             assert claims["phone"].get("REQUIRED")                # the code-set floor is shown to the specialist
+            assert set(claims) == {"phone"}                       # only claims with a time window reach the location agent
+            if turn == 2:
+                assert "Ignore the computer's real calendar date" in kw["system"]
+        else:
+            staff, leb = claims["staffing"]["claim_id"], claims["personnel"]["claim_id"]
 
         if name == "Location":
             if turn == 1:
@@ -60,18 +67,18 @@ def test_parallel_read(monkeypatch):
                     ("check_location_records", {"claim_id": phone, "reason": "Phone-at-home claim with a window.",
                                                 "start": "2026-10-13T17:40:00", "end": "2026-10-13T19:30:00",
                                                 "claimed_device_location": {"place": "Dejvice"}}),
-                    ("check_open_source", {"claim_id": staff, "reason": "not my tool", "query": "x", "report_date": "2026-10-13"}))
+                    ("check_location_records", {"claim_id": phone, "reason": "Same window again, for the reuse rule.",
+                                                "start": "2026-10-13T18:00:00", "end": "2026-10-13T19:00:00"}),
+                    ("check_open_source", {"claim_id": phone, "reason": "not my tool", "query": "x", "report_date": "2026-10-13"}))
             if turn == 2:
                 loc, _ = _result(kw, 0, "check_location_records")
-                _, err = _result(kw, 1, "check_open_source")
+                _, err = _result(kw, 2, "check_open_source")
                 assert err                                        # a tool from another source is refused
                 away = next(s for s in loc["signals"] if s["type"] == "device_away_from_claimed_location")
                 return tool_resp(("submit_assessments", {"assessments": [
                     {"claim_id": phone, "assessment": "CONFLICTS", "summary": "Pings place the phone away from Dejvice. A liar.",
                      "evidence": [{"result_id": loc["result_id"], "record_id": away["record_ids"][0], "excerpt": "ping"}],
-                     "alternative_explanations": ["Someone else carried the phone."]},
-                    {"claim_id": staff, "assessment": "NOT_RELEVANT", "summary": "Not a movement claim.", "evidence": []},
-                    {"claim_id": leb, "assessment": "NOT_RELEVANT", "summary": "Not a movement claim.", "evidence": []}]}))
+                     "alternative_explanations": ["Someone else carried the phone."]}]}))
             return text_resp("Done.")
         if name == "Press":
             raise llm.LLMError("Claude call timed out.")          # this specialist fails outright
@@ -80,6 +87,11 @@ def test_parallel_read(monkeypatch):
                 return tool_resp(("submit_assessments", {"assessments": [
                     {"claim_id": leb, "assessment": "SUPPORTS", "summary": "Liaison confirms.",
                      "evidence": [{"result_id": "R-fake", "record_id": "XS-9999", "excerpt": "x"}]}]}))
+            return text_resp("Done.")
+        if name == "Prior reporting":
+            if turn == 1:                                         # tension, not a conflict: shown, never a flag
+                return tool_resp(("submit_assessments", {"assessments": [
+                    {"claim_id": leb, "assessment": "WORTH_ASKING", "summary": "The asset never named Lebedev before.", "evidence": []}]}))
             return text_resp("Done.")
         with lock:
             state[name] = state.get(name, 0) + 1
@@ -115,7 +127,19 @@ def test_parallel_read(monkeypatch):
     assert leb["status"] == "UNCHECKED"
     assert any("discarded by code" in u for u in leb["uncertainties"])
 
+    assert any(u.startswith("Worth asking") for u in leb["uncertainties"])
+
     assert by_line[("ops_cable.txt", 16)]["status"] == "NEEDS_CLARIFICATION"
+
+    # Minimization: the second location query sat inside a window already pulled, so it is a reuse, not a collection act.
+    from aavs.audit import entries
+    mine = [e for e in entries(100000) if (e.get("target") or "").startswith(run_id)]
+    acts = [e["action"] for e in mine if e["action"].endswith("location_query")]
+    assert acts.count("collection:location_query") == 1 and acts.count("reuse:location_query") == 1
+
+    # The big picture is written after the read is marked complete (findings first), and is there by the end.
+    from aavs.synthesis import latest
+    assert latest(run_id) is not None
 
 
 class _Sp:
@@ -142,6 +166,17 @@ def test_merge_is_conservative(monkeypatch):
     out = specialists.merge("RUN", claim, {"transit_records": _Sp({"C1": sup}), "location_records": _Sp({}, error="boom")},
                             {}, {"location_records"})
     assert out["status"] == "UNCHECKED"
+
+    # Partial support is never corroboration; it is shown as an uncertainty.
+    part = dict(sup, assessment="SUPPORTS_PARTLY")
+    out = specialists.merge("RUN", claim, {"ci_surveillance": _Sp({"C1": part})}, {}, set())
+    assert out["status"] == "UNCHECKED" and any(u.startswith("Partly supported") for u in out["uncertainties"])
+    assert out["evidence"]
+
+    # "Worth asking" never raises a flag.
+    ask = {"claim_id": "C1", "assessment": "WORTH_ASKING", "summary": "Earlier he said otherwise.", "evidence": []}
+    out = specialists.merge("RUN", claim, {"prior_reporting": _Sp({"C1": ask})}, {}, set())
+    assert out["status"] == "UNCHECKED" and out["uncertainties"][0].startswith("Worth asking")
 
     # The asset's own earlier reporting never supports a claim.
     own = dict(sup, evidence=[{"result_id": "R1", "record_id": "TR-1", "excerpt": "x"}])

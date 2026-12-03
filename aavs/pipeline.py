@@ -81,12 +81,10 @@ def run_validation(user: dict, package_id: str, mode: str | None = None, run_id:
         for k in claims:
             finalize(run_id, k, proposals.get(k["claim_id"]), mode)
         timing["check_s"] = round(time.time() - t_chk, 1)
-        # v2: the big picture across claims. Stored separately; never changes a finding (see synthesis.py).
-        from .synthesis import build as build_picture
-        t_pic = time.time()
-        build_picture(run_id, user["user_id"], mode)
-        timing["picture_s"] = round(time.time() - t_pic, 1)
         status, err = "complete", None
+        # Parallel read: the findings are ready now. The officer can start; the big picture follows (it never changes a finding).
+        if read != "parallel":
+            _picture(run_id, user["user_id"], mode, timing)
     except llm.LLMError as e:
         status, err = "failed", str(e)
     except Exception as e:  # keep a record; a failed run never produces a clean packet
@@ -97,4 +95,16 @@ def run_validation(user: dict, package_id: str, mode: str | None = None, run_id:
                   (status, dur, err, run_id))
     audit.log(user["user_id"], "run_end", {"run_id": run_id, "status": status, "duration_s": dur, "error": err, "timing": timing},
               outcome="ok" if status == "complete" else "error", asset_id=pkg["asset_id"], target=package_id)
+    if status == "complete" and read == "parallel":
+        _picture(run_id, user["user_id"], mode, timing)
+        audit.log(user["user_id"], "picture_ready", {"run_id": run_id, "picture_s": timing["picture_s"],
+                                                     "total_s": round(time.time() - t0, 2)}, asset_id=pkg["asset_id"], target=package_id)
     return run_id
+
+
+def _picture(run_id, actor, mode, timing):
+    """v2: the big picture across claims. Stored separately; never changes a finding (see synthesis.py). Never raises."""
+    from .synthesis import build as build_picture
+    t = time.time()
+    build_picture(run_id, actor, mode)
+    timing["picture_s"] = round(time.time() - t, 1)

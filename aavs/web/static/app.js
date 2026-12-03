@@ -2088,6 +2088,7 @@ const CHECK_NAME = { prior_reporting: "the asset's prior reporting", cross_sourc
 function auditCat(a) {
   if (a.startsWith("denied")) return "denied";
   if (a.startsWith("collection:")) return "collection";
+  if (a.startsWith("reuse:")) return "check";
   if (a === "query:ci_surveillance") return "ci";
   if (a.startsWith("query:")) return "check";
   if (a === "release") return "release";
@@ -2113,6 +2114,7 @@ function auditSentence(r) {
   if (a === "network_analysis") return `${who} ran the station network view (${d.items} reporting items, ${pl(d.clusters ?? 0, "shared story", "shared stories")})`;
   if (a === "view_source_profile") return `${who} opened the source profile for ${asset || h(d.source || "")}`;
   if (a === "collection:location_query") return `${agent} pulled location records for ${asset} · ${claim}${recs}`;
+  if (a === "reuse:location_query") return `${agent} re-read location records this read had already pulled for ${asset} (no new collection act) · ${claim}${recs}`;
   if (a.startsWith("query:")) return `${agent} checked ${h(CHECK_NAME[a.slice(6)] || a.slice(6))} for ${asset} · ${claim}${recs}`;
   if (a === "upload_package") return `${who} uploaded ${pkg} for ${asset} (${plural((d.documents || []).length, "document")})`;
   if (a === "run_start") return `${who} started an AAVS read of ${pkg} (${h(d.mode || "")} mode)`;
@@ -2601,11 +2603,23 @@ function readStamp(r, nClaims, nChecks) {
   return `<div class="stamp rules">${ic("info")}<div><b>Rules-only read: no AI was used</b>
       <span>AAVS's backup mode for when Claude is unavailable: fixed rules, no reasoning, done in under a second.${can("run_validation") ? " Open “Run again” at the bottom of this page and pick Claude to watch AAVS plan, check and decide." : ""}</span></div></div>`;
 }
+// Parallel read: the findings are ready before the big picture, which is written a few seconds later. Fetch it when it lands.
+let picturePoll = null;
+function pollPicture(runId, tries = 24) {
+  clearTimeout(picturePoll);
+  picturePoll = setTimeout(async () => {
+    if (S.run?.run?.run_id !== runId) return;
+    let p = null;
+    try { p = await api(`/api/runs/${runId}/picture`); } catch (_) { p = null; }
+    if (p) { S.picture = p; render(); } else if (tries > 1) pollPicture(runId, tries - 1);
+  }, 5000);
+}
 async function loadTrace(runId) {
   if (!can("view_packet")) return;
   try { S.trace = await api(`/api/runs/${runId}/trace`); } catch (_) { S.trace = null; }
   if (S.trace?.status !== "running") try { S.decisions = await api(`/api/runs/${runId}/decisions`); } catch (_) { S.decisions = null; }
   if (S.trace?.status !== "running") try { S.picture = await api(`/api/runs/${runId}/picture`); } catch (_) { S.picture = null; }
+  if (S.trace?.status === "complete" && !S.picture) pollPicture(runId);
   try { S.sinceRead = await api(`/api/runs/${runId}/since-read`); } catch (_) { S.sinceRead = {}; }
 }
 const mmss = (t) => t == null ? "" : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;

@@ -794,7 +794,7 @@ def api_audit(user):
             run, claim = find_run[t]
             pkg = run_pkg.get(run)
         r["package_id"], r["claim_id"] = pkg, claim
-        r["is_agent"] = r["action"].startswith(("query:", "collection:")) or r["action"] in (
+        r["is_agent"] = r["action"].startswith(("query:", "collection:", "reuse:")) or r["action"] in (
             "planner_start", "claims_extracted", "run_end", "extraction_note", "specialist_start", "specialist_done",
             "specialists_merged")
     return jsonify(rows)
