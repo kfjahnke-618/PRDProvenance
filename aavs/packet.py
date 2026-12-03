@@ -240,4 +240,7 @@ def load_packet(run_id: str) -> dict:
     for i in items:
         s = i["finding"]["status"] if i["finding"] else "UNCHECKED"
         counts[s] = counts.get(s, 0) + 1
+    from .command import incomplete_sources
+    with app_tx() as c:
+        run["incomplete_sources"] = incomplete_sources(c, run_id) if run else []
     return {"classification": CLASSIFICATION, "run": run, "items": items, "counts": counts}

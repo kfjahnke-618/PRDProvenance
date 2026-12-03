@@ -95,13 +95,23 @@ def claude_extract(doc: dict, backend: str = "claude") -> list[dict]:
     prompt = (f"Document type: {doc['doc_type']}\nAsset: {doc['asset_id']}\n"
               f"Meeting / information date: {hdr.get('MEETING DATE') or hdr.get('DATE OF INFORMATION') or hdr.get('DATE')}\n\n"
               f"<document>\n{_numbered(doc)}\n</document>\n\nExtract the claims.")
-    if backend == "claude_code":
-        from .cc_backend import extract_json
-        data = extract_json(EXTRACTION_SYSTEM, prompt, EXTRACTION_SCHEMA)
-    else:
-        resp = llm.create(system=EXTRACTION_SYSTEM, messages=[{"role": "user", "content": prompt}],
-                          output_config={"format": {"type": "json_schema", "schema": EXTRACTION_SCHEMA}})
-        data = json.loads(llm.text_of(resp))
+    from . import config
+    # A hung call (blind test: one extraction took 14 minutes) is abandoned and retried.
+    for attempt in range(config.EXTRACT_RETRIES + 1):
+        try:
+            if backend == "claude_code":
+                from .cc_backend import extract_json
+                data = extract_json(EXTRACTION_SYSTEM, prompt, EXTRACTION_SCHEMA, model=config.MODEL_EXTRACT,
+                                    timeout=config.EXTRACT_TIMEOUT_S)
+            else:
+                resp = llm.create(system=EXTRACTION_SYSTEM, messages=[{"role": "user", "content": prompt}],
+                                  model=config.MODEL_EXTRACT, timeout=config.EXTRACT_TIMEOUT_S,
+                                  output_config={"format": {"type": "json_schema", "schema": EXTRACTION_SCHEMA}})
+                data = json.loads(llm.text_of(resp))
+            break
+        except llm.LLMError as e:
+            if "timed out" not in str(e) or attempt == config.EXTRACT_RETRIES:
+                raise
     out = []
     for c in data["claims"]:
         if c["speaker"] == "officer_observation":

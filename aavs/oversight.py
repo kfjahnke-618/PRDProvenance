@@ -106,7 +106,8 @@ def next_meetings(user):
         for m in latest.values():
             t = asset_open_state(c, m["asset_id"])
             m.update(open_flags=t["open_flags"], awaiting_second_review=t["awaiting"], returned_by_chief=t["returned"],
-                     read=m["read"] and t["read"], packages_open=t["packages_open"], ruled=t.get("ruled", {}))
+                     read=m["read"] and t["read"], packages_open=t["packages_open"], ruled=t.get("ruled", {}),
+                     incomplete=t["incomplete"])
     return sorted(latest.values(), key=lambda m: (m["date"] or "9999"))
 
 

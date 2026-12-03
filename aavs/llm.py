@@ -19,15 +19,18 @@ def client() -> anthropic.Anthropic:
 
 def create(**kwargs):
     """messages.create with server-side refusal fallbacks and a typed error chain."""
+    effort = kwargs.pop("effort", None) or config.EFFORT
     kwargs.setdefault("model", config.MODEL)
     kwargs.setdefault("max_tokens", 16000)
     kwargs.setdefault("output_config", {})
-    kwargs["output_config"].setdefault("effort", config.EFFORT)
+    kwargs["output_config"].setdefault("effort", effort)
+    timeout = kwargs.pop("timeout", None)       # per-call limit; our own retry loop handles a hung call
+    cl = client() if timeout is None else client().with_options(timeout=timeout, max_retries=0)
     try:
         if config.USE_FALLBACKS:
-            resp = client().beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kwargs)
+            resp = cl.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kwargs)
         else:
-            resp = client().messages.create(**kwargs)
+            resp = cl.messages.create(**kwargs)
     except anthropic.AuthenticationError as e:
         raise LLMError("Anthropic authentication failed - set ANTHROPIC_API_KEY.") from e
     except anthropic.BadRequestError as e:
@@ -36,6 +39,8 @@ def create(**kwargs):
         raise LLMError("Rate limited by the Anthropic API after retries.") from e
     except anthropic.APIStatusError as e:
         raise LLMError(f"Anthropic API error {e.status_code}: {e.message}") from e
+    except anthropic.APITimeoutError as e:
+        raise LLMError("Claude call timed out.") from e
     except anthropic.APIConnectionError as e:
         raise LLMError("Could not reach the Anthropic API.") from e
     if resp.stop_reason == "refusal":

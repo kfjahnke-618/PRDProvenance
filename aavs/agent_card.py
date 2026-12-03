@@ -103,7 +103,7 @@ def agent_card(user):
         signs = c.execute(f"SELECT cs.verdict, COUNT(*) n FROM countersigns cs JOIN findings f ON f.finding_id=cs.finding_id "
                           f"WHERE f.run_id IN ({a}) GROUP BY 1", ai_ids).fetchall()
         logged = c.execute(f"SELECT actor, action, COUNT(*) n FROM audit_log WHERE asset_id IN ({q}) "
-                           f"AND (action LIKE 'query:%' OR action LIKE 'collection:%') GROUP BY 1, 2", comps).fetchall()
+                           f"AND (action LIKE 'query:%' OR action LIKE 'collection:%' OR action LIKE 'reuse:%') GROUP BY 1, 2", comps).fetchall()
         denied = c.execute(f"SELECT COUNT(*) n FROM audit_log WHERE outcome='denied' AND (asset_id IN ({q}) OR asset_id IS NULL)", comps).fetchone()["n"]
         notes = c.execute(f"SELECT COUNT(*) n FROM audit_log WHERE action='extraction_note' AND asset_id IN ({q})", comps).fetchone()["n"]
         starts = c.execute(f"SELECT detail FROM audit_log WHERE action='read_started' AND asset_id IN ({q}) ORDER BY seq DESC LIMIT 1", comps).fetchone()

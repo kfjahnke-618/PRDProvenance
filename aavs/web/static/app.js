@@ -712,6 +712,7 @@ function stepRead(p) {
   return `<div class="col-wrap">
     <div class="lead"><h2>${flags ? `AAVS raised ${plural(flags, "flag")} for your review` : "AAVS raised no flags"}</h2>
       <p>It extracted ${plural(its.length, "claim")} and ran ${plural(checks, "check")} in ${dur(r.duration_s)} (${h(modeLabel(r.mode))}). It compiles evidence and does not rate the asset. Every ruling is yours.</p></div>
+    ${incBanner(r)}
     ${scanReplayBar(r)}
     ${briefing() && !S.replay ? glanceCard(r) : ""}
     ${briefing() ? `<details class="more-fold" ${S.openDetails ? "open" : ""}><summary>${ic("down")} Show details: the big picture, every finding, and exactly how AAVS worked</summary>` : ""}
@@ -1485,7 +1486,7 @@ const CHECK_ORDER = ["location_records", "transit_records", "ci_surveillance", "
 // ---- notifications: rulings released to you, messages from the other side, threads closed
 const seenKey = () => `aavs.seen.${meId()}`;
 // Before someone first opens the bell, anything older than a week counts as already read.
-const weekAgo = () => new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 19).replace("T", " ");
+const weekAgo = () => new Date(Date.now() - scenarioShiftMs() - 3 * 864e5).toISOString().slice(0, 19).replace("T", " ");
 const lastSeen = () => { try { return localStorage.getItem(seenKey()) || weekAgo(); } catch (_) { return weekAgo(); } };
 function notifications() {
   const me = meId(), out = [];
@@ -1523,7 +1524,7 @@ function markRead() { try { localStorage.setItem(seenKey(), new Date().toISOStri
 function coReportingPanel() {
   const ms = S.myReporting || [];
   if (!ms.length) return "";
-  const today = new Date().toISOString().slice(0, 10);
+  const today = scenarioToday();
   const pending = (m) => m.released_ids.filter((id) => { const t = threadFor("finding", id); return !t ? isNewRuling(id) : (t.status === "open" && t.waiting_on === "field"); }).length;
   const waitingYou = ms.reduce((a, m) => a + pending(m), 0) + (S.threads || []).filter((t) => t.subject_type === "package" && t.status === "open" && t.waiting_on === "field").length;
   const released = ms.reduce((a, m) => a + m.released_total, 0), withStation = ms.filter((m) => !m.released_total).length;
@@ -1862,6 +1863,26 @@ function replyPopup(t, m) {
 }
 // ------------------------------------------------------------------ PROTOTYPE: PRD workflow moments, metrics, legal alignment
 const DAY_MS = 864e5;
+// Scenario clock. The demo is set in November 2026; once its dates passed, "upcoming" meetings vanished (the Chief of
+// Station's desk said "No meetings are scheduled"). When the newest meeting on file is more than 14 days old (a finished
+// scenario such as the demo), "today" is the day after it, so the demo behaves as it did on presentation day. With current
+// data, today is the real date.
+function scenarioToday() {
+  const real = new Date().toISOString().slice(0, 10);
+  const dates = [...(S.packages || []).map((p) => p.meeting_date), ...(S.nextMeetings || []).map((m) => m.from_meeting)].filter(Boolean).sort();
+  if (!dates.length) return real;
+  const latest = Date.parse(dates[dates.length - 1]);
+  if (Date.parse(real) - latest <= 14 * DAY_MS) return real;        // current data: the real calendar
+  return new Date(latest + DAY_MS).toISOString().slice(0, 10);      // a finished scenario: the day after its newest meeting
+}
+// How far the scenario clock is behind the real one (0 for current data). Meeting times are shifted by it, so countdowns,
+// "new ruling" markers and the bell behave as they did on the scenario's day.
+// A parallel read in which a source agent did not finish (even after a retry) is incomplete: it holds the meeting (RT-25).
+const incOf = (m) => (m.incomplete || []).length;
+const incWhy = (m) => `the AAVS read of the ${(m.incomplete || []).map(d2s).join(" and ")} meeting did not finish (a source agent ran out of time): run it again`;
+function scenarioShiftMs() {
+  return Math.max(0, Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(scenarioToday()));
+}
 const utcMs = (ts) => Date.parse(String(ts).replace(" ", "T") + (String(ts).includes("Z") ? "" : "Z"));
 // PRD 3.1: read within one working day of filing, before the CMO disseminates.
 function dueChip(p) {
@@ -1879,7 +1900,7 @@ async function loadOversight() {
 }
 // PRD 3.1 moment (2), the Khost lesson: no high-risk next meeting is authorized on unruled flags.
 function nextMeetingsPanel() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = scenarioToday();
   const ms = (S.nextMeetings || []).filter((m) => !m.date || m.date >= today);
   if (!ms.length) return "";
   const rows = ms.map((m) => {
@@ -1887,7 +1908,7 @@ function nextMeetingsPanel() {
     const days = m.date ? Math.round((Date.parse(m.date) - Date.parse(today)) / DAY_MS) : null;
     const waiting = (S.threads || []).filter((t) => t.asset_id === m.asset_id && t.status === "open" && t.waiting_on === "station").length;
     const items = [
-      { ok: m.read, t: "Last meeting read by AAVS", go: [m.package_id, 2] },
+      { ok: m.read && !incOf(m), t: incOf(m) ? "AAVS read did not finish: run it again" : "Last meeting read by AAVS", go: [m.package_id, 2] },
       { ok: m.read && !m.open_flags, t: m.open_flags ? `${plural(m.open_flags, "flag")} still to rule on` : "Every flag ruled", go: [m.package_id, 3] },
       { ok: m.read && (l.ruled || 0) <= (l.released || 0), t: (l.ruled || 0) > (l.released || 0) ? `${(l.ruled || 0) - (l.released || 0)} ruling(s) not yet released` : "Rulings released", go: [m.package_id, 4] },
       { ok: !waiting, t: waiting ? `${plural(waiting, "case officer reply", "case officer replies")} to answer` : "No case officer replies waiting", go: null },
@@ -2083,17 +2104,19 @@ const AUDIT_CATS = {
   pipeline: { label: "Uploads & reads", tone: "unc", short: "Upload/read" },
   view: { label: "Views & logins", tone: "unc", routine: true, short: "View/login" },
 };
+const SPECIALIST_NAME = { location_records: "Location", transit_records: "Transit", ci_surveillance: "Countersurveillance", imagery: "Imagery", open_source: "Press", prior_reporting: "Prior reporting", cross_source: "Other sources" };
 const CHECK_NAME = { prior_reporting: "the asset's prior reporting", cross_source: "other Station sources", open_source: "open-source press", ci_surveillance: "CI surveillance records", imagery: "Station imagery" };
 function auditCat(a) {
   if (a.startsWith("denied")) return "denied";
   if (a.startsWith("collection:")) return "collection";
+  if (a.startsWith("reuse:")) return "check";
   if (a === "query:ci_surveillance") return "ci";
   if (a.startsWith("query:")) return "check";
   if (a === "release") return "release";
   if (a === "disposition" || a === "rulings_reviewed_together" || a === "rapid_ruling") return "ruling";
   if (a === "meeting_decision" || a === "report_decision") return "decision";
   if (a === "location_banner_view") return "collection";
-  if (["upload_package", "demo_recorded_read_attached", "run_start", "run_end", "planner_start", "claims_extracted", "extraction_note"].includes(a)) return "pipeline";
+  if (["upload_package", "demo_recorded_read_attached", "run_start", "run_end", "planner_start", "claims_extracted", "extraction_note", "specialist_start", "specialist_done", "specialists_merged"].includes(a)) return "pipeline";
   return "view";
 }
 const parseDetail = (d) => { try { return typeof d === "string" ? JSON.parse(d) : d || {}; } catch (_) { return { text: d }; } };
@@ -2112,11 +2135,16 @@ function auditSentence(r) {
   if (a === "network_analysis") return `${who} ran the station network view (${d.items} reporting items, ${pl(d.clusters ?? 0, "shared story", "shared stories")})`;
   if (a === "view_source_profile") return `${who} opened the source profile for ${asset || h(d.source || "")}`;
   if (a === "collection:location_query") return `${agent} pulled location records for ${asset} · ${claim}${recs}`;
+  if (a === "reuse:location_query") return `${agent} re-read location records this read had already pulled for ${asset} (no new collection act) · ${claim}${recs}`;
   if (a.startsWith("query:")) return `${agent} checked ${h(CHECK_NAME[a.slice(6)] || a.slice(6))} for ${asset} · ${claim}${recs}`;
   if (a === "upload_package") return `${who} uploaded ${pkg} for ${asset} (${plural((d.documents || []).length, "document")})`;
   if (a === "run_start") return `${who} started an AAVS read of ${pkg} (${h(d.mode || "")} mode)`;
   if (a === "run_end") return `${agent} finished the read of ${pkg} · ${h(d.status || "")}${d.duration_s != null ? ` in ${(+d.duration_s).toFixed(1)}s` : ""}${d.error ? ` · error: ${h(d.error)}` : ""}`;
+  if (a === "planner_start" && d.read === "parallel") return `${agent} sent ${plural(d.claims ?? 0, "claim")} to ${d.specialists ?? 7} specialist agents working at the same time, one per source (${asset})`;
   if (a === "planner_start") return `${agent} planned checks for ${plural(d.claims ?? 0, "claim")} (${asset})`;
+  if (a === "specialist_start") return `${agent} · the <b>${h(SPECIALIST_NAME[d.source] || d.source)}</b> specialist started (${plural(d.required ?? 0, "required check")})`;
+  if (a === "specialist_done") return `${agent} · the <b>${h(SPECIALIST_NAME[d.source] || d.source)}</b> specialist ${d.error ? `stopped with an error: ${h(d.error)}` : `assessed ${plural(d.assessed ?? 0, "claim")}`} in ${(+d.seconds || 0).toFixed(0)}s`;
+  if (a === "specialists_merged") return `${agent} combined the specialists' assessments by fixed rules (any conflict flags a claim)${d.floor_checks_run_by_code ? ` · ${plural(d.floor_checks_run_by_code, "required check")} run by code` : ""}`;
   if (a === "claims_extracted") return `${agent} extracted ${plural(d.count ?? 0, "claim")} from ${pkg}`;
   if (a === "extraction_note") return `${agent} noted while reading a document: ${h(typeof d === "object" ? (d.note || d.text || JSON.stringify(d)) : d)}`;
   if (a === "disposition") return `${who} ruled <span class="pill ${h(d.decision)}">${h(DECISION_SHORT[d.decision] || d.decision)}</span> on ${claim || "a finding"} (${asset})${d.rationale ? ` · “${h(d.rationale)}”` : ""}`;
@@ -2590,17 +2618,41 @@ function modeChip(m) {
   return isAI(m) ? `<span class="mode-chip ai" title="Read by AAVS using Claude">${ic("bolt")} AI read</span>`
     : `<span class="mode-chip rules" title="Rules-only backup read: no AI was used">Rules-only read</span>`;
 }
+// RT-25: a source agent did not finish (even after a retry). Its claims show "check incomplete", never clean, and the
+// next meeting and the report stay on hold until the read is run again.
+const SRC_LABEL = { location_records: "location", transit_records: "transit card", ci_surveillance: "countersurveillance",
+  imagery: "imagery", open_source: "press", prior_reporting: "prior reporting", cross_source: "other sources" };
+function incBanner(r) {
+  const inc = r.incomplete_sources || [];
+  if (!inc.length) return "";
+  return `<div class="dk-hold">${ic("lock")}<div><b>This read did not finish</b><span>The ${h(inc.map((k) => SRC_LABEL[k] || k).join(", "))} `
+    + `check${inc.length > 1 ? "s" : ""} ran out of time, even after a retry. Those claims show "check incomplete", never clean, and code `
+    + `ran the required checks itself, but a contradiction that needs reasoning may not be flagged. The next meeting and this report stay `
+    + `on hold until the read is run again${can("run_validation") ? " (\u201cRun again\u201d at the bottom of this page)" : ""}.</span></div></div>`;
+}
 function readStamp(r, nClaims, nChecks) {
   if (isAI(r.mode)) return `<div class="stamp ai">${ic("bolt")}<div><b>Read by AAVS using Claude</b>
       <span>${dur(r.duration_s)} · pulled out ${plural(nClaims, "claim")} · chose and ran ${plural(nChecks, "check")} · wrote a finding for every claim. The work log below shows each decision it made.</span></div></div>`;
   return `<div class="stamp rules">${ic("info")}<div><b>Rules-only read: no AI was used</b>
       <span>AAVS's backup mode for when Claude is unavailable: fixed rules, no reasoning, done in under a second.${can("run_validation") ? " Open “Run again” at the bottom of this page and pick Claude to watch AAVS plan, check and decide." : ""}</span></div></div>`;
 }
+// Parallel read: the findings are ready before the big picture, which is written a few seconds later. Fetch it when it lands.
+let picturePoll = null;
+function pollPicture(runId, tries = 24) {
+  clearTimeout(picturePoll);
+  picturePoll = setTimeout(async () => {
+    if (S.run?.run?.run_id !== runId) return;
+    let p = null;
+    try { p = await api(`/api/runs/${runId}/picture`); } catch (_) { p = null; }
+    if (p) { S.picture = p; render(); } else if (tries > 1) pollPicture(runId, tries - 1);
+  }, 5000);
+}
 async function loadTrace(runId) {
   if (!can("view_packet")) return;
   try { S.trace = await api(`/api/runs/${runId}/trace`); } catch (_) { S.trace = null; }
   if (S.trace?.status !== "running") try { S.decisions = await api(`/api/runs/${runId}/decisions`); } catch (_) { S.decisions = null; }
   if (S.trace?.status !== "running") try { S.picture = await api(`/api/runs/${runId}/picture`); } catch (_) { S.picture = null; }
+  if (S.trace?.status === "complete" && !S.picture) pollPicture(runId);
   try { S.sinceRead = await api(`/api/runs/${runId}/since-read`); } catch (_) { S.sinceRead = {}; }
 }
 const mmss = (t) => t == null ? "" : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
@@ -2862,7 +2914,7 @@ function modeToggles() {
     <button class="tgl ${foc ? "on" : ""}" data-act="focus" title="Briefing view: only what matters now, details folded away. Off: analyst view, everything open." aria-pressed="${foc}"><i></i><span>${foc ? "Briefing" : "Analyst"}</span></button></div>`;
 }
 const assetShort = (id) => (BRIEF_ASSETS[id]?.name || srcName(id) || id).replace("GS/", "");
-const meetingAt = (m) => { const t = (m.time || "1900").replace(/\D/g, "").padEnd(4, "0"); return Date.parse(`${m.date}T${t.slice(0, 2)}:${t.slice(2, 4)}:00+01:00`); };   // Prague local (CET)
+const meetingAt = (m) => { const t = (m.time || "1900").replace(/\D/g, "").padEnd(4, "0"); return Date.parse(`${m.date}T${t.slice(0, 2)}:${t.slice(2, 4)}:00+01:00`) + scenarioShiftMs(); };   // Prague local (CET)
 function cdText(ms) {
   if (ms <= 0) return "NOW";
   const d = Math.floor(ms / DAY_MS), hh = Math.floor(ms % DAY_MS / 36e5), mm = Math.floor(ms % 36e5 / 6e4), ss = Math.floor(ms % 6e4 / 1e3);
@@ -2883,10 +2935,10 @@ function deadlines() {
   const out = [], mine = myComps();
   if (can("view_packet")) (S.nextMeetings || []).filter((m) => m.date && mine.includes(m.asset_id))
     .forEach((m) => out.push({ at: meetingAt(m), t: assetShort(m.asset_id), act: `data-pkg="${h(m.package_id)}" data-gostep="3"`,
-      hold: m.open_flags || m.awaiting_second_review || m.returned_by_chief }));
+      hold: m.open_flags || m.awaiting_second_review || m.returned_by_chief || incOf(m) }));
   else if (isField()) (S.myReporting || []).filter((r) => r.next?.date).slice(-1).forEach((r) => out.push({ at: meetingAt(r.next), t: assetShort(r.asset_id), act: `data-view="home"` }));
   else mine.forEach((a) => { const at = BRIEF_ASSETS[a].at;
-    if (at) out.push({ at: Date.parse(at), t: assetShort(a), act: `data-view="brief"` }); });
+    if (at) out.push({ at: Date.parse(at) + scenarioShiftMs(), t: assetShort(a), act: `data-view="brief"` }); });
   if (can("view_packet")) (S.packages || []).filter((p) => !p.latest && !p.running && p.uploaded_at)
     .forEach((p) => out.push({ at: utcMs(p.uploaded_at) + DAY_MS, t: `Read ${p.package_id}`, act: `data-pkg="${h(p.package_id)}" data-gostep="1"` }));
   return out.filter((d) => d.at > Date.now() - DAY_MS).sort((a, b) => a.at - b.at);
@@ -3355,19 +3407,19 @@ function assetFileCard(b) {
 }
 
 // A released ruling asks for the case officer's attention while it is new (released in the last 7 days).
-function isNewRuling(fid) { const r = (S.released || []).find((x) => x.finding_id === fid); return !!r && Date.now() - utcMs(r.decided_at) < 7 * DAY_MS; }
+function isNewRuling(fid) { const r = (S.released || []).find((x) => x.finding_id === fid); return !!r && Date.now() - scenarioShiftMs() - utcMs(r.decided_at) < 7 * DAY_MS; }
 const opsShort = (t) => (String(t).match(/flag|review|repl|waiting|released|hold|report/i) || [String(t).split(" ")[0]])[0].replace(/^repl$/i, "replies").replace(/^flag$/i, "flags").replace(/^hold$/i, "on hold").replace(/^report$/i, "reports");
 // ------------------------------------------------------------------ v2: the decisions the system feeds (Chief of Station, CMO)
 const MEET_LABEL = { go: "Go", go_conditions: "Go with conditions", postpone: "Postpone", stand_down: "Stand down" };
 const REP_LABEL = { disseminate: "Disseminate", disseminate_caveat: "Disseminate with a caveat", hold: "Hold" };
 function meetingDecisionPanel() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = scenarioToday();
   const ms = (S.nextMeetings || []).filter((m) => m.date && m.date >= today);
   if (!ms.length) return "";
   const rows = ms.map((m) => {
-    const hold = !m.read || m.open_flags || m.awaiting_second_review || m.returned_by_chief, d = m.decision;
+    const hold = !m.read || m.open_flags || m.awaiting_second_review || m.returned_by_chief || incOf(m), d = m.decision;
     const where = (m.packages_open || []).map((x) => fmtDate(x).replace(/ 2026$/, "")).join(" and ");
-    const why = !m.read ? "AAVS has not read the last package" : [m.open_flags && `${plural(m.open_flags, "flag")} not yet ruled${where ? ` (meetings of ${where})` : ""}`, (m.awaiting_second_review || m.returned_by_chief) && `${plural((m.awaiting_second_review || 0) + (m.returned_by_chief || 0), "dismissal")} awaiting your second review`].filter(Boolean).join(" · ");
+    const why = !m.read ? "AAVS has not read the last package" : [incOf(m) && incWhy(m), m.open_flags && `${plural(m.open_flags, "flag")} not yet ruled${where ? ` (meetings of ${where})` : ""}`, (m.awaiting_second_review || m.returned_by_chief) && `${plural((m.awaiting_second_review || 0) + (m.returned_by_chief || 0), "dismissal")} awaiting your second review`].filter(Boolean).join(" · ");
     const when = `${fmtDate(m.date)}${m.site ? " · " + h(m.site) : ""}${m.time ? " " + h(m.time.slice(0, 2) + ":" + m.time.slice(2)) : ""}`;
     const b = (k, cls, dis, tip) => `<button class="btn sm ${cls}" data-act="cmd" data-kind="meeting" data-cpkg="${h(m.package_id)}" data-cdec="${k}" ${dis ? "disabled" : ""} title="${h(tip)}">${MEET_LABEL[k]}</button>`;
     return `<div class="md-row ${hold ? "md-hold" : "md-ready"}">
@@ -3448,15 +3500,15 @@ function cosSuggest(m, rs, hold, why) {
   return ["go", "Validation is complete and the asset's account holds up against the Station's records."];
 }
 function chiefDesk() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = scenarioToday();
   const ms = (S.nextMeetings || []).filter((m) => m.date && m.date >= today).sort((a, b) => String(b.from_meeting).localeCompare(String(a.from_meeting)));
   if (!ms.length) return `<div class="card dk"><p class="hint">No meetings are scheduled.</p></div>`;
   const m = ms.find((x) => x.asset_id === S.cosAid) || ms[0];
-  const tabs = ms.length > 1 ? `<div class="dk-tabs">${ms.map((x) => { const hx = !x.read || x.open_flags || x.awaiting_second_review || x.returned_by_chief;
+  const tabs = ms.length > 1 ? `<div class="dk-tabs">${ms.map((x) => { const hx = !x.read || x.open_flags || x.awaiting_second_review || x.returned_by_chief || incOf(x);
       return `<button class="dk-tab ${x === m ? "on" : ""}" data-act="cosaid" data-aid="${h(x.asset_id)}">${portrait(x.asset_id, 30)}<span><b>${h(dkName(x.asset_id))}</b><em>${x.decision ? `Decided: ${h(x.decision.label)}` : hx ? "On hold" : "Ready to decide"} · meets ${h(d2s(x.date))}</em></span></button>`; }).join("")}</div>` : "";
-  const hold = !m.read || m.open_flags || m.awaiting_second_review || m.returned_by_chief;
+  const hold = !m.read || m.open_flags || m.awaiting_second_review || m.returned_by_chief || incOf(m);
   const where = (m.packages_open || []).map(d2s).join(" and ");
-  const why = !m.read ? "AAVS has not read the last meeting's packet yet" : [m.open_flags && `${plural(m.open_flags, "flag")} still to be ruled${where ? ` on the ${where} meeting${(m.packages_open || []).length > 1 ? "s" : ""}` : ""}`,
+  const why = !m.read ? "AAVS has not read the last meeting's packet yet" : [incOf(m) && incWhy(m), m.open_flags && `${plural(m.open_flags, "flag")} still to be ruled${where ? ` on the ${where} meeting${(m.packages_open || []).length > 1 ? "s" : ""}` : ""}`,
     (m.awaiting_second_review || m.returned_by_chief) && `${plural((m.awaiting_second_review || 0) + (m.returned_by_chief || 0), "dismissal")} awaiting your second review`].filter(Boolean).join(" and ");
   const rs = (S.released || []).filter((r) => r.package_id === m.package_id), lastOpen = (m.packages_open || []).includes(m.from_meeting);
   const [sk, stext] = cosSuggest(m, rs, hold, why), d = m.decision, changing = S.cosChange === m.package_id;

@@ -28,10 +28,23 @@ def run_validation(user: dict, package_id: str, mode: str | None = None, run_id:
         c.execute("INSERT INTO runs (run_id, package_id, started_by, mode, status) VALUES (?,?,?,?,?)",
                   (run_id, package_id, user["user_id"], mode, "running"))
     audit.log(user["user_id"], "run_start", {"run_id": run_id, "mode": mode}, asset_id=pkg["asset_id"], target=package_id)
+    read = config.READ_MODE if mode in ("claude", "claude_code") else "offline"
+    timing = {"read": read}
     try:
         claims = []
-        for doc in package_documents(package_id):
-            raw = claude_extract(doc, backend=mode) if mode in ("claude", "claude_code") else offline_extract(doc)
+        docs = package_documents(package_id)
+        t_ex = time.time()
+
+        def _extract(doc):
+            return claude_extract(doc, backend=mode) if mode in ("claude", "claude_code") else offline_extract(doc)
+        if read == "parallel" and len(docs) > 1:      # every document at once; claim order is kept
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=len(docs), thread_name_prefix="aavs-extract") as pool:
+                extracted = list(pool.map(_extract, docs))
+        else:
+            extracted = [_extract(d) for d in docs]
+        timing["extract_s"] = round(time.time() - t_ex, 1)
+        for doc, raw in zip(docs, extracted):
             kept, notes = validate_against_document(doc, raw)
             for n in notes:
                 audit.log(user["user_id"], "extraction_note", n, asset_id=pkg["asset_id"], target=doc["doc_id"])
@@ -58,14 +71,20 @@ def run_validation(user: dict, package_id: str, mode: str | None = None, run_id:
         with holdings_conn_readonly() as h:
             asset = h.execute("SELECT asset_id, cryptonym, cover_position FROM assets WHERE asset_id=?",
                               (pkg["asset_id"],)).fetchone()
-        planner = make_planner(mode, run_id, user["user_id"], claims, asset)
-        proposals = planner.run()
+        t_chk = time.time()
+        if read == "parallel":
+            from .specialists import run_parallel
+            proposals, sp_timing = run_parallel(mode, run_id, user["user_id"], claims, asset)
+            timing.update(sp_timing)
+        else:
+            proposals = make_planner(mode, run_id, user["user_id"], claims, asset).run()
         for k in claims:
             finalize(run_id, k, proposals.get(k["claim_id"]), mode)
-        # v2: the big picture across claims. Stored separately; never changes a finding (see synthesis.py).
-        from .synthesis import build as build_picture
-        build_picture(run_id, user["user_id"], mode)
+        timing["check_s"] = round(time.time() - t_chk, 1)
         status, err = "complete", None
+        # Parallel read: the findings are ready now. The officer can start; the big picture follows (it never changes a finding).
+        if read != "parallel":
+            _picture(run_id, user["user_id"], mode, timing)
     except llm.LLMError as e:
         status, err = "failed", str(e)
     except Exception as e:  # keep a record; a failed run never produces a clean packet
@@ -74,6 +93,18 @@ def run_validation(user: dict, package_id: str, mode: str | None = None, run_id:
     with app_tx() as c:
         c.execute("UPDATE runs SET status=?, finished_at=datetime('now'), duration_s=?, error=? WHERE run_id=?",
                   (status, dur, err, run_id))
-    audit.log(user["user_id"], "run_end", {"run_id": run_id, "status": status, "duration_s": dur, "error": err},
+    audit.log(user["user_id"], "run_end", {"run_id": run_id, "status": status, "duration_s": dur, "error": err, "timing": timing},
               outcome="ok" if status == "complete" else "error", asset_id=pkg["asset_id"], target=package_id)
+    if status == "complete" and read == "parallel":
+        _picture(run_id, user["user_id"], mode, timing)
+        audit.log(user["user_id"], "picture_ready", {"run_id": run_id, "picture_s": timing["picture_s"],
+                                                     "total_s": round(time.time() - t0, 2)}, asset_id=pkg["asset_id"], target=package_id)
     return run_id
+
+
+def _picture(run_id, actor, mode, timing):
+    """v2: the big picture across claims. Stored separately; never changes a finding (see synthesis.py). Never raises."""
+    from .synthesis import build as build_picture
+    t = time.time()
+    build_picture(run_id, actor, mode)
+    timing["picture_s"] = round(time.time() - t, 1)

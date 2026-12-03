@@ -637,6 +637,28 @@ CHECKS = {
 
 
 # ---------------------------------------------------------------- entry point
+def _covering_result(run_id, asset_id, check_type, params, this_rid):
+    """An earlier result in this read, same source and asset, whose window contains this one (minimization)."""
+    try:
+        s, e = _dt(params["start"]), _dt(params["end"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    with app_tx() as c:
+        rows = c.execute("SELECT cr.result_id, cr.params FROM check_results cr JOIN claims cl ON cl.claim_id=cr.claim_id "
+                         "WHERE cr.run_id=? AND cl.asset_id=? AND cr.check_type=? AND cr.result_id<>? AND cr.status IN ('ok','no_records') "
+                         "ORDER BY cr.created_at", (run_id, asset_id, check_type, this_rid)).fetchall()
+    for r in rows:
+        p = json.loads(r["params"] or "{}")
+        if p.get("reused_records_from"):
+            continue
+        try:
+            if _dt(p["start"]) <= s and e <= _dt(p["end"]):
+                return r["result_id"]
+        except (KeyError, TypeError, ValueError):
+            continue
+    return None
+
+
 def run_check(run_id: str, actor: str, claim: dict, check_type: str, params: dict, reason: str) -> dict:
     """Run one check for one claim. Never raises; failures come back as status error/denied."""
     rid = f"R-{uuid.uuid4().hex[:8]}"
@@ -661,8 +683,14 @@ def run_check(run_id: str, actor: str, claim: dict, check_type: str, params: dic
                   " VALUES (?,?,?,?,?,?,?,?,?,?)",
                   (rid, run_id, claim["claim_id"], check_type, reason, json.dumps(params, ensure_ascii=False),
                    status, json.dumps(records, ensure_ascii=False, default=str), json.dumps(signals, ensure_ascii=False), error))
-    # Location pulls are logged as collection acts (PRD 9.1).
-    action = "collection:location_query" if check_type in ("location_records", "transit_records") else f"query:{check_type}"
+    # Location pulls are logged as collection acts (PRD 9.1). Re-reading records this read already pulled (same source,
+    # a window inside one already queried) exposes nothing new: it is logged as a reuse, not a second collection act.
+    action = f"query:{check_type}"
+    if check_type in ("location_records", "transit_records"):
+        prior = _covering_result(run_id, claim["asset_id"], check_type, params, rid) if status in ("ok", "no_records") else None
+        action = "reuse:location_query" if prior else "collection:location_query"
+        if prior:
+            params = dict(params, reused_records_from=prior)
     audit.log(actor, action, {"result_id": rid, "claim_id": claim["claim_id"], "reason": reason, "params": params,
                               "records_returned": len(records), "error": error},
               outcome=status, asset_id=claim["asset_id"], target=claim["claim_id"])

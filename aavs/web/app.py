@@ -343,7 +343,8 @@ def api_run_status(user, run_id):
     elif not claims:
         stage = "Reading the cables and extracting claims"
     elif not findings:
-        stage = f"AAVS is checking {claims} claims · {checks} checks run"
+        stage = (f"{config.READ_MODE == 'parallel' and run['mode'] != 'offline' and '7 specialist agents are' or 'AAVS is'} "
+                 f"checking {claims} claims · {checks} checks run")
     else:
         stage = "Assembling the evidence packet"
     return jsonify(status=run["status"], stage=stage, claims=claims, checks=checks, findings=findings,
@@ -793,8 +794,9 @@ def api_audit(user):
             run, claim = find_run[t]
             pkg = run_pkg.get(run)
         r["package_id"], r["claim_id"] = pkg, claim
-        r["is_agent"] = r["action"].startswith(("query:", "collection:")) or r["action"] in (
-            "planner_start", "claims_extracted", "run_end", "extraction_note")
+        r["is_agent"] = r["action"].startswith(("query:", "collection:", "reuse:")) or r["action"] in (
+            "planner_start", "claims_extracted", "run_end", "extraction_note", "specialist_start", "specialist_done",
+            "specialists_merged")
     return jsonify(rows)
 
 

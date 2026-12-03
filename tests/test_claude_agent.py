@@ -12,7 +12,7 @@ import pytest
 os.environ["AAVS_INSTANCE_DIR"] = tempfile.mkdtemp(prefix="aavs-claude-test-")
 os.environ.pop("BRAVE_API_KEY", None)
 
-from aavs import access, cli, llm  # noqa: E402
+from aavs import access, cli, config, llm  # noqa: E402
 from aavs.packet import load_packet  # noqa: E402
 from aavs.pipeline import run_validation  # noqa: E402
 
@@ -64,6 +64,11 @@ class FakeClaude:
                            "window_start": "", "window_end": "", "places": [], "topic": "staffing", "needs_clarification": False, "clarification_reason": "", "notes": ""}]
             return text_resp(json.dumps({"claims": claims}))
         return self.script(kw)
+
+
+@pytest.fixture(autouse=True)
+def sequential_read(monkeypatch):
+    monkeypatch.setattr(config, "READ_MODE", "sequential")   # the single-agent read; test_specialists.py tests the parallel one
 
 
 @pytest.fixture(scope="module", autouse=True)

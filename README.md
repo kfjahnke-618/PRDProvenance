@@ -23,6 +23,28 @@ upload (CO/CMO) ─► ingest + number lines ─► claim extraction (Claude) �
                          controlled release to CO / CMO / COS (rulings only, no raw location or CI data)
 ```
 
+## Two versions in this repository
+
+| | Branch | What it is |
+|---|---|---|
+| **Original** | `main` | The version presented on 19 Nov 2026 and blind-tested on 18 Nov. One AI planning agent works through every claim and source; a read takes about 4 minutes. |
+| **Parallel (latest)** | `parallel-agents` | Built after the presentation, following the instructor's feedback: seven AI agents (location, transit, countersurveillance, imagery, press, prior reporting, other sources) check the claims **at the same time**, and code, not another AI, combines their results. Findings in about 1.5 minutes. Same screens, roles and guardrails. |
+
+The two live side by side; trying one does not change the other.
+
+**Try the parallel version** (after the setup steps below, in the same folder):
+
+```bash
+git fetch origin && git checkout parallel-agents
+./scripts/reset_demo.sh                    # fresh demo state
+.venv/bin/python -m aavs.web.app --port 5051
+```
+
+Then upload the 17 Nov sample package (`data/demo/sample_upload/`) as the Case Officer and press **Run AAVS** as the
+Validation / CI Officer (needs your own Claude login or API key, below). The work log shows the seven agents. To go
+back: `git checkout main && ./scripts/reset_demo.sh`. `AAVS_READ=sequential` runs the original single-agent read on the
+parallel branch, for a side-by-side comparison.
+
 ## Run the AAVS demo (start here)
 
 **First time** (needs Python 3.10 or newer; on a Mac the built-in `python3` is 3.9 and will fail, so install 3.12 from

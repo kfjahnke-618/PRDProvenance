@@ -36,6 +36,26 @@ EFFORT = os.environ.get("AAVS_EFFORT", "high")
 USE_FALLBACKS = os.environ.get("AAVS_FALLBACKS", "1") == "1"
 MAX_AGENT_TURNS = int(os.environ.get("AAVS_MAX_AGENT_TURNS", "40"))
 
+# Model per job. All default to MODEL; an agency chooses its own (see docs). Set by administrators, never in the app.
+MODEL_EXTRACT = os.environ.get("AAVS_MODEL_EXTRACT", MODEL)
+MODEL_SPECIALIST = os.environ.get("AAVS_MODEL_SPECIALIST", MODEL)
+MODEL_PICTURE = os.environ.get("AAVS_MODEL_PICTURE", MODEL)
+EFFORT_SPECIALIST = os.environ.get("AAVS_EFFORT_SPECIALIST", EFFORT)
+
+# How a read is organised:
+#   "parallel"   - one specialist agent per source, all at once, merged by code (specialists.py)
+#   "sequential" - one agent works through every claim and source in turn (agent.ClaudePlanner; the blind-tested read)
+READ_MODE = os.environ.get("AAVS_READ", "parallel")
+
+# Claim extraction: one call per document, all documents at once; a call that hangs is abandoned and retried.
+EXTRACT_TIMEOUT_S = float(os.environ.get("AAVS_EXTRACT_TIMEOUT_S", "150"))
+EXTRACT_RETRIES = int(os.environ.get("AAVS_EXTRACT_RETRIES", "1"))
+
+# Parallel read: each specialist agent gets this long. One that runs over is stopped: the assessments it already
+# submitted are kept, code runs its required checks, and its other claims are marked "check incomplete", never clean
+# (red team RT-24: a service slowdown held every agent for 4-13 minutes and one read took 14 minutes).
+SPECIALIST_TIMEOUT_S = float(os.environ.get("AAVS_SPECIALIST_TIMEOUT_S", "180"))
+
 # Agent mode:
 #   "claude"      - Anthropic API (needs ANTHROPIC_API_KEY)
 #   "claude_code" - Claude through the user's Claude Code login, no API key (`claude auth login`)
