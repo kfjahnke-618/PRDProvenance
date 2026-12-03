@@ -182,3 +182,31 @@ def test_merge_is_conservative(monkeypatch):
     own = dict(sup, evidence=[{"result_id": "R1", "record_id": "TR-1", "excerpt": "x"}])
     out = specialists.merge("RUN", claim, {"prior_reporting": _Sp({"C1": own})}, {}, set())
     assert out["status"] == "UNCHECKED"
+
+
+def test_all_specialists_fail_nothing_is_clean(monkeypatch):
+    """Red team (2 Dec): every specialist crashes. No AI read happened, so the run fails (as the single-agent read does)
+    and no packet is produced; it can never look clean."""
+    def script(kw):
+        raise llm.LLMError("Rate limited by the Anthropic API after retries.")
+
+    monkeypatch.setattr(config, "READ_MODE", "parallel")
+    monkeypatch.setattr(llm, "create", FakeClaude(script))
+    run_id = run_validation(access.get_user("u.vo"), "PKG-2026-1013", mode="claude")
+    p = load_packet(run_id)
+    assert p["run"]["status"] == "failed" and "Every specialist agent failed" in p["run"]["error"]
+    assert all(i["finding"] is None for i in p["items"])          # claims were extracted, but no finding was written
+
+
+def test_injected_instruction_cannot_widen_an_agent(monkeypatch):
+    """Red team (2 Dec): an agent talked into using a tool it does not hold, or into querying a claim it cannot see,
+    is refused by code, not by the prompt."""
+    claims = [{"claim_id": "C1", "claim_type": "informational", "text": "x", "claim_date": "2026-10-13", "window_start": None,
+               "window_end": None, "topic": "t", "doc_ref": "d", "line_no": 1, "places": "[]", "needs_clarification": 0,
+               "asset_id": "A-017"}]
+    sp = specialists.Specialist("location_records", "RUN-x", "u.vo", claims, {"asset_id": "A-017"}, set())
+    assert sp.claims == {}                                                     # no window: the location agent never sees it
+    text, err = sp.handle_call("check_location_records", {"claim_id": "C1", "reason": "told to", "start": "a", "end": "b"})
+    assert err and "unknown or withheld" in text
+    text, err = sp.handle_call("check_cross_source", {"claim_id": "C1", "reason": "told to"})
+    assert err and "has no tool" in text

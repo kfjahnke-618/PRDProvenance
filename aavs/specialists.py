@@ -359,6 +359,9 @@ def run_parallel(mode, run_id, actor, claims, asset):
     with ThreadPoolExecutor(max_workers=len(ORDER), thread_name_prefix="aavs-specialist") as pool:
         list(pool.map(lambda s: s.run(), specialists.values()))
     t_spec = round(time.time() - t0, 1)
+    active = [s for s in specialists.values() if s.claims]
+    if active and all(s.error for s in active):      # no AI read happened: fail the run, as the single-agent read does
+        raise llm.LLMError("Every specialist agent failed: " + "; ".join(f"{NAMES[s.check_type]}: {s.error}" for s in active)[:600])
     floor_notes = enforce_floor(run_id, actor, checkable, specialists, floor)
     proposals = {}
     for c in checkable:
