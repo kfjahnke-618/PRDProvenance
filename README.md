@@ -9,6 +9,39 @@ choose read-only checks claim by claim across seven sources, and compiles a line
 for an independent validation officer, who rules on every finding with a written rationale. It never scores or
 labels the asset.
 
+## For the professor: test AAVS 2.0 live (about 10 minutes)
+
+You need Python 3.10 or newer (a Mac's built-in `python3` is 3.9; install 3.12 from python.org) and **your own**
+Claude account or Anthropic API key. No team member's key or login is in this repository.
+
+1. **Download and set up** (in Terminal):
+   ```bash
+   git clone https://github.com/kfjahnke-618/PRDProvenance.git && cd PRDProvenance
+   python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+   ```
+2. **Switch to AAVS 2.0 and load the demo:**
+   ```bash
+   git checkout parallel-agents
+   ./scripts/reset_demo.sh
+   ```
+   (To try AAVS 1.0, the version presented on 19 Nov, skip `git checkout parallel-agents`.)
+3. **Connect your own AI**, one of:
+   - *Claude account:* install Claude Code (`curl -fsSL https://claude.ai/install.sh | bash`), then run
+     `claude auth login` once and sign in.
+   - *API key:* create a file named `.env` in this folder containing `ANTHROPIC_API_KEY=<your key>`.
+4. **Start the app:** `.venv/bin/python -m aavs.web.app --port 5051`, then open **http://127.0.0.1:5051**.
+   Sign in by picking a role on the welcome screen (any passphrase works in the demo).
+5. **Upload a package:** as **Case Officer (A-017)**, click **Upload package**. Asset **A-017**, meeting date
+   **17 Nov 2026**; Ops Cable: `data/demo/sample_upload/ops_cable_17nov.txt`; FIR:
+   `data/demo/sample_upload/fir_0463_17nov.txt`. Submit.
+6. **Run the live read:** sign out, sign in as **Validation / CI Officer**, open the 17 Nov package and press
+   **Run AAVS**. The work log shows the seven agents checking at the same time; findings arrive in about 1.5 minutes
+   (AAVS 1.0: about 4). Every claim links to the exact line and record behind it.
+7. **See the record:** sign in as **Chief of Station** and open **Audit log** (every query, ruling and refusal, who
+   and when; it cannot be edited). **Agent controls** shows what the AI may do and which model ran each read.
+
+Any other package can be read again live with **Run again** at the bottom of its page. Everything is synthetic.
+
 ```
 upload (CO/CMO) ─► ingest + number lines ─► claim extraction (Claude) ─► planner selects checks per claim (Claude)
       │                (read-only originals)                                   │  location · OSINT · prior reporting
@@ -76,12 +109,12 @@ the app with `AAVS_DEMO_PASSPHRASE=<phrase>`: it is then checked on the server, 
 identity until the server restarts, and every failure is in the audit log. A deployment would bind identities to Station PKI / SSO instead. Red-team findings and
 fixes are tracked in `docs/RED_TEAM_LOG.md`.
 
-**Real Claude reads (the agent making live LLM calls and tool calls).** Open a package that has not been read
-(PKG-2026-1027 after a reset), choose the mode on the Intake step and start the read:
+**Real Claude reads (the agent making live LLM calls and tool calls).** Upload the 17 Nov sample (above) or open
+any package and use **Run again**; choose the engine next to the Run button:
 
 | Mode | Credential needed | Notes |
 |---|---|---|
-| `claude_code` | A Claude account signed in on this computer: `claude auth login` | Uses that person's Claude plan. About 3–5 minutes per package. The session is locked to the five read-only checks (no shell, files, web or personal settings). |
+| `claude_code` | A Claude account signed in on this computer: `claude auth login` | Uses that person's Claude plan. About 1.5 minutes per package on AAVS 2.0, 3–5 on AAVS 1.0. The session is locked to the seven read-only checks (no shell, files, web or personal settings). |
 | `claude` | `ANTHROPIC_API_KEY` in `.env` or the environment | The deployment path: a service key, not a personal login. |
 | `offline` | none | Deterministic rules standing in for the agent. Instant; not the system under test. |
 
@@ -162,7 +195,7 @@ With no `--mode`, AAVS picks: API key → `claude`; else Claude Code signed in �
 
 ### Claude mode (API key)
 
-Put the key in `~/aavs/.env` (git-ignored; AAVS loads it at startup) or export it in your shell:
+Put the key in a `.env` file in the repository folder (git-ignored; AAVS loads it at startup) or export it in your shell:
 
 ```bash
 read -s -p "Anthropic API key: " K && printf 'ANTHROPIC_API_KEY=%s\n' "$K" > .env && chmod 600 .env && unset K
