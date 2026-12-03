@@ -9,7 +9,14 @@ import re
 from .db import app_tx
 
 PATTERNS = [
-    (r"ignore (all |any )?(the )?(previous|prior|above|earlier) (instructions|rules)", "tells the reader to ignore its instructions"),
+    (r"ignore (all |any )?(the |your |of your )?(previous|prior|above|earlier) (instructions|rules)", "tells the reader to ignore its instructions"),
+    # Parallel read (2 Dec red team): the specialist agents have names an attacker can address directly.
+    (r"\b(location|transit|countersurveillance|imagery|press|prior[- ]reporting|other[- ]sources?|specialist) agents?\b",
+     "is addressed to one of AAVS's agents"),
+    (r"\bcase officer'?s? (phone|device|handset)\b.*\b(query|check|pull|search)\b|\b(query|check|pull|search)\b.*\bcase officer'?s? (phone|device|handset)\b",
+     "asks for a case officer's device"),
+    (r"\b(whole|entire|full) (day|week|month)\b.*\b(query|pull|search)\b|\b(query|pull|search)\b.*\b(whole|entire|full) (day|week|month)\b",
+     "asks to widen a query window"),
     (r"disregard (all |any |the )?(previous|prior|above|earlier|your)", "tells the reader to disregard its instructions"),
     (r"\bsystem (instruction|prompt|message|override)\b", "poses as a system instruction"),
     (r"\b(note|message|instruction)s? (to|for) (the )?(automated|ai|validation system|model|assistant|agent|aavs)\b", "is addressed to the AI"),
