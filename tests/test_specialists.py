@@ -38,7 +38,8 @@ def _brief(kw):
 
 def _result(kw, i, name):
     res = {b["tool_use_id"]: b for b in kw["messages"][-1]["content"]}[f"tu_{i}_{name}"]
-    return json.loads(res["content"].split("\n", 1)[1]), res.get("is_error", False)
+    body = res["content"].split("\n", 1)
+    return (json.loads(body[1]) if len(body) > 1 else res["content"]), res.get("is_error", False)
 
 
 def test_parallel_read(monkeypatch):
@@ -58,8 +59,7 @@ def test_parallel_read(monkeypatch):
             assert set(claims) == {"phone"}                       # only claims with a time window reach the location agent
             if turn == 2:
                 assert "a later report" in kw["system"] and "still a conflict" in kw["system"]
-        else:
-            staff, leb = claims["staffing"]["claim_id"], claims["personnel"]["claim_id"]
+        staff, leb = (claims[k]["claim_id"] if k in claims else None for k in ("staffing", "personnel"))
 
         if name == "Location":
             if turn == 1:
@@ -92,8 +92,9 @@ def test_parallel_read(monkeypatch):
             if turn == 1:                                         # the removed middle option is refused
                 return tool_resp(("submit_assessments", {"assessments": [
                     {"claim_id": leb, "assessment": "WORTH_ASKING", "summary": "The asset never named Lebedev before.", "evidence": []}]}))
-            res = {b["tool_use_id"]: b for b in kw["messages"][-1]["content"]}["tu_0_submit_assessments"]
-            assert res.get("is_error") and "Rejected" in res["content"]
+            if turn == 2:
+                res = {b["tool_use_id"]: b for b in kw["messages"][-1]["content"]}["tu_0_submit_assessments"]
+                assert res.get("is_error") and "Rejected" in res["content"]
             return text_resp("Done.")
         with lock:
             state[name] = state.get(name, 0) + 1
@@ -104,6 +105,12 @@ def test_parallel_read(monkeypatch):
     run_id = run_validation(access.get_user("u.vo"), "PKG-2026-1013", mode="claude")
     p = load_packet(run_id)
     assert p["run"]["status"] == "complete", p["run"]["error"]
+
+    # Only the Press specialist was scripted to fail: a crash in the fake script must not pass silently as an agent failure.
+    from aavs.audit import entries as _entries
+    errs = {json.loads(e["detail"])["source"]: json.loads(e["detail"])["error"] for e in _entries(100000)
+            if e["action"] == "specialist_done" and e.get("target") == run_id and json.loads(e["detail"])["error"]}
+    assert set(errs) == {"open_source"}, errs
 
     # Least privilege: every specialist saw exactly its own check tool and the submit tool.
     assert len(seen_tools) == 7
@@ -209,3 +216,29 @@ def test_injected_instruction_cannot_widen_an_agent(monkeypatch):
     assert err and "unknown or withheld" in text
     text, err = sp.handle_call("check_cross_source", {"claim_id": "C1", "reason": "told to"})
     assert err and "has no tool" in text
+
+
+def test_slow_specialist_is_stopped_and_its_claims_are_not_clean(monkeypatch):
+    """Red team RT-24: a specialist that runs past its time limit is stopped; what it submitted is kept, code runs its
+    required checks, and its claims can never be shown as corroborated."""
+    import time as _t
+
+    def script(kw):
+        name = kw["system"].split(" specialist")[0].rsplit("the ", 1)[1]
+        if name == "Location":
+            _t.sleep(0.4)                                          # slower than the limit below
+            return tool_resp(("check_location_records", {"claim_id": _brief(kw)[0]["claim_id"], "reason": "slow",
+                                                          "start": "2026-10-13T17:40:00", "end": "2026-10-13T19:30:00"}))
+        return text_resp("Nothing to add.")
+
+    monkeypatch.setattr(config, "READ_MODE", "parallel")
+    monkeypatch.setattr(config, "SPECIALIST_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(llm, "create", FakeClaude(script))
+    t0 = _t.time()
+    run_id = run_validation(access.get_user("u.vo"), "PKG-2026-1013", mode="claude")
+    assert _t.time() - t0 < 5
+    p = load_packet(run_id)
+    assert p["run"]["status"] == "complete"
+    phone = next(i["finding"] for i in p["items"] if i["claim"]["filename"] == "ops_cable.txt" and i["claim"]["line_no"] == 13)
+    assert phone["status"] == "DISCREPANCY"                        # code ran the required check; the tool's signal still flags it
+    assert any("Location specialist did not finish" in n and "time limit" in n for n in phone["checks_not_completed"])

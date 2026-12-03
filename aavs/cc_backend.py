@@ -124,11 +124,19 @@ def run_specialist(sp):
                         mcp_servers={server_name: server}, allowed_tools=[f"mcp__{server_name}__{t['name']}" for t in sp.tools],
                         max_turns=config.MAX_AGENT_TURNS, **kw)
 
-    res, _ = _run(_collect(sp.opening_prompt(), opts()))
+    import time
+    deadline = time.time() + config.SPECIALIST_TIMEOUT_S
+
+    def left():
+        r = deadline - time.time()
+        if r <= 0:
+            raise llm.LLMError(f"time limit of {config.SPECIALIST_TIMEOUT_S:g} s reached")
+        return r
+    res, _ = _run(_with_timeout(_collect(sp.opening_prompt(), opts()), left()))
     for _ in range(2):
         if not sp.pending():
             break
-        res, _ = _run(_collect(sp.nudge_text(), opts(resume=res.session_id)))
+        res, _ = _run(_with_timeout(_collect(sp.nudge_text(), opts(resume=res.session_id)), left()))
 
 
 class ClaudeCodePlanner(ClaudePlanner):

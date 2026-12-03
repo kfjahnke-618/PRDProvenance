@@ -51,6 +51,11 @@ READ_MODE = os.environ.get("AAVS_READ", "parallel")
 EXTRACT_TIMEOUT_S = float(os.environ.get("AAVS_EXTRACT_TIMEOUT_S", "150"))
 EXTRACT_RETRIES = int(os.environ.get("AAVS_EXTRACT_RETRIES", "1"))
 
+# Parallel read: each specialist agent gets this long. One that runs over is stopped: the assessments it already
+# submitted are kept, code runs its required checks, and its other claims are marked "check incomplete", never clean
+# (red team RT-24: a service slowdown held every agent for 4-13 minutes and one read took 14 minutes).
+SPECIALIST_TIMEOUT_S = float(os.environ.get("AAVS_SPECIALIST_TIMEOUT_S", "180"))
+
 # Agent mode:
 #   "claude"      - Anthropic API (needs ANTHROPIC_API_KEY)
 #   "claude_code" - Claude through the user's Claude Code login, no API key (`claude auth login`)

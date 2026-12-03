@@ -233,9 +233,13 @@ class Specialist:
     def _run_api(self):
         messages = [{"role": "user", "content": self.opening_prompt()}]
         nudges = 0
+        deadline = time.time() + config.SPECIALIST_TIMEOUT_S
         for _turn in range(config.MAX_AGENT_TURNS):
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                raise llm.LLMError(f"time limit of {config.SPECIALIST_TIMEOUT_S:g} s reached")
             resp = llm.create(system=self.system(), tools=self.tools, messages=messages, model=config.MODEL_SPECIALIST,
-                              effort=config.EFFORT_SPECIALIST)
+                              effort=config.EFFORT_SPECIALIST, timeout=remaining)
             messages.append({"role": "assistant", "content": resp.content})
             if resp.stop_reason == "tool_use":
                 results = []
@@ -271,9 +275,11 @@ def enforce_floor(run_id, actor, claims, specialists, floor):
     notes = {}
     for cid, reqs in floor.items():
         for ct, params, why in reqs:
-            if (cid, ct) in ran:
-                continue
             sp = specialists.get(ct)
+            # A specialist that finished covered its own required checks. One that failed or was stopped may have run only
+            # part of a check (e.g. without the asset's assertion), so code always runs the rule-based check for it.
+            if (cid, ct) in ran and not (sp and sp.error):
+                continue
             who = f"the {NAMES[ct]} specialist " + ("failed" if sp and sp.error else "did not run it")
             run_check(run_id, actor, by_id[cid], ct, params, f"[Required check run by AAVS code: {who}] {why}")
             notes[(cid, ct)] = f"Required {NAMES[ct].lower()} check run by code ({who})."
