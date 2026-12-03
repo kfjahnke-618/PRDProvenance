@@ -57,7 +57,7 @@ def test_parallel_read(monkeypatch):
             assert claims["phone"].get("REQUIRED")                # the code-set floor is shown to the specialist
             assert set(claims) == {"phone"}                       # only claims with a time window reach the location agent
             if turn == 2:
-                assert "Ignore the computer's real calendar date" in kw["system"]
+                assert "a later report" in kw["system"] and "still a conflict" in kw["system"]
         else:
             staff, leb = claims["staffing"]["claim_id"], claims["personnel"]["claim_id"]
 
@@ -89,9 +89,11 @@ def test_parallel_read(monkeypatch):
                      "evidence": [{"result_id": "R-fake", "record_id": "XS-9999", "excerpt": "x"}]}]}))
             return text_resp("Done.")
         if name == "Prior reporting":
-            if turn == 1:                                         # tension, not a conflict: shown, never a flag
+            if turn == 1:                                         # the removed middle option is refused
                 return tool_resp(("submit_assessments", {"assessments": [
                     {"claim_id": leb, "assessment": "WORTH_ASKING", "summary": "The asset never named Lebedev before.", "evidence": []}]}))
+            res = {b["tool_use_id"]: b for b in kw["messages"][-1]["content"]}["tu_0_submit_assessments"]
+            assert res.get("is_error") and "Rejected" in res["content"]
             return text_resp("Done.")
         with lock:
             state[name] = state.get(name, 0) + 1
@@ -127,7 +129,6 @@ def test_parallel_read(monkeypatch):
     assert leb["status"] == "UNCHECKED"
     assert any("discarded by code" in u for u in leb["uncertainties"])
 
-    assert any(u.startswith("Worth asking") for u in leb["uncertainties"])
 
     assert by_line[("ops_cable.txt", 16)]["status"] == "NEEDS_CLARIFICATION"
 
@@ -173,10 +174,8 @@ def test_merge_is_conservative(monkeypatch):
     assert out["status"] == "UNCHECKED" and any(u.startswith("Partly supported") for u in out["uncertainties"])
     assert out["evidence"]
 
-    # "Worth asking" never raises a flag.
-    ask = {"claim_id": "C1", "assessment": "WORTH_ASKING", "summary": "Earlier he said otherwise.", "evidence": []}
-    out = specialists.merge("RUN", claim, {"prior_reporting": _Sp({"C1": ask})}, {}, set())
-    assert out["status"] == "UNCHECKED" and out["uncertainties"][0].startswith("Worth asking")
+    # "Worth asking" was removed (2 Dec): it let a real contradiction be downgraded. It is no longer an accepted answer.
+    assert "WORTH_ASKING" not in specialists.ASSESSMENTS
 
     # The asset's own earlier reporting never supports a claim.
     own = dict(sup, evidence=[{"result_id": "R1", "record_id": "TR-1", "excerpt": "x"}])
