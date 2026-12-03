@@ -2083,6 +2083,7 @@ const AUDIT_CATS = {
   pipeline: { label: "Uploads & reads", tone: "unc", short: "Upload/read" },
   view: { label: "Views & logins", tone: "unc", routine: true, short: "View/login" },
 };
+const SPECIALIST_NAME = { location_records: "Location", transit_records: "Transit", ci_surveillance: "Countersurveillance", imagery: "Imagery", open_source: "Press", prior_reporting: "Prior reporting", cross_source: "Other sources" };
 const CHECK_NAME = { prior_reporting: "the asset's prior reporting", cross_source: "other Station sources", open_source: "open-source press", ci_surveillance: "CI surveillance records", imagery: "Station imagery" };
 function auditCat(a) {
   if (a.startsWith("denied")) return "denied";
@@ -2093,7 +2094,7 @@ function auditCat(a) {
   if (a === "disposition" || a === "rulings_reviewed_together" || a === "rapid_ruling") return "ruling";
   if (a === "meeting_decision" || a === "report_decision") return "decision";
   if (a === "location_banner_view") return "collection";
-  if (["upload_package", "demo_recorded_read_attached", "run_start", "run_end", "planner_start", "claims_extracted", "extraction_note"].includes(a)) return "pipeline";
+  if (["upload_package", "demo_recorded_read_attached", "run_start", "run_end", "planner_start", "claims_extracted", "extraction_note", "specialist_start", "specialist_done", "specialists_merged"].includes(a)) return "pipeline";
   return "view";
 }
 const parseDetail = (d) => { try { return typeof d === "string" ? JSON.parse(d) : d || {}; } catch (_) { return { text: d }; } };
@@ -2116,7 +2117,11 @@ function auditSentence(r) {
   if (a === "upload_package") return `${who} uploaded ${pkg} for ${asset} (${plural((d.documents || []).length, "document")})`;
   if (a === "run_start") return `${who} started an AAVS read of ${pkg} (${h(d.mode || "")} mode)`;
   if (a === "run_end") return `${agent} finished the read of ${pkg} · ${h(d.status || "")}${d.duration_s != null ? ` in ${(+d.duration_s).toFixed(1)}s` : ""}${d.error ? ` · error: ${h(d.error)}` : ""}`;
+  if (a === "planner_start" && d.read === "parallel") return `${agent} sent ${plural(d.claims ?? 0, "claim")} to ${d.specialists ?? 7} specialist agents working at the same time, one per source (${asset})`;
   if (a === "planner_start") return `${agent} planned checks for ${plural(d.claims ?? 0, "claim")} (${asset})`;
+  if (a === "specialist_start") return `${agent} · the <b>${h(SPECIALIST_NAME[d.source] || d.source)}</b> specialist started (${plural(d.required ?? 0, "required check")})`;
+  if (a === "specialist_done") return `${agent} · the <b>${h(SPECIALIST_NAME[d.source] || d.source)}</b> specialist ${d.error ? `stopped with an error: ${h(d.error)}` : `assessed ${plural(d.assessed ?? 0, "claim")}`} in ${(+d.seconds || 0).toFixed(0)}s`;
+  if (a === "specialists_merged") return `${agent} combined the specialists' assessments by fixed rules (any conflict flags a claim)${d.floor_checks_run_by_code ? ` · ${plural(d.floor_checks_run_by_code, "required check")} run by code` : ""}`;
   if (a === "claims_extracted") return `${agent} extracted ${plural(d.count ?? 0, "claim")} from ${pkg}`;
   if (a === "extraction_note") return `${agent} noted while reading a document: ${h(typeof d === "object" ? (d.note || d.text || JSON.stringify(d)) : d)}`;
   if (a === "disposition") return `${who} ruled <span class="pill ${h(d.decision)}">${h(DECISION_SHORT[d.decision] || d.decision)}</span> on ${claim || "a finding"} (${asset})${d.rationale ? ` · “${h(d.rationale)}”` : ""}`;

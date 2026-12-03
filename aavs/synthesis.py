@@ -9,7 +9,7 @@ questions for the next meeting. It never changes a finding, never rates the asse
 import json
 import re
 
-from . import audit, llm
+from . import audit, config, llm
 from .db import app_tx
 from .packet import FORBIDDEN
 
@@ -122,9 +122,9 @@ def build(run_id: str, actor: str, mode: str) -> dict:
                       + "\n\nWrite the big picture.")
             if mode == "claude_code":
                 from .cc_backend import extract_json
-                raw = extract_json(SYSTEM, prompt, SCHEMA)
+                raw = extract_json(SYSTEM, prompt, SCHEMA, model=config.MODEL_PICTURE)
             else:
-                resp = llm.create(system=SYSTEM, messages=[{"role": "user", "content": prompt}],
+                resp = llm.create(system=SYSTEM, messages=[{"role": "user", "content": prompt}], model=config.MODEL_PICTURE,
                                   output_config={"format": {"type": "json_schema", "schema": SCHEMA}})
                 raw = json.loads(llm.text_of(resp))
             out, used = _clean(raw, claims), mode

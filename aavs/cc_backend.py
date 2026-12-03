@@ -45,11 +45,11 @@ def logged_in() -> bool:
         return False
 
 
-def _options(**kw) -> ClaudeAgentOptions:
+def _options(model=None, effort=None, **kw) -> ClaudeAgentOptions:
     config.INSTANCE_DIR.mkdir(parents=True, exist_ok=True)
     return ClaudeAgentOptions(
         tools=[], setting_sources=[], strict_mcp_config=True, permission_mode="dontAsk",
-        model=config.MODEL, effort=config.EFFORT, cwd=str(config.INSTANCE_DIR), **kw)
+        model=model or config.MODEL, effort=effort or config.EFFORT, cwd=str(config.INSTANCE_DIR), **kw)
 
 
 async def _collect(prompt, options):
@@ -82,10 +82,20 @@ def _run(coro):
         raise llm.LLMError(f"Claude Agent SDK error: {e}") from e
 
 
-def extract_json(system: str, prompt: str, schema: dict) -> dict:
-    """Single structured-output call (claim extraction)."""
-    res, texts = _run(_collect(prompt, _options(system_prompt=system, max_turns=4,
-                                                 output_format={"type": "json_schema", "schema": schema})))
+async def _with_timeout(coro, seconds):
+    if not seconds:
+        return await coro
+    try:
+        return await asyncio.wait_for(coro, seconds)
+    except asyncio.TimeoutError as e:
+        raise llm.LLMError(f"Claude call timed out after {seconds:g} s.") from e
+
+
+def extract_json(system: str, prompt: str, schema: dict, model: str | None = None, timeout: float | None = None) -> dict:
+    """Single structured-output call (claim extraction, the big picture)."""
+    res, texts = _run(_with_timeout(_collect(prompt, _options(model=model, system_prompt=system, max_turns=4,
+                                                              output_format={"type": "json_schema", "schema": schema})),
+                                    timeout))
     if isinstance(res.structured_output, dict):
         return res.structured_output
     text = res.result or "".join(texts)
@@ -93,6 +103,32 @@ def extract_json(system: str, prompt: str, schema: dict) -> dict:
     if start < 0 or end < 0:
         raise llm.LLMError("Claude Code did not return JSON for claim extraction.")
     return json.loads(text[start:end + 1])
+
+
+def run_specialist(sp):
+    """One source specialist (specialists.Specialist) through Claude Code: same lock-down, only its own two tools."""
+    server_name = f"aavs_{sp.check_type}"
+
+    def sdk_tool(spec):
+        name = spec["name"]
+
+        @tool(name, spec["description"], spec["input_schema"])
+        async def handler(args):
+            text, is_err = sp.handle_call(name, args)
+            return {"content": [{"type": "text", "text": text}], "is_error": is_err}
+        return handler
+
+    def opts(**kw):
+        server = create_sdk_mcp_server(server_name, tools=[sdk_tool(t) for t in sp.tools])
+        return _options(model=config.MODEL_SPECIALIST, effort=config.EFFORT_SPECIALIST, system_prompt=sp.system(),
+                        mcp_servers={server_name: server}, allowed_tools=[f"mcp__{server_name}__{t['name']}" for t in sp.tools],
+                        max_turns=config.MAX_AGENT_TURNS, **kw)
+
+    res, _ = _run(_collect(sp.opening_prompt(), opts()))
+    for _ in range(2):
+        if not sp.pending():
+            break
+        res, _ = _run(_collect(sp.nudge_text(), opts(resume=res.session_id)))
 
 
 class ClaudeCodePlanner(ClaudePlanner):
